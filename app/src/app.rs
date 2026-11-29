@@ -598,8 +598,7 @@ fn spawn_checker(
         );
         let mut rev = 0u64;
         let mut notifier = vpn_monitor::notify::Notifier::default();
-        let mut prev_status: Option<(Color, Option<u32>)> = None;
-        let mut last_anim: Option<std::time::Instant> = None;
+        let mut anim_tracker = vpn_monitor::taskbar_anim::AnimTracker::new();
         m.retry_jitter_sec = slot.sec as u64;
         let mut wait = Duration::from_secs(2); // первая проверка — сразу после старта
         let mut manual = false;
@@ -775,22 +774,15 @@ fn spawn_checker(
                         warn!("notify", "{e}");
                     }
                 }
-                // Новогодняя микро-анимация прямо по кромке таскбара у часов при заметной смене статуса
-                let cur_status = (snap.verdict.color, snap.verdict.score);
-                if tone == "ny"
+                // Новогодняя сценка прямо над таскбаром у часов: сразу при обрыве/подключении VPN или сети,
+                // и после 2 проверок подряд при смене качества/стабильности (чтобы не дёргать по единичному выпаду).
+                if let Some(state) = vpn_monitor::taskbar_anim::scene_of(&snap)
+                    && let Some(kind) = anim_tracker.observe(state, std::time::Instant::now())
+                    && tone == "ny"
                     && taskbar_anim_on
-                    && !snap.waking
-                    && let Some((pc, ps)) = prev_status
-                    && last_anim.is_none_or(|t| t.elapsed() >= Duration::from_secs(10 * 60))
-                    && let Some(kind) =
-                        vpn_monitor::taskbar_anim::decide_kind(pc, ps, cur_status.0, cur_status.1)
                 {
                     info!("anim", "новогодняя сценка над таскбаром: {kind:?}");
                     vpn_monitor::taskbar_anim::play(kind, false);
-                    last_anim = Some(std::time::Instant::now());
-                }
-                if !snap.waking && cur_status.0 != Color::Gray {
-                    prev_status = Some(cur_status);
                 }
             }
             if proxy

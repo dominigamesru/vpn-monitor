@@ -134,22 +134,22 @@ svg.branchline path { fill: none; stroke-width: 2; }
 .toast { flex: 1; min-width: 0; font-size: 11.5px; line-height: 16px; min-height: 16px; color: var(--muted); padding: 4px 0 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ny-dock { width: 140px; height: 42px; flex: none; cursor: pointer; border-radius: 8px; overflow: hidden; display: grid; place-items: center; }
 .ny-dock:hover { background: color-mix(in srgb, var(--ink) 4%, transparent); }
-.ny-dock svg { display: block; width: 140px; height: 42px; overflow: visible; }
-@keyframes ny-ride { 0% { transform: translateX(18px); } 50% { transform: translateX(-14px); } 100% { transform: translateX(18px); } }
+.ny-dock svg { display: block; width: 140px; height: 42px; overflow: hidden; }
+@keyframes ny-ride { 0% { transform: translateX(-28px); opacity: 0; } 14% { opacity: 1; } 86% { opacity: 1; } 100% { transform: translateX(24px); opacity: 0; } }
 @keyframes ny-hop { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-2.2px); } }
-@keyframes ny-walk { 0% { transform: translateX(-18px); } 50% { transform: translateX(18px); } 100% { transform: translateX(-18px); } }
+@keyframes ny-walk { 0% { transform: translateX(-16px); } 50% { transform: translateX(16px); } 100% { transform: translateX(-16px); } }
 @keyframes ny-bob { 0%, 100% { transform: translateY(0) rotate(-1.5deg); } 50% { transform: translateY(-1.8px) rotate(1.5deg); } }
 @keyframes ny-wrench { 0%, 100% { transform: rotate(-18deg); } 50% { transform: rotate(22deg); } }
 @keyframes ny-spark { 0%, 100% { opacity: 0; transform: scale(.6); } 50% { opacity: 1; transform: scale(1.15); } }
 @keyframes ny-flicker { 0%, 40%, 60%, 100% { opacity: .25; } 50% { opacity: 1; } }
-@keyframes ny-snow { 0% { transform: translate(0, -4px); opacity: 0; } 20% { opacity: .9; } 85% { opacity: .8; } 100% { transform: translate(-10px, 34px); opacity: 0; } }
+@keyframes ny-snow { 0% { transform: translate(0, -2px); opacity: 0; } 20% { opacity: .9; } 85% { opacity: .8; } 100% { transform: translate(-10px, 32px); opacity: 0; } }
 @keyframes ny-wind { 0%, 100% { transform: rotate(0deg); } 50% { transform: rotate(-10deg); } }
-@keyframes ny-zzz { 0% { transform: translate(0, 0) scale(.8); opacity: 0; } 30% { opacity: .9; } 100% { transform: translate(8px, -14px) scale(1.1); opacity: 0; } }
-.ny-ride { animation: ny-ride 7s ease-in-out infinite; }
+@keyframes ny-zzz { 0% { transform: translate(0, 0) scale(.8); opacity: 0; } 30% { opacity: .9; } 100% { transform: translate(7px, -10px) scale(1.1); opacity: 0; } }
+.ny-ride { animation: ny-ride 6s linear infinite; }
 .ny-hop { animation: ny-hop .55s ease-in-out infinite; }
 .ny-walk { animation: ny-walk 8s ease-in-out infinite; }
 .ny-bob { animation: ny-bob .7s ease-in-out infinite; transform-box: fill-box; transform-origin: center bottom; }
-.ny-wrench { animation: ny-wrench .7s ease-in-out infinite; transform-box: fill-box; transform-origin: 20% 80%; }
+.ny-wrench { animation: ny-wrench .7s ease-in-out infinite; transform-box: fill-box; transform-origin: 90% 90%; }
 .ny-spark { animation: ny-spark .7s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
 .ny-flicker { animation: ny-flicker 1.3s ease-in-out infinite; }
 .ny-snow { animation: ny-snow 2.6s linear infinite; }
@@ -477,55 +477,71 @@ function nySceneSvg(kind) {
   const snowGround = sv("path", { d: "M2 39 Q35 34 70 38 T138 37 L138 42 L2 42 Z", fill: "var(--bg-2)" });
   s.append(snowGround);
   const flake = (cx, cy, cls) => sv("circle", { cx, cy, r: 1.4, fill: "var(--accent)", opacity: ".55", class: cls });
-  const santa = (tx, ty, cls = "") => sv("g", { transform: `translate(${tx},${ty})`, class: cls },
-    sv("rect", { x: -4, y: 8, width: 8, height: 10, rx: 3, fill: "#d63b33" }), // шуба
-    sv("rect", { x: -4, y: 12, width: 8, height: 2, fill: "#1b2430" }), // ремень
-    sv("rect", { x: -1, y: 12, width: 2, height: 2, fill: "#f2c14e" }), // пряжка
-    sv("circle", { cx: 0, cy: 5, r: 3.4, fill: "#ffd7ba" }), // лицо
-    sv("path", { d: "M-3 5.5 Q0 11 3 5.5 Z", fill: "#ffffff" }), // борода
-    sv("path", { d: "M-3.5 3.5 L0 -2 L3.5 3.5 Z", fill: "#d63b33" }), // шапка
-    sv("rect", { x: -3.8, y: 2.6, width: 7.6, height: 1.6, rx: .8, fill: "#ffffff" }), // опушка
-    sv("circle", { cx: 1.2, cy: -2.2, r: 1.3, fill: "#ffffff" }), // помпон
-  );
-  const pine = (tx, ty, sc = 1, cls = "") => sv("g", { transform: `translate(${tx},${ty}) scale(${sc})`, class: cls },
-    sv("rect", { x: -1.5, y: 16, width: 3, height: 4, fill: "#7a4b2a" }),
-    sv("polygon", { points: "0,0 -8,10 8,10", fill: "#1f9d55" }),
-    sv("polygon", { points: "0,5 -9,16 9,16", fill: "#198447" }),
-    sv("circle", { cx: -2.5, cy: 9, r: 1.1, fill: "#f2c14e" }),
-    sv("circle", { cx: 3, cy: 13, r: 1.1, fill: "#e84a43" }),
-    sv("circle", { cx: 0, cy: 0, r: 1.3, fill: "#f2c14e" }),
-  );
+  // Важно: CSS-анимация transform перезаписывает SVG-атрибут transform на том же <g>,
+  // поэтому позиционирование (transform="translate(...)") всегда на внешнем <g>, а класс анимации — на внутреннем.
+  const santa = (tx, ty, cls = "") => {
+    const parts = [
+      sv("rect", { x: -4, y: 8, width: 8, height: 10, rx: 3, fill: "#d63b33" }), // шуба
+      sv("rect", { x: -4, y: 12, width: 8, height: 2, fill: "#1b2430" }), // ремень
+      sv("rect", { x: -1, y: 12, width: 2, height: 2, fill: "#f2c14e" }), // пряжка
+      sv("circle", { cx: 0, cy: 5, r: 3.4, fill: "#ffd7ba" }), // лицо
+      sv("path", { d: "M-3 5.5 Q0 11 3 5.5 Z", fill: "#ffffff" }), // борода
+      sv("path", { d: "M-3.5 3.5 L0 -2 L3.5 3.5 Z", fill: "#d63b33" }), // шапка
+      sv("rect", { x: -3.8, y: 2.6, width: 7.6, height: 1.6, rx: .8, fill: "#ffffff" }), // опушка
+      sv("circle", { cx: 1.2, cy: -2.2, r: 1.3, fill: "#ffffff" }), // помпон
+    ];
+    return sv("g", { transform: `translate(${tx},${ty})` }, ...(cls ? [sv("g", { class: cls }, ...parts)] : parts));
+  };
+  const pine = (tx, ty, sc = 1, cls = "") => {
+    const parts = [
+      sv("rect", { x: -1.5, y: 16, width: 3, height: 4, fill: "#7a4b2a" }),
+      sv("polygon", { points: "0,0 -8,10 8,10", fill: "#1f9d55" }),
+      sv("polygon", { points: "0,5 -9,16 9,16", fill: "#198447" }),
+      sv("circle", { cx: -2.5, cy: 9, r: 1.1, fill: "#f2c14e" }),
+      sv("circle", { cx: 3, cy: 13, r: 1.1, fill: "#e84a43" }),
+      sv("circle", { cx: 0, cy: 0, r: 1.3, fill: "#f2c14e" }),
+    ];
+    return sv("g", { transform: `translate(${tx},${ty}) scale(${sc})` }, ...(cls ? [sv("g", { class: cls }, ...parts)] : parts));
+  };
   if (kind === "sleigh") {
     s.append(flake(24, 6, "ny-snow"), flake(72, 4, "ny-snow2"), flake(116, 7, "ny-snow3"));
     const rig = sv("g", { class: "ny-ride" },
       // сани + Дед Мороз + подарок
-      sv("g", { transform: "translate(52,14)", class: "ny-hop" },
-        sv("path", { d: "M-12 20 Q-16 20 -16 16 M-12 20 L16 20 Q21 20 22 16", stroke: "#d49a2a", "stroke-width": 1.8, fill: "none", "stroke-linecap": "round" }),
-        sv("path", { d: "M-10 17 L14 17 L16 10 L-8 10 Z", fill: "#c9332b" }),
-        sv("rect", { x: -9, y: 5, width: 7, height: 6, rx: 1, fill: "#2f5bea" }),
-        sv("rect", { x: -6, y: 5, width: 1.4, height: 6, fill: "#f2c14e" }),
-        santa(4, 0),
+      sv("g", { transform: "translate(52,14)" },
+        sv("g", { class: "ny-hop" },
+          sv("path", { d: "M-12 20 Q-16 20 -16 16 M-12 20 L16 20 Q21 20 22 16", stroke: "#d49a2a", "stroke-width": 1.8, fill: "none", "stroke-linecap": "round" }),
+          sv("path", { d: "M-10 17 L14 17 L16 10 L-8 10 Z", fill: "#c9332b" }),
+          sv("rect", { x: -9, y: 5, width: 7, height: 6, rx: 1, fill: "#2f5bea" }),
+          sv("rect", { x: -6, y: 5, width: 1.4, height: 6, fill: "#f2c14e" }),
+          santa(4, 0),
+        ),
       ),
-      // упряжь
-      sv("line", { x1: 68, y1: 27, x2: 88, y2: 26, stroke: "#d49a2a", "stroke-width": 1 }),
+      // упряжь (движется в такт с санями)
+      sv("g", { class: "ny-hop" },
+        sv("line", { x1: 68, y1: 27, x2: 88, y2: 26, stroke: "#d49a2a", "stroke-width": 1 }),
+      ),
       // олень
-      sv("g", { transform: "translate(95,18)", class: "ny-hop" },
-        sv("ellipse", { cx: 0, cy: 9, rx: 7, ry: 4, fill: "#9c6236" }),
-        sv("line", { x1: -4, y1: 12, x2: -6, y2: 18, stroke: "#7a4b2a", "stroke-width": 1.6, "stroke-linecap": "round" }),
-        sv("line", { x1: 4, y1: 12, x2: 7, y2: 17, stroke: "#7a4b2a", "stroke-width": 1.6, "stroke-linecap": "round" }),
-        sv("circle", { cx: 8, cy: 4, r: 3, fill: "#9c6236" }),
-        sv("circle", { cx: 11, cy: 4, r: 1.2, fill: "#e84a43" }), // красный нос
-        sv("path", { d: "M7 1 L6 -3 M6 -1 L4 -2 M9 1 L10 -3 M10 -1 L12 -2", stroke: "#694022", "stroke-width": 1.1, fill: "none", "stroke-linecap": "round" }),
+      sv("g", { transform: "translate(95,16)" },
+        sv("g", { class: "ny-hop" },
+          sv("ellipse", { cx: 0, cy: 9, rx: 7, ry: 4, fill: "#9c6236" }),
+          sv("line", { x1: -4, y1: 12, x2: -6, y2: 18, stroke: "#7a4b2a", "stroke-width": 1.6, "stroke-linecap": "round" }),
+          sv("line", { x1: 4, y1: 12, x2: 7, y2: 17, stroke: "#7a4b2a", "stroke-width": 1.6, "stroke-linecap": "round" }),
+          sv("circle", { cx: 8, cy: 4, r: 3, fill: "#9c6236" }),
+          sv("circle", { cx: 11, cy: 4, r: 1.2, fill: "#e84a43" }), // красный нос
+          sv("path", { d: "M7 1 L6 -3 M6 -1 L4 -2 M9 1 L10 -3 M10 -1 L12 -2", stroke: "#694022", "stroke-width": 1.1, fill: "none", "stroke-linecap": "round" }),
+        ),
       ),
     );
     s.append(rig);
   } else if (kind === "tree") {
     s.append(flake(20, 5, "ny-snow"), flake(90, 4, "ny-snow2"));
     const walker = sv("g", { class: "ny-walk" },
-      sv("g", { transform: "translate(68,18)", class: "ny-bob" },
-        santa(0, 0),
-        // ёлка на плече
-        sv("g", { transform: "translate(9,4) rotate(55)" }, pine(0, -10, 0.85)),
+      sv("g", { transform: "translate(68,18)" },
+        sv("g", { class: "ny-bob" },
+          santa(0, 0),
+          // ёлка на плече
+          sv("g", { transform: "translate(9,4) rotate(55)" }, pine(0, -10, 0.85)),
+        ),
       ),
     );
     s.append(walker);
@@ -543,8 +559,10 @@ function nySceneSvg(kind) {
           sv("circle", { cx: -15, cy: 4, r: 2.2, fill: "none", stroke: "#8b9bb0", "stroke-width": 1.5 }),
         ),
       ),
-      sv("g", { class: "ny-spark", transform: "translate(66,26)" },
-        sv("path", { d: "M0 -4 L0 4 M-4 0 L4 0", stroke: "#f2c14e", "stroke-width": 1.4, "stroke-linecap": "round" }),
+      sv("g", { transform: "translate(66,26)" },
+        sv("g", { class: "ny-spark" },
+          sv("path", { d: "M0 -4 L0 4 M-4 0 L4 0", stroke: "#f2c14e", "stroke-width": 1.4, "stroke-linecap": "round" }),
+        ),
       ),
       pine(116, 17, 0.9),
     );
@@ -555,13 +573,15 @@ function nySceneSvg(kind) {
       sv("circle", { cx: 36, cy: 12, r: 3, fill: "#1f9d55" }),
       sv("circle", { cx: 70, cy: 14, r: 3.3, fill: "#f2c14e", class: "ny-flicker" }),
       sv("circle", { cx: 104, cy: 12, r: 3, fill: "#e84a43" }),
-      sv("g", { transform: "translate(70,19)", class: "ny-bob" }, santa(0, 0)),
+      sv("g", { transform: "translate(70,19)" },
+        sv("g", { class: "ny-bob" }, santa(0, 0)),
+      ),
       pine(22, 18, 0.85),
     );
   } else if (kind === "storm") {
     // метель + наклонённая ёлка + Дед Мороз с фонариком
     s.append(
-      flake(30, 4, "ny-snow"), flake(64, 2, "ny-snow2"), flake(102, 5, "ny-snow3"), flake(126, 3, "ny-snow"),
+      flake(30, 4, "ny-snow"), flake(64, 4, "ny-snow2"), flake(102, 5, "ny-snow3"), flake(126, 4, "ny-snow"),
       pine(32, 17, 0.95, "ny-wind"),
       sv("g", { transform: "translate(86,18)" },
         santa(0, 0),
@@ -575,8 +595,8 @@ function nySceneSvg(kind) {
     s.append(
       pine(42, 16, 1.0),
       sv("g", { transform: "translate(76,20)" }, santa(0, 0)),
-      mkZ(84, 18, "z", "ny-zzz"),
-      mkZ(92, 13, "Z", "ny-zzz2"),
+      mkZ(84, 21, "z", "ny-zzz"),
+      mkZ(92, 19, "Z", "ny-zzz2"),
     );
   }
   return s;
