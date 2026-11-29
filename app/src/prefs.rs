@@ -276,6 +276,9 @@ pub struct Prefs {
     /// Тон статусных фраз и микро-анимаций: `ny` (предновогодний, по умолчанию), `fun` (с юмором), `strict` (деловой).
     #[serde(default = "d_tone")]
     pub tone: String,
+    /// Новогодняя микро-анимация над панелью задач (у часов) при заметной смене качества VPN (работает при `tone == "ny"`).
+    #[serde(default = "d_true")]
+    pub taskbar_anim: bool,
 }
 
 impl Default for Prefs {
@@ -297,6 +300,7 @@ impl Default for Prefs {
             custom_targets: Vec::new(),
             pending_targets: Vec::new(),
             tone: d_tone(),
+            taskbar_anim: true,
         }
     }
 }

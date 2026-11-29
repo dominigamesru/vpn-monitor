@@ -3,6 +3,9 @@
 Rust, один exe без рантаймов ([ADR 0001](adr/0001-rust.md)). Требования — [requirements.md](requirements.md), поставка —
 [ADR 0004](adr/0004-delivery-github-releases.md).
 
+## v0.11.3
+- **Тон фраз, новогодние микро-сценки и таскбар-оверлей:** `prefs.tone` (`ny`/`fun`/`strict`, по умолчанию `ny`), `prefs.taskbar_anim` (`true` по умолчанию), 6 SVG-сценок в `flyout.html`, прозрачный Win32 `UpdateLayeredWindow` оверлей над панелью задач у часов (`taskbar_anim.rs`, без второго WebView2, с проверкой `SHQueryUserNotificationState`) и тестовые кнопки в Настройках.
+
 ## v0.11.2-beta.1
 - **История 30 дней, пользовательские сервисы и MCP v2** ([ADR 0012](adr/0012-local-mcp-server.md)): `metrics_30d.json` и период «30 дней» в UI/MCP; `custom_targets` и `pending_targets` в `user.json` (ручное добавление и утверждение предложений агента, без паролей AD, с SSRF-защитой); `vpn_probe_host`, `vpn_suggest_target`, `vpn_log`, `vpn_diagnostics(fresh?)`, `vpn_check(target?)`, MCP `prompts`, `vpn://environment.json`, `GET /llms.txt`.
 

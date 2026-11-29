@@ -364,6 +364,8 @@ pre.log { background: var(--surface-2); border-radius: 10px; padding: 12px; over
         <h2 style="margin-top:18px">Тон фраз и анимация</h2>
         <p class="sub">Для статуса в трее и окне. В отчётах и заявках Jira — всегда строго деловой текст.</p>
         <div class="choice" id="toneChoice"></div>
+        <label class="opt" for="taskbarAnim" style="margin-top:12px"><div>Анимация над панелью задач (у часов) при смене статуса<small>В новогоднем режиме; не мешает кликам и полноэкранным окнам.</small></div><input type="checkbox" id="taskbarAnim"></label>
+        <div class="row" style="margin-top:8px"><button class="btn ghost sm" type="button" data-tanim="ride">Показать: Сани</button><button class="btn ghost sm" type="button" data-tanim="tree">Ёлка</button><button class="btn ghost sm" type="button" data-tanim="fix">Ремонт саней</button></div>
         <h2 style="margin-top:18px">Уведомления</h2>
         <div class="opts" id="notifyOpts" style="margin-top:8px"></div>
         <div class="row" style="margin-top:10px"><button class="btn ghost sm" id="notifyTest" type="button">Показать тестовое уведомление</button><button class="btn ghost sm" type="button" data-open-notify>Настройки уведомлений Windows</button><span class="st" id="notifyTestRes"></span></div>
@@ -1126,6 +1128,7 @@ function renderConn() {
   const tones = { ny: "Новогодний", fun: "С юмором", strict: "Обычный" };
   const curTone = S.prefs.tone || "ny";
   $("#toneChoice").replaceChildren(...Object.entries(tones).map(([k, n]) => { const b = el("button", { type: "button", "aria-pressed": String(curTone === k), text: n }); b.addEventListener("click", async () => { await api("/api/prefs", { method: "POST", body: JSON.stringify({ tone: k }) }); poll(true); }); return b; }));
+  $("#taskbarAnim").checked = S.prefs.taskbar_anim !== false;
   const chans = { latest: "Стабильный", beta: "Бета" };
   $("#channelChoice").replaceChildren(...Object.entries(chans).map(([k, n]) => { const b = el("button", { type: "button", "aria-pressed": String(S.prefs.channel === k), text: n }); b.addEventListener("click", async () => { await api("/api/prefs", { method: "POST", body: JSON.stringify({ channel: k }) }); poll(true); }); return b; }));
   const nopts = [["vpn", "VPN в офис или в мир упал и вернулся"], ["auth", "Пароль AD не подошёл"], ["update", "Обновлено до новой версии"], ["slow", "VPN медленнее обычного"], ["tickets", "Запрос в поддержку сменил статус"]];
@@ -1239,6 +1242,8 @@ $("#copyBtn").addEventListener("click", async () => { const t = await api("/api/
 $("#updBtn").addEventListener("click", async () => { const res = $("#updRes"); res.textContent = "Проверяю…"; const r = await api("/api/update", { method: "POST", body: "{}" });
   if (r.error) res.textContent = "Не удалось проверить — нет связи с GitHub"; else if (r.available) { res.replaceChildren(`Доступна ${r.latest}. `); const b = el("button", { class: "btn", type: "button", text: "Установить" }); b.addEventListener("click", () => { api("/api/update", { method: "POST", body: JSON.stringify({ install: true }) }); res.textContent = "Ставлю — окно переподключится само"; }); res.append(b); } else res.textContent = `У вас последняя версия ${r.current}`; });
 $("#autostart").addEventListener("change", (e) => api("/api/autostart", { method: "POST", body: JSON.stringify({ on: e.target.checked }) }));
+$("#taskbarAnim").addEventListener("change", (e) => api("/api/prefs", { method: "POST", body: JSON.stringify({ taskbar_anim: e.target.checked }) }));
+document.querySelectorAll("[data-tanim]").forEach((b) => b.addEventListener("click", () => api("/api/taskbar-anim/test", { method: "POST", body: JSON.stringify({ kind: b.dataset.tanim }) }).catch(() => {})));
 document.querySelectorAll("[data-open]").forEach((b) => b.addEventListener("click", () => api("/api/open", { method: "POST", body: JSON.stringify({ what: b.dataset.open }) })));
 $("#logBox").addEventListener("toggle", loadLog);
 async function loadLog() { if (!$("#logBox").open) return; const lg = $("#log"); lg.textContent = await api("/api/log?lines=300").catch(() => ""); lg.scrollTop = lg.scrollHeight; }

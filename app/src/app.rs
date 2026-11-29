@@ -598,6 +598,8 @@ fn spawn_checker(
         );
         let mut rev = 0u64;
         let mut notifier = vpn_monitor::notify::Notifier::default();
+        let mut prev_status: Option<(Color, Option<u32>)> = None;
+        let mut last_anim: Option<std::time::Instant> = None;
         m.retry_jitter_sec = slot.sec as u64;
         let mut wait = Duration::from_secs(2); // первая проверка — сразу после старта
         let mut manual = false;
@@ -757,11 +759,13 @@ fn spawn_checker(
             // 0.9.10: проверка увидела зелёным то, что сторожилось с уведомлением, — снять и сообщить сразу
             settle_watches(&snap, &shared);
             // уведомления: только о подтверждённой смене состояния и с лимитами (notify.rs)
-            let (prefs, paused) = {
+            let (prefs, paused, tone, taskbar_anim_on) = {
                 let sh = lock(&shared);
                 (
                     sh.prefs.notify.clone(),
                     sh.prefs.paused(vpn_monitor::metrics::now_ms()),
+                    sh.prefs.tone.clone(),
+                    sh.prefs.taskbar_anim,
                 )
             };
             if !paused {
@@ -770,6 +774,23 @@ fn spawn_checker(
                     if let Err(e) = win::toast(&n.title, &n.body) {
                         warn!("notify", "{e}");
                     }
+                }
+                // Новогодняя микро-анимация прямо по кромке таскбара у часов при заметной смене статуса
+                let cur_status = (snap.verdict.color, snap.verdict.score);
+                if tone == "ny"
+                    && taskbar_anim_on
+                    && !snap.waking
+                    && let Some((pc, ps)) = prev_status
+                    && last_anim.is_none_or(|t| t.elapsed() >= Duration::from_secs(10 * 60))
+                    && let Some(kind) =
+                        vpn_monitor::taskbar_anim::decide_kind(pc, ps, cur_status.0, cur_status.1)
+                {
+                    info!("anim", "новогодняя сценка над таскбаром: {kind:?}");
+                    vpn_monitor::taskbar_anim::play(kind, false);
+                    last_anim = Some(std::time::Instant::now());
+                }
+                if !snap.waking && cur_status.0 != Color::Gray {
+                    prev_status = Some(cur_status);
                 }
             }
             if proxy

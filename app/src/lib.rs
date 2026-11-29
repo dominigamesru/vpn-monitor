@@ -26,6 +26,7 @@ pub mod schedule;
 pub mod score;
 pub mod secrets;
 pub mod settings;
+pub mod taskbar_anim;
 pub mod update;
 pub mod vpn;
 pub mod zipfile;

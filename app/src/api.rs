@@ -498,6 +498,9 @@ fn handle(
             {
                 sh.prefs.tone = tone.into();
             }
+            if let Some(ta) = v["taskbar_anim"].as_bool() {
+                sh.prefs.taskbar_anim = ta;
+            }
             for (k, slot) in [
                 ("vpn", 0),
                 ("auth", 1),
@@ -570,6 +573,13 @@ fn handle(
             Err(e) => json_resp(&json!({"error": e}), 500),
         },
         (Method::Get, "/api/support") => json_resp(&support_draft(shared), 200),
+        (Method::Post, "/api/taskbar-anim/test") => {
+            let v: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+            let kind = vpn_monitor::taskbar_anim::AnimKind::from_str_opt(v["kind"].as_str());
+            info!("anim", "тест сценки над таскбаром: {kind:?}");
+            vpn_monitor::taskbar_anim::play(kind, true);
+            json_resp(&json!({"ok": true}), 200)
+        }
         (Method::Post, "/api/notify/test") => {
             // «Показать тестовое уведомление» в «Настройках» (v0.9) — проверить, что Windows их не прячет
             let r = win::toast_link(
