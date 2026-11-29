@@ -3,6 +3,10 @@
 Rust, один exe без рантаймов ([ADR 0001](adr/0001-rust.md)). Требования — [requirements.md](requirements.md), поставка —
 [ADR 0004](adr/0004-delivery-github-releases.md).
 
+## v0.11.0-beta.1
+- **Безопасность и PAT** ([ADR 0019](adr/0019-security-hardening-and-pat.md)): обмен AD → Data Center PAT для Confluence/Jira, префлайт-запрет HTTP SVN вне VPN (`check_credential_transport`), `Zeroize`, строгий allowlist `office.json`, `MIN_SAFE_VERSION`, сессионный `X-Domini-Token` и security headers в локальном API.
+- **Диагностика v2 и анти-штампид** ([ADR 0020](adr/0020-diagnostics-v2-physical-geo-and-tray-b.md)): физический `IP_UNICAST_IF` + физический UDP DNS для интернета DL/UL и стабильного GeoIP (`geo_cache` в `user.json`), лёгкий Confluence REST + `server_ms`, клиентская отсечка байт SVN/GitLab, `OPTIONS`-прогрев `svn_info` для Happ `fake-ip`, `svn_slow`, гибридный режим РФ/Happ для «мира», иконки трея Вариант B.
+
 ## v0.9.0
 - **Сообщения админов** ([ADR 0014](adr/0014-admin-announcements.md), `src/announce.rs`, `docs/admin/announce.md`).
 - **Контекст сети** (`src/netctx.rs`): Wi‑Fi через WlanAPI, хотспот, лимит; причина «слабый Wi‑Fi»; звонок по серии
