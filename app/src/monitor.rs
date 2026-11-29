@@ -379,7 +379,11 @@ impl Monitor {
                 "клиент VPN: {}{} (адаптер «{}»)",
                 c.name,
                 format!(
-                    "{}{}",
+                    "{}{}{}",
+                    c.version
+                        .as_deref()
+                        .map(|v| format!(" v{v}"))
+                        .unwrap_or_default(),
                     c.profile
                         .as_deref()
                         .map(|p| format!(", профиль «{p}»"))

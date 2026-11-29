@@ -244,7 +244,24 @@ pub fn run(settings: &Settings, secrets: &Secrets) -> Report {
             }
         }
     }
-    let env_proxy = [
+    Report {
+        at_ms: crate::metrics::now_ms(),
+        targets,
+        adapters,
+        system_proxy: system_proxy(),
+        env_proxy: env_proxy(),
+        secrets: KNOWN_KEYS
+            .iter()
+            .map(|k| (k.to_string(), secrets.source(k).map(str::to_string)))
+            .collect(),
+        ad_login: secrets.ad_login().map(str::to_string),
+        took_ms: t0.elapsed().as_millis() as u64,
+    }
+}
+
+/// Прокси из переменных окружения (без логинов/паролей в URL).
+pub fn env_proxy() -> String {
+    let s = [
         "HTTPS_PROXY",
         "HTTP_PROXY",
         "NO_PROXY",
@@ -259,23 +276,7 @@ pub fn run(settings: &Settings, secrets: &Secrets) -> Report {
     })
     .collect::<Vec<_>>()
     .join(" ");
-    Report {
-        at_ms: crate::metrics::now_ms(),
-        targets,
-        adapters,
-        system_proxy: system_proxy(),
-        env_proxy: if env_proxy.is_empty() {
-            "нет".into()
-        } else {
-            env_proxy
-        },
-        secrets: KNOWN_KEYS
-            .iter()
-            .map(|k| (k.to_string(), secrets.source(k).map(str::to_string)))
-            .collect(),
-        ad_login: secrets.ad_login().map(str::to_string),
-        took_ms: t0.elapsed().as_millis() as u64,
-    }
+    if s.is_empty() { "нет".into() } else { s }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -614,7 +615,7 @@ fn route_adapter(ip: &IpAddr, _adapters: &[Adapter]) -> Option<Adapter> {
 }
 
 #[cfg(windows)]
-fn system_proxy() -> String {
+pub fn system_proxy() -> String {
     let hkcu = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER);
     let Ok(k) = hkcu.open_subkey("Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings")
     else {
@@ -663,7 +664,7 @@ fn route_adapter(_ip: &IpAddr, _adapters: &[Adapter]) -> Option<Adapter> {
     None
 }
 #[cfg(not(windows))]
-fn system_proxy() -> String {
+pub fn system_proxy() -> String {
     "не Windows".into()
 }
 

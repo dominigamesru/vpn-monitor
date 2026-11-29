@@ -749,19 +749,158 @@ fn start_diag(shared: &SharedRef) -> bool {
     true
 }
 
-/// Один абзац для чата с поддержкой: состояние, клиент и профиль, канал, туннель, с какого времени, версия.
+/// Структурированное окружение машины для диагностики (в `diagnostics.json` и текстовую сводку) — без секретов.
+fn environment_json(shared: &SharedRef) -> Value {
+    let os = os_facts();
+    let creds = credentials();
+    let tz_min = log::local_offset_secs() / 60;
+    let tz_str = format!(
+        "UTC{}{:02}:{:02}",
+        if tz_min >= 0 { "+" } else { "-" },
+        tz_min.abs() / 60,
+        tz_min.abs() % 60
+    );
+    let adapters: Vec<Value> = diag::adapters()
+        .into_iter()
+        .filter(|a| a.up)
+        .map(|a| {
+            json!({
+                "name": a.name,
+                "kind": a.kind,
+                "ipv4": a.ipv4,
+                "vpn_like": a.vpn_like,
+            })
+        })
+        .collect();
+    let phys_gw = diag::physical_gateway().map(|(_, gw, a)| {
+        json!({
+            "adapter": a.name,
+            "kind": a.kind,
+            "gateway": gw,
+        })
+    });
+    let lite = diag::lite_reason();
+    let sys_proxy = diag::system_proxy();
+    let env_proxy = diag::env_proxy();
+
+    let (
+        dir,
+        channel,
+        office_keys,
+        city,
+        country_code,
+        asn,
+        world_pref,
+        world_eff,
+        net_cur,
+        active_vpn,
+        world_vpn,
+        fake_ip_detected,
+        installed,
+    ) = {
+        let sh = lock(shared);
+        let net_cur = sh
+            .snapshot
+            .as_ref()
+            .and_then(|s| s.net.clone())
+            .unwrap_or_else(vpn_monitor::netctx::current);
+        let asn = sh
+            .prefs
+            .geo_cache
+            .get(&net_cur.fingerprint)
+            .map(|g| g.asn.clone())
+            .filter(|a| !a.is_empty());
+        let world_eff = sh
+            .prefs
+            .world_requires_happ
+            .unwrap_or_else(|| sh.country_code.as_deref() == Some("RU"));
+        let active_vpn = sh.snapshot.as_ref().and_then(|s| s.client.clone());
+        let world_vpn = sh.snapshot.as_ref().and_then(|s| s.world_client.clone());
+        let fake_ip = sh
+            .snapshot
+            .as_ref()
+            .is_some_and(|s| s.targets.iter().any(|t| t.fake_ip));
+        let inst = vpn_monitor::vpn::installed(&sh.settings.vpn_clients);
+        (
+            sh.dir.display().to_string(),
+            sh.prefs.channel.clone(),
+            sh.office_keys.clone(),
+            sh.city.clone(),
+            sh.country_code.clone(),
+            asn,
+            sh.prefs.world_requires_happ,
+            world_eff,
+            net_cur,
+            active_vpn,
+            world_vpn,
+            fake_ip,
+            inst,
+        )
+    };
+
+    json!({
+        "os": {
+            "version": win::os_version(),
+            "arch": std::env::consts::ARCH,
+            "timezone": tz_str,
+            "computer": std::env::var("COMPUTERNAME").unwrap_or_default(),
+            "windows_user": std::env::var("USERNAME").unwrap_or_default(),
+            "ad_login": os.login,
+        },
+        "app": {
+            "version": VERSION,
+            "channel": channel,
+            "dir": dir,
+            "autostart": os.autostart,
+            "notify_blocked": os.notify_blocked,
+            "office_overrides": office_keys,
+            "tokens": {
+                "ad": os.login.is_some(),
+                "confluence_pat": creds["confluence_pat"],
+                "jira_pat": creds["jira_pat"],
+                "gitlab_oauth": creds["gitlab_oauth"],
+            },
+        },
+        "location": {
+            "city": city,
+            "country_code": country_code,
+            "asn": asn,
+            "world_requires_happ_pref": world_pref,
+            "world_requires_happ_effective": world_eff,
+        },
+        "network": {
+            "current": net_cur,
+            "physical_gateway": phys_gw,
+            "lite_reason": lite,
+            "system_proxy": sys_proxy,
+            "env_proxy": env_proxy,
+            "active_adapters": adapters,
+        },
+        "vpn": {
+            "active": active_vpn,
+            "world_client": world_vpn,
+            "fake_ip_detected": fake_ip_detected,
+            "installed": installed,
+        },
+    })
+}
+
+/// Один абзац для чата с поддержкой: состояние, клиент и профиль, канал, туннель, окружение, клиенты за неделю.
 fn summary(shared: &SharedRef) -> String {
+    let env = environment_json(shared);
     let sh = lock(shared);
     let mut out = vec![format!(
         "Domini VPN Monitor {VERSION} — сводка для поддержки"
     )];
     let login = vpn_monitor::creds::load_ad_login();
     out.push(format!(
-        "Пользователь: {} (AD); Windows: {}@{}; {}",
+        "Пользователь: {} (AD); Windows: {}@{}; {} ({}, {})",
         login.as_deref().unwrap_or("вход AD не выполнен"),
         std::env::var("USERNAME").unwrap_or_default(),
         std::env::var("COMPUTERNAME").unwrap_or_default(),
-        win::os_version()
+        win::os_version(),
+        std::env::consts::ARCH,
+        env["os"]["timezone"].as_str().unwrap_or("UTC")
     ));
     let Some(sn) = &sh.snapshot else {
         out.push("Проверок ещё не было.".into());
@@ -808,7 +947,14 @@ fn summary(shared: &SharedRef) -> String {
         }
     ));
     if let Some(r) = &sn.route {
-        out.push(format!("Каналы: {}", vpn_monitor::route::numbers(r)));
+        let mut ch = vpn_monitor::route::numbers(r);
+        if let Some(ul) = sn.internet.as_ref().and_then(|i| i.upload_mbps) {
+            ch.push_str(&format!("; отдача интернета {ul:.1} Мбит/с"));
+        }
+        if sn.internet.as_ref().is_some_and(|i| i.physical_bound) {
+            ch.push_str(" (физ. интерфейс)");
+        }
+        out.push(format!("Каналы: {ch}"));
         if let Some(ms) = r.inet_ms.value {
             out.push(format!("Задержка до интернета: {ms:.0} мс"));
         }
@@ -831,14 +977,21 @@ fn summary(shared: &SharedRef) -> String {
         };
         let mut parts = vec![state];
         if let Some(l) = t.latency_ms.filter(|_| t.reachable) {
-            parts.push(format!("{l:.0} мс"));
+            parts.push(if t.fake_ip {
+                format!("tcp {l:.0} мс (fake-ip)")
+            } else {
+                format!("{l:.0} мс")
+            });
+        }
+        if let Some(sm) = t.server_ms.filter(|_| t.reachable) {
+            parts.push(format!("сервер {sm:.0} мс"));
         }
         if let Some(m) = t.mbps.filter(|_| t.ok) {
             parts.push(format!("{m:.1} Мбит/с"));
         }
         if let Some(ok) = t.svn_info_ok {
             parts.push(format!(
-                "svn info: {}{}",
+                "svn info: {}{}{}",
                 if ok {
                     "отвечает"
                 } else {
@@ -846,6 +999,9 @@ fn summary(shared: &SharedRef) -> String {
                 },
                 t.svn_info_ms
                     .map(|m| format!(" за {m:.0} мс"))
+                    .unwrap_or_default(),
+                t.svn_files_per_sec
+                    .map(|f| format!(" ({f:.1} оп/с)"))
                     .unwrap_or_default()
             ));
         }
@@ -886,11 +1042,23 @@ fn summary(shared: &SharedRef) -> String {
     if !world.is_empty() {
         out.push(format!("Мир: {}", world.join("; ")));
     }
+    if let Some(w) = &sn.world_warning {
+        out.push(format!("Предупреждение «мира»: {w}"));
+    }
     out.push(format!(
         "VPN рабочий: {}",
         sn.client
             .as_ref()
-            .map(|c| format!("{}, адаптер {}", c.key(), c.adapter))
+            .map(|c| format!(
+                "{}, адаптер {}{}",
+                c.full_label(true),
+                c.adapter,
+                if env["vpn"]["fake_ip_detected"].as_bool() == Some(true) {
+                    ", fake-ip"
+                } else {
+                    ""
+                }
+            ))
             .unwrap_or_else(|| "туннель не найден".into())
     ));
     let inst = vpn_monitor::vpn::installed(&sh.settings.vpn_clients);
@@ -902,8 +1070,12 @@ fn summary(shared: &SharedRef) -> String {
             inst.iter()
                 .map(|c| {
                     format!(
-                        "{} ({}{})",
+                        "{}{} ({}{})",
                         c.name,
+                        c.version
+                            .as_deref()
+                            .map(|v| format!(" v{v}"))
+                            .unwrap_or_default(),
                         if c.running {
                             "запущен"
                         } else {
@@ -928,14 +1100,151 @@ fn summary(shared: &SharedRef) -> String {
     if !adv.is_empty() {
         out.push(format!("Советы приложения: {}", adv.join(" ")));
     }
+    let week = sh
+        .store
+        .since(vpn_monitor::metrics::now_ms() - 7 * 86_400_000);
+    let vpn_hist =
+        vpn_monitor::metrics::vpn_clients_text(&vpn_monitor::metrics::vpn_clients_summary(&week));
+    if !vpn_hist.is_empty() {
+        out.push(vpn_hist);
+    }
+    // Блок «Окружение» — всё необходимое для диагностики без секретов
+    out.push("Окружение:".into());
+    let loc_parts: Vec<String> = [
+        sh.city.clone(),
+        sh.country_code.clone(),
+        env["location"]["asn"].as_str().map(String::from),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let ru_mode = match sh.prefs.world_requires_happ {
+        Some(true) => "да (вручную)",
+        Some(false) => "нет (вручную)",
+        None => {
+            if env["location"]["world_requires_happ_effective"].as_bool() == Some(true) {
+                "авто → да (РФ)"
+            } else {
+                "авто → нет"
+            }
+        }
+    };
     out.push(format!(
-        "Город: {}; канал обновлений: {}",
-        sh.city.as_deref().unwrap_or("не определён"),
+        "  Локация: {}; режим «из РФ» для мира: {ru_mode}",
+        if loc_parts.is_empty() {
+            "не определена".into()
+        } else {
+            loc_parts.join(", ")
+        }
+    ));
+    let net_n = &env["network"]["current"];
+    let mut net_parts = vec![format!(
+        "{}{}",
+        net_n["kind"].as_str().unwrap_or("unknown"),
+        net_n["name"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .map(|s| format!(" «{s}»"))
+            .unwrap_or_default()
+    )];
+    if let Some(b) = net_n["bssid"].as_str().filter(|s| !s.is_empty()) {
+        net_parts.push(format!("BSSID {b}"));
+    }
+    if let Some(sig) = net_n["signal"].as_u64() {
+        net_parts.push(format!("сигнал {sig}%"));
+    }
+    if let Some(band) = net_n["band"].as_str().filter(|s| !s.is_empty()) {
+        net_parts.push(band.into());
+    }
+    if let Some(link) = net_n["link_mbps"].as_f64() {
+        net_parts.push(format!("линк {link:.0} Мбит/с"));
+    }
+    if net_n["metered"].as_bool() == Some(true) {
+        net_parts.push("лимитная сеть".into());
+    }
+    if let Some(lite) = env["network"]["lite_reason"].as_str() {
+        net_parts.push(format!("облегчённый режим: {lite}"));
+    }
+    if let Some(gw) = env["network"]["physical_gateway"]["gateway"].as_str() {
+        net_parts.push(format!("физ. шлюз {gw}"));
+    }
+    out.push(format!("  Сеть: {}", net_parts.join(", ")));
+    out.push(format!(
+        "  Прокси: системный = {}; окружение = {}",
+        env["network"]["system_proxy"].as_str().unwrap_or("—"),
+        env["network"]["env_proxy"].as_str().unwrap_or("—")
+    ));
+    if let Some(arr) = env["network"]["active_adapters"].as_array()
+        && !arr.is_empty()
+    {
+        let ad: Vec<String> = arr
+            .iter()
+            .map(|a| {
+                let ips = a["ipv4"]
+                    .as_array()
+                    .map(|x| {
+                        x.iter()
+                            .filter_map(|v| v.as_str())
+                            .collect::<Vec<_>>()
+                            .join("/")
+                    })
+                    .unwrap_or_default();
+                format!(
+                    "{} ({}{}{})",
+                    a["name"].as_str().unwrap_or("?"),
+                    a["kind"].as_str().unwrap_or("?"),
+                    if a["vpn_like"].as_bool() == Some(true) {
+                        ", VPN"
+                    } else {
+                        ""
+                    },
+                    if ips.is_empty() {
+                        String::new()
+                    } else {
+                        format!(", {ips}")
+                    }
+                )
+            })
+            .collect();
+        out.push(format!("  Адаптеры: {}", ad.join("; ")));
+    }
+    let tok = &env["app"]["tokens"];
+    out.push(format!(
+        "  Приложение: канал {}, автозапуск {}, уведомления {}, токены: AD={} ConfluencePAT={} JiraPAT={} GitLabOAuth={}",
         if sh.prefs.channel == "beta" {
             "бета"
         } else {
             "стабильный"
-        }
+        },
+        if env["app"]["autostart"].as_bool() == Some(true) {
+            "вкл"
+        } else {
+            "выкл"
+        },
+        env["app"]["notify_blocked"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .unwrap_or("ок"),
+        if tok["ad"].as_bool() == Some(true) {
+            "да"
+        } else {
+            "нет"
+        },
+        if tok["confluence_pat"].as_bool() == Some(true) {
+            "да"
+        } else {
+            "нет"
+        },
+        if tok["jira_pat"].as_bool() == Some(true) {
+            "да"
+        } else {
+            "нет"
+        },
+        if tok["gitlab_oauth"].as_bool() == Some(true) {
+            "да"
+        } else {
+            "нет"
+        },
     ));
     out.join("\n")
 }
@@ -1276,10 +1585,11 @@ impl vpn_monitor::mcp::Data for McpData {
 
 /// Файлы для заявки: сводка, диагностика (если запускали), хвост лога — без паролей и токенов.
 fn support_files(shared: &SharedRef, summary: &str) -> Vec<(String, Vec<u8>)> {
-    // 0.9.9: всё — одним структурированным diagnostics.json: сводка (строками), состояние и проверка сервисов (как в
-    // окне), диагностика подключения, сети за неделю, микроджобы
+    // 0.11.1: структурированный diagnostics.json со сводкой, окружением (environment), историей клиентов VPN,
+    // состоянием сервисов, диагностикой подключения, сетями за неделю и микроджобами
     let st = state(shared);
-    let (diag, nets, jobs) = {
+    let env = environment_json(shared);
+    let (diag, nets, vpn_clients, jobs) = {
         let sh = lock(shared);
         let week = sh
             .store
@@ -1287,16 +1597,20 @@ fn support_files(shared: &SharedRef, summary: &str) -> Vec<(String, Vec<u8>)> {
         (
             sh.diag.clone(),
             serde_json::to_value(vpn_monitor::metrics::networks(&week)).unwrap_or(Value::Null),
+            serde_json::to_value(vpn_monitor::metrics::vpn_clients_summary(&week))
+                .unwrap_or(Value::Null),
             serde_json::to_value(sh.jobs.list()).unwrap_or(Value::Null),
         )
     };
     let doc = json!({
         "app": {"version": VERSION, "computer": st["computer"], "user": st["user"], "login": st["login"],
                 "channel": st["prefs"]["channel"], "latest": st["latest"], "dir": st["dir"]},
+        "environment": env,
         "summary": summary.lines().filter(|l| !l.trim().is_empty()).collect::<Vec<_>>(),
         "state": {"snapshot": st["snapshot"], "services": st["services"], "checking": st["checking"],
                   "next_check_ms": st["next_check_ms"], "thresholds": st["thresholds"], "intervals": st["intervals"]},
         "diagnostics": diag,
+        "vpn_clients_week": vpn_clients,
         "networks_week": nets,
         "jobs": jobs,
     });

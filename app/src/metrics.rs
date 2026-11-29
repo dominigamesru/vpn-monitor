@@ -80,6 +80,11 @@ pub struct Record {
     /// 0.9.8: адрес сервера VPN (`IP:порт`) — для админов; `vp` с 0.9.8 — только имя профиля или сервера.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vs: Option<String>,
+    /// 0.11.1: версия клиента VPN (`"2.4.1"`) и скорость отдачи интернета (`ul`, Мбит/с).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vv: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ul: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -178,6 +183,12 @@ impl Record {
                 .as_ref()
                 .and_then(|c| c.place().map(str::to_string)),
             vs: s.client.as_ref().and_then(|c| c.server.clone()),
+            vv: s.client.as_ref().and_then(|c| c.version.clone()),
+            ul: if internet_measured_now {
+                s.internet.as_ref().and_then(|i| i.upload_mbps).map(round2)
+            } else {
+                None
+            },
         }
     }
 }
@@ -449,6 +460,100 @@ pub fn networks_text(list: &[NetStat]) -> String {
     out.join("\n")
 }
 
+/// 0.11.1: сводка по клиентам VPN из истории (название, версия, профиль) — для отчёта в поддержку.
+#[derive(Debug, Clone, Serialize)]
+pub struct VpnClientStat {
+    pub client: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub server: Option<String>,
+    pub checks: usize,
+    pub bad: f64,
+    pub vpn_ms: Option<f64>,
+    pub svn_mbps: Option<f64>,
+}
+
+pub fn vpn_clients_summary(records: &[Record]) -> Vec<VpnClientStat> {
+    #[derive(Default)]
+    struct Acc {
+        checks: usize,
+        bad: usize,
+        lats: Vec<f64>,
+        spds: Vec<f64>,
+        server: Option<String>,
+    }
+    let mut map: BTreeMap<(String, Option<String>, Option<String>), Acc> = BTreeMap::new();
+    for r in records {
+        let Some(vc) = r.vc.as_deref().or(r.vpn.as_deref()) else {
+            continue;
+        };
+        let key = (vc.to_string(), r.vv.clone(), r.vp.clone());
+        let a = map.entry(key).or_default();
+        a.checks += 1;
+        if r.c == "red" {
+            a.bad += 1;
+        }
+        if let Some(l) = r.lat {
+            a.lats.push(l);
+        }
+        if let Some(s) = r.spd {
+            a.spds.push(s);
+        }
+        if a.server.is_none() && r.vs.is_some() {
+            a.server = r.vs.clone();
+        }
+    }
+    let mut out: Vec<VpnClientStat> = map
+        .into_iter()
+        .map(|((client, version, profile), a)| VpnClientStat {
+            client,
+            version,
+            profile,
+            server: a.server,
+            checks: a.checks,
+            bad: (a.bad as f64 / a.checks.max(1) as f64 * 100.0).round() / 100.0,
+            vpn_ms: crate::route::median(&a.lats).map(round1),
+            svn_mbps: crate::route::median(&a.spds).map(round2),
+        })
+        .collect();
+    out.sort_by(|a, b| b.checks.cmp(&a.checks).then(a.client.cmp(&b.client)));
+    out
+}
+
+pub fn vpn_clients_text(stats: &[VpnClientStat]) -> String {
+    if stats.is_empty() {
+        return String::new();
+    }
+    let mut out = vec!["Клиенты VPN за 7 дней:".to_string()];
+    let f = |v: Option<f64>, u: &str| {
+        v.map(|x| format!("{x:.1} {u}"))
+            .unwrap_or_else(|| "—".into())
+    };
+    for s in stats {
+        let mut label = s.client.clone();
+        if let Some(v) = &s.version {
+            label.push_str(&format!(" v{v}"));
+        }
+        if let Some(p) = &s.profile {
+            label.push_str(&format!(" · профиль «{p}»"));
+        } else if let Some(srv) = &s.server {
+            label.push_str(&format!(" · сервер {srv}"));
+        }
+        out.push(format!(
+            "  {} ({} пров.): задержка {}, SVN {}, плохо {:.0}%",
+            label,
+            s.checks,
+            f(s.vpn_ms, "мс"),
+            f(s.svn_mbps, "Мбит/с"),
+            s.bad * 100.0
+        ));
+    }
+    out.join("\n")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -475,6 +580,8 @@ mod tests {
             vc: None,
             vp: None,
             vs: None,
+            vv: None,
+            ul: None,
         }
     }
 
@@ -622,5 +729,35 @@ mod tests {
         let t = now_ms();
         let d = local_day_start(t);
         assert!(d <= t && t - d < 86_400_000);
+    }
+
+    #[test]
+    fn vpn_clients_summary_groups_by_client_version_profile() {
+        let mut r1 = rec(1);
+        r1.vc = Some("Happ".into());
+        r1.vv = Some("2.4.1".into());
+        r1.vp = Some("AUTO VPN".into());
+        r1.spd = Some(14.0);
+        let mut r2 = rec(2);
+        r2.vc = Some("Happ".into());
+        r2.vv = Some("2.4.1".into());
+        r2.vp = Some("AUTO VPN".into());
+        r2.spd = Some(16.0);
+        let mut r3 = rec(3);
+        r3.vc = Some("OpenVPN Connect".into());
+        r3.vv = Some("3.5.0".into());
+        r3.vp = Some("DG_Office".into());
+        r3.c = "red".into();
+        r3.spd = Some(1.5);
+        let stats = vpn_clients_summary(&[r1, r2, r3]);
+        assert_eq!(stats.len(), 2);
+        assert_eq!(stats[0].client, "Happ");
+        assert_eq!(stats[0].version.as_deref(), Some("2.4.1"));
+        assert_eq!(stats[0].checks, 2);
+        assert_eq!(stats[0].svn_mbps, Some(15.0));
+        assert_eq!(stats[1].client, "OpenVPN Connect");
+        assert_eq!(stats[1].bad, 1.0);
+        let text = vpn_clients_text(&stats);
+        assert!(text.contains("Happ v2.4.1") && text.contains("OpenVPN Connect v3.5.0"));
     }
 }

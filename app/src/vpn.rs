@@ -28,6 +28,9 @@ pub struct Client {
     /// показывается (0.9.8) — для админов: лог, отчёт в поддержку, метрики (`vs`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server: Option<String>,
+    /// 0.11.1: версия клиента VPN (из FileVersionInfo запущенного exe или реестра Uninstall).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
 }
 
 fn matches_any(text: &str, patterns: &[String]) -> bool {
@@ -50,6 +53,23 @@ impl Client {
     /// заказчик 03.11.
     pub fn place(&self) -> Option<&str> {
         self.profile.as_deref()
+    }
+
+    /// Полная строка клиента для отчёта/истории: название, версия, профиль/сервер.
+    pub fn full_label(&self, include_server: bool) -> String {
+        let mut parts = vec![self.name.clone()];
+        if let Some(v) = &self.version {
+            parts.push(format!("v{v}"));
+        }
+        let place = if include_server {
+            self.profile.as_deref().or(self.server.as_deref())
+        } else {
+            self.profile.as_deref()
+        };
+        if let Some(p) = place {
+            parts.push(p.to_string());
+        }
+        parts.join(" · ")
     }
 }
 
@@ -117,11 +137,13 @@ pub fn detect(
             profile = tag_for_server(v, s, &resolve);
         }
     }
+    let version = platform::version_of(&rule.name, &rule.processes);
     Some(Client {
         name: rule.name.clone(),
         profile,
         adapter: adapter.into(),
         server,
+        version,
     })
 }
 
@@ -252,6 +274,9 @@ pub struct Installed {
     pub running: bool,
     /// Профиль — то же безопасное название, что в меню (без ключей и ссылок).
     pub profile: Option<String>,
+    /// Версия клиента VPN (из exe процесса или реестра Uninstall).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
 }
 
 /// Какие клиенты из `vpn_clients` установлены (по папкам программы и настроек) и запущены (по процессам).
@@ -289,6 +314,7 @@ pub fn installed(rules: &[VpnClientRule]) -> Vec<Installed> {
                 name: r.name.clone(),
                 running,
                 profile: profile(&r.name),
+                version: platform::version_of(&r.name, &r.processes),
             })
         })
         .collect()
@@ -701,6 +727,144 @@ mod platform {
         }
         None
     }
+
+    /// Версия клиента VPN: сначала FileVersionInfo запущенного exe процесса, затем DisplayVersion из реестра Uninstall.
+    pub fn version_of(client_name: &str, proc_names: &[String]) -> Option<String> {
+        if let Some(v) = version_from_processes(proc_names) {
+            return Some(v);
+        }
+        version_from_uninstall(client_name)
+    }
+
+    fn version_from_processes(names: &[String]) -> Option<String> {
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::System::Threading::{
+            OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+        };
+        let procs = crate::diag::win::process_tree();
+        for (pid, _, pname) in &procs {
+            if !names.iter().any(|x| x.eq_ignore_ascii_case(pname)) {
+                continue;
+            }
+            unsafe {
+                let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, *pid);
+                if h.is_null() {
+                    continue;
+                }
+                let mut buf = vec![0u16; 1024];
+                let mut len = buf.len() as u32;
+                let ok = QueryFullProcessImageNameW(h, 0, buf.as_mut_ptr(), &mut len);
+                CloseHandle(h);
+                if ok != 0 && len > 0 {
+                    buf.truncate(len as usize);
+                    buf.push(0);
+                    if let Some(v) = file_version_w(&buf) {
+                        return Some(v);
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    fn file_version_w(path_w: &[u16]) -> Option<String> {
+        use windows_sys::Win32::Storage::FileSystem::{
+            GetFileVersionInfoSizeW, GetFileVersionInfoW, VS_FIXEDFILEINFO, VerQueryValueW,
+        };
+        unsafe {
+            let mut handle = 0u32;
+            let sz = GetFileVersionInfoSizeW(path_w.as_ptr(), &mut handle);
+            if sz == 0 {
+                return None;
+            }
+            let mut data = vec![0u8; sz as usize];
+            if GetFileVersionInfoW(path_w.as_ptr(), handle, sz, data.as_mut_ptr() as _) == 0 {
+                return None;
+            }
+            let root: [u16; 2] = [b'\\' as u16, 0];
+            let mut ptr: *mut std::ffi::c_void = std::ptr::null_mut();
+            let mut len = 0u32;
+            if VerQueryValueW(data.as_ptr() as _, root.as_ptr(), &mut ptr, &mut len) == 0
+                || ptr.is_null()
+                || (len as usize) < std::mem::size_of::<VS_FIXEDFILEINFO>()
+            {
+                return None;
+            }
+            let info = &*(ptr as *const VS_FIXEDFILEINFO);
+            let (ms, ls) = if info.dwProductVersionMS != 0 || info.dwProductVersionLS != 0 {
+                (info.dwProductVersionMS, info.dwProductVersionLS)
+            } else {
+                (info.dwFileVersionMS, info.dwFileVersionLS)
+            };
+            let (a, b, c, d) = (
+                (ms >> 16) & 0xFFFF,
+                ms & 0xFFFF,
+                (ls >> 16) & 0xFFFF,
+                ls & 0xFFFF,
+            );
+            if a == 0 && b == 0 && c == 0 && d == 0 {
+                return None;
+            }
+            Some(if d == 0 {
+                format!("{a}.{b}.{c}")
+            } else {
+                format!("{a}.{b}.{c}.{d}")
+            })
+        }
+    }
+
+    fn version_from_uninstall(client_name: &str) -> Option<String> {
+        use winreg::RegKey;
+        use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+        let want = client_name.to_lowercase();
+        let roots = [
+            (
+                HKEY_LOCAL_MACHINE,
+                "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall",
+            ),
+            (
+                HKEY_LOCAL_MACHINE,
+                "SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall",
+            ),
+            (
+                HKEY_CURRENT_USER,
+                "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall",
+            ),
+        ];
+        for (hive, path) in roots {
+            let Ok(base) = RegKey::predef(hive).open_subkey(path) else {
+                continue;
+            };
+            for sub in base.enum_keys().flatten() {
+                let Ok(k) = base.open_subkey(&sub) else {
+                    continue;
+                };
+                let Ok(dn): Result<String, _> = k.get_value("DisplayName") else {
+                    continue;
+                };
+                let dnl = dn.to_lowercase();
+                let matched = if want.contains("happ") {
+                    dnl == "happ" || dnl.starts_with("happ ") || dnl.contains("happ desktop")
+                } else if want.contains("connect") {
+                    dnl.contains("openvpn connect")
+                } else if want.contains("openvpn") {
+                    dnl.contains("openvpn") && !dnl.contains("connect")
+                } else {
+                    dnl.contains(&want)
+                };
+                if !matched {
+                    continue;
+                }
+                if let Ok(ver) = k.get_value::<String, _>("DisplayVersion") {
+                    let v = ver.trim().trim_start_matches('v').to_string();
+                    if !v.is_empty() && v.len() <= 32 {
+                        return Some(v);
+                    }
+                }
+            }
+        }
+        None
+    }
 }
 
 #[cfg(not(windows))]
@@ -713,6 +877,9 @@ mod platform {
         vec![]
     }
     pub fn server_of(_names: &[String]) -> Option<String> {
+        None
+    }
+    pub fn version_of(_client_name: &str, _proc_names: &[String]) -> Option<String> {
         None
     }
 }

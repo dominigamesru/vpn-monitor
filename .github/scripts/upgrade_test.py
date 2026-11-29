@@ -70,9 +70,8 @@ def main() -> int:
         "size": len(exe),
         "asset": f"domini-vpn-monitor-{new_ver}-windows-x64.exe",
     }
-    # как в release.yml (ADR 0018): имя с версией и старое — его ищут обновлятели до 0.10.0 (как этот последний релиз)
+    # как в release.yml (ADR 0018, с 0.11.1): только exe с версией и платформой (обновлятели 0.10.0+ читают exe.asset)
     (srv / f"v{new_ver}/domini-vpn-monitor-{new_ver}-windows-x64.exe").write_bytes(exe)
-    (srv / f"v{new_ver}/{'domini-vpn-monitor-beta.exe' if '-' in new_ver else 'domini-vpn-monitor.exe'}").write_bytes(exe)
     (srv / f"v{new_ver}/settings.json").write_text(json.dumps(new_settings, ensure_ascii=False, indent=2), encoding="utf-8")
     (srv / "latest/latest.version").write_text(new_ver + "\n", encoding="utf-8")
 

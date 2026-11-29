@@ -3,6 +3,9 @@
 Rust, один exe без рантаймов ([ADR 0001](adr/0001-rust.md)). Требования — [requirements.md](requirements.md), поставка —
 [ADR 0004](adr/0004-delivery-github-releases.md).
 
+## v0.11.1-beta.1
+- **Версия клиента VPN, история и отчёт:** определение версии клиента VPN (`vpn.rs`: `FileVersionInfo` / реестр `Uninstall`), поля `vv` и `ul` в `metrics.rs`, полоса «Клиент VPN» с отдельной палитрой в «Где было плохо» и колонка в «Когда было плохо» (`index.html`), отдача в `#now`, блок `environment` и сводка клиентов за 7 дней в отчётах (`api.rs`). Из релизов убран переходный `compat`-exe (ADR 0018).
+
 ## v0.11.0-beta.1
 - **Безопасность и PAT** ([ADR 0019](adr/0019-security-hardening-and-pat.md)): обмен AD → Data Center PAT для Confluence/Jira, префлайт-запрет HTTP SVN вне VPN (`check_credential_transport`), `Zeroize`, строгий allowlist `office.json`, `MIN_SAFE_VERSION`, сессионный `X-Domini-Token` и security headers в локальном API.
 - **Диагностика v2 и анти-штампид** ([ADR 0020](adr/0020-diagnostics-v2-physical-geo-and-tray-b.md)): физический `IP_UNICAST_IF` + физический UDP DNS для интернета DL/UL и стабильного GeoIP (`geo_cache` в `user.json`), лёгкий Confluence REST + `server_ms`, клиентская отсечка байт SVN/GitLab, `OPTIONS`-прогрев `svn_info` для Happ `fake-ip`, `svn_slow`, гибридный режим РФ/Happ для «мира», иконки трея Вариант B.

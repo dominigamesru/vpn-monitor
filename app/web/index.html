@@ -14,6 +14,7 @@
   --good: #1f9d55; --warn: #c98a00; --bad: #d6453d; --idle: #8b9bb0;
   --good-bg: #e6f5ec; --warn-bg: #fbf1d9; --bad-bg: #fbe7e5; --idle-bg: #edf0f4;
   --s1: #2a78d6; --s2: #eb6834; --s3: #1baf7a; --off-band: rgba(214,69,61,.08); --norm-band: rgba(31,157,85,.10);
+  --vc0: #2f5bea; --vc1: #7c3aed; --vc2: #0891b2; --vc3: #c026d3; --vc4: #0284c7; --vc5: #9333ea; --vc6: #0d9488; --vc7: #6366f1;
   --tip-bg: #15202e; --tip-ink: #f3f6fa; --tip-muted: #a9b6c7;
   --font: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
 }
@@ -23,6 +24,7 @@
   --good: #3cc274; --warn: #e8b23a; --bad: #f0675e; --idle: #7d8ca0;
   --good-bg: #13301f; --warn-bg: #3a2e10; --bad-bg: #3d1b19; --idle-bg: #1f2935;
   --s1: #3987e5; --s2: #d95926; --s3: #199e70; --off-band: rgba(240,103,94,.12); --norm-band: rgba(60,194,116,.12);
+  --vc0: #6f93ff; --vc1: #a78bfa; --vc2: #22d3ee; --vc3: #e879f9; --vc4: #38bdf8; --vc5: #c084fc; --vc6: #2dd4bf; --vc7: #818cf8;
   --tip-bg: #0a0f15; --tip-ink: #e6edf5; --tip-muted: #8d9db2; color-scheme: dark } }
 :root[data-theme="dark"] {
   --page: #0d131b; --surface: #161f2a; --surface-2: #1f2935; --ink: #e6edf5; --muted: #8d9db2; --line: #263342; --axis: #34445a;
@@ -30,6 +32,7 @@
   --good: #3cc274; --warn: #e8b23a; --bad: #f0675e; --idle: #7d8ca0;
   --good-bg: #13301f; --warn-bg: #3a2e10; --bad-bg: #3d1b19; --idle-bg: #1f2935;
   --s1: #3987e5; --s2: #d95926; --s3: #199e70; --off-band: rgba(240,103,94,.12); --norm-band: rgba(60,194,116,.12);
+  --vc0: #6f93ff; --vc1: #a78bfa; --vc2: #22d3ee; --vc3: #e879f9; --vc4: #38bdf8; --vc5: #c084fc; --vc6: #2dd4bf; --vc7: #818cf8;
   --tip-bg: #0a0f15; --tip-ink: #e6edf5; --tip-muted: #8d9db2; color-scheme: dark }
 * { box-sizing: border-box; }
 html, body { margin: 0; background: var(--page); color: var(--ink); }
@@ -37,8 +40,9 @@ body { font: 14px/1.5 var(--font); font-feature-settings: "tnum" 1; }
 main { max-width: 1120px; margin: 0 auto; padding: 20px 16px 48px; }
 header.top { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 18px; }
 header.top h1 { font-size: 18px; margin: 0; font-weight: 650; }
-header.top h1 { display: inline-flex; align-items: center; gap: 8px; }
+header.top h1 { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 header.top .ver { color: var(--muted); font-size: 13px; font-weight: 400; }
+header.top .hdr-loc { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: 13px; font-weight: 400; }
 a.ver { color: var(--muted); text-decoration: none; border-bottom: 1px dotted var(--muted); }
 a.ver:hover { color: var(--accent); border-color: var(--accent); }
 .agent { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 20px; margin-top: 12px; }
@@ -179,8 +183,12 @@ svg.branchline path { fill: none; stroke-width: 2; }
 .seg button[aria-pressed="true"] { background: var(--surface); color: var(--ink); box-shadow: 0 0 0 1px var(--line); font-weight: 600; }
 .legend { display: flex; gap: 14px; flex-wrap: wrap; color: var(--muted); font-size: 12px; margin-bottom: 8px; }
 .legend span { display: inline-flex; gap: 6px; align-items: center; }
-.legend b { width: 12px; height: 12px; border-radius: 3px; display: inline-block; background: var(--c); }
+.legend b { width: 12px; height: 12px; border-radius: 3px; display: inline-block; background: var(--c); flex: none; }
 .legend b.ln { height: 2px; width: 16px; border-radius: 1px; }
+.vc-legend { margin-top: -2px; margin-bottom: 10px; }
+.vc-tag { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--ink); }
+.vc-tag i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; flex: none; }
+.vc-tags { display: flex; flex-wrap: wrap; gap: 4px 10px; }
 .chart { position: relative; }
 .chart .label { font-size: 12.5px; color: var(--muted); margin: 14px 0 2px; display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .chart svg { display: block; width: 100%; overflow: visible; }
@@ -250,7 +258,7 @@ pre.log { background: var(--surface-2); border-radius: 10px; padding: 12px; over
 <body>
 <main>
   <header class="top">
-    <h1><span class="mini idle" id="mini" tabindex="0">…</span> Domini VPN Monitor <a class="ver" id="ver" href="#release-notes" target="_blank" rel="noopener" title="Что нового во всех версиях — откроется в новой вкладке"></a></h1>
+    <h1><span class="mini idle" id="mini" tabindex="0">…</span> Domini VPN Monitor <a class="ver" id="ver" href="#release-notes" target="_blank" rel="noopener" title="Что нового во всех версиях — откроется в новой вкладке"></a> <span class="hdr-loc" id="loc" hidden></span></h1>
     <nav class="tabs" aria-label="Разделы">
       <a href="#now">Сейчас</a><a href="#history">История</a><a href="#settings">Настройки</a><a href="#agent">AI-агент</a>
     </nav>
@@ -298,8 +306,9 @@ pre.log { background: var(--surface-2); border-radius: 10px; padding: 12px; over
     </div>
     <div class="card">
       <h2>Где было плохо</h2>
-      <p class="sub">Каждая полоса — своё звено: VPN включён, задержка VPN, скорость SVN, интернет; каждая проверка — как есть. Наведите на полосу — будет время.</p>
+      <p class="sub">Каждая полоса — своё звено: VPN включён, задержка VPN, скорость SVN, интернет и клиент VPN (разные цвета — разные клиенты, версии и профили). Наведите на полосу — будет время.</p>
       <div class="legend" id="laneLegend"></div>
+      <div class="legend vc-legend" id="vpnLegend" hidden></div>
       <div class="chart" id="lanes"></div>
     </div>
     <div class="card">
@@ -540,8 +549,8 @@ const R = () => S?.snapshot?.route || null;
 const mbps = (x) => x == null ? "—" : `${num(x, x < 10 ? 1 : 0)} Мбит/с`;
 const msf = (x) => x == null ? "—" : x >= 1000 ? `${num(x / 1000, 1)} с` : `${num(x)} мс`;
 const clientName = () => S?.snapshot?.client?.name || "VPN";
-// адрес сервера — только для админов (лог, отчёт); сотруднику — имя профиля или сервера (0.9.8)
-const clientFull = () => { const c = S?.snapshot?.client; return c ? `${c.name}${c.profile ? " · " + c.profile : ""}` : "клиент VPN не определён"; };
+// адрес сервера — только для админов (лог, отчёт); сотруднику — название, версия и профиль (0.11.1)
+const clientFull = () => { const c = S?.snapshot?.client; return c ? [c.name, c.version ? `v${c.version}` : "", c.profile || ""].filter(Boolean).join(" · ") : "клиент VPN не определён"; };
 const officeT = () => (S?.snapshot?.targets || []).filter((x) => x.role === "light" || x.role === "speed");
 function verdict() {
   const sn = S?.snapshot, r = R(), th = TH();
@@ -576,8 +585,17 @@ function verdict() {
 function renderHeader() {
   const v = verdict();
   const mini = $("#mini"); mini.className = `mini ${v.st}`; mini.textContent = v.idx; mini.setAttribute("aria-label", `${v.title}. ${v.sub}`);
-  const verEl = $("#ver");
-  verEl.replaceChildren(...[flagSvg(S.country_code), S.city ? document.createTextNode(` ${S.city} · `) : null, document.createTextNode(`версия ${S.version}`)].filter(Boolean));
+  $("#ver").textContent = `версия ${S.version}`;
+  const locEl = $("#loc");
+  const flag = flagSvg(S.country_code);
+  const place = S.city || S.country_code || "";
+  if (flag || place) {
+    locEl.hidden = false;
+    locEl.replaceChildren(...[flag, place ? document.createTextNode(place) : null].filter(Boolean));
+  } else {
+    locEl.hidden = true;
+    locEl.replaceChildren();
+  }
   const needLogin = !S?.login && (S?.snapshot?.targets || []).some((t) => /^нет входа/.test(t.note || ""));
   document.title = needLogin && !S?.paused ? "⚠️ Требуется вход — Domini VPN Monitor" : /^\d+$/.test(v.idx) ? `Domini VPN Monitor — ${v.idx}/99` : "Domini VPN Monitor";
 }
@@ -621,7 +639,8 @@ function renderNow() {
     const sMax = th.svn_good_mbps * 2, vMax = th.vpn_bad_ms * 1.15;
     row("Скорость SVN", P(r.st_svn), mbps(r.svn.value), (r.svn.value ?? 0) / sMax, th.svn_good_mbps / sMax, r.svn.value == null ? "Не мерили — проверка без скачивания или VPN выключен" : `Норма — от ${mbps(th.svn_good_mbps)}${sn.baseline?.speed_mbps != null ? `, обычно у вас ${mbps(sn.baseline.speed_mbps)}` : ""}; ${raw(r.svn, (x) => num(x, 1))}${r.inet.value ? `; до SVN доходит ${num((r.svn.value / r.inet.value) * 100)}% интернета` : ""}`);
     row("Задержка VPN", P(r.st_vpn_lat ?? r.st_vpn), msf(r.vpn.value), Math.min(r.vpn.value ?? 0, vMax) / vMax, th.vpn_good_ms / vMax, r.vpn.value == null ? "VPN не подключён" : `Норма — до ${msf(th.vpn_good_ms)}${sn.baseline?.latency_ms != null ? `, обычно у вас ${msf(sn.baseline.latency_ms)}` : ""}; ${raw(r.vpn, msf)}`);
-    row("Интернет", P(r.st_inet), mbps(r.inet.value), (r.inet.value ?? 0) / Math.max(th.inet_good_mbps * 4, r.inet.value ?? 0), th.inet_good_mbps / Math.max(th.inet_good_mbps * 4, r.inet.value ?? 0), `Нужно от ${mbps(th.inet_good_mbps)}; задержка ${msf(r.inet_ms.value)} (медленно — больше ${msf(th.inet_lat_warn_ms)})`);
+    const inetCmp = [`Нужно от ${mbps(th.inet_good_mbps)}`, ul != null ? `отдача ${mbps(ul)}` : null, `задержка ${msf(r.inet_ms.value)} (медленно — больше ${msf(th.inet_lat_warn_ms)})`, sn.internet?.physical_bound ? "напрямую через физ. интерфейс" : null].filter(Boolean).join("; ");
+    row("Интернет", P(r.st_inet), inetVal, (r.inet.value ?? 0) / Math.max(th.inet_good_mbps * 4, r.inet.value ?? 0), th.inet_good_mbps / Math.max(th.inet_good_mbps * 4, r.inet.value ?? 0), inetCmp);
   } else norms.append(el("div", { class: "empty", text: "Сравнивать пока не с чем." }));
   const li = $("#lineinfo"); li.replaceChildren();
   if (sn.lite) li.append(el("span", { text: `${cap(sn.lite)} — проверяю без скачивания` }));
@@ -677,13 +696,33 @@ function tipTarget(x) {
 }
 
 // ---------- ИСТОРИЯ ----------
+function recVpnLabel(r) {
+  if (r.b === "novpn") return null;
+  if (r.vc) return [r.vc, r.vv ? `v${r.vv}` : "", r.vp || ""].filter(Boolean).join(" · ");
+  return r.vpn || null;
+}
+function modeStr(arr) {
+  const cnt = new Map();
+  for (const s of arr) if (s) cnt.set(s, (cnt.get(s) || 0) + 1);
+  let best = null, n = 0;
+  for (const [k, v] of cnt) if (v > n) { best = k; n = v; }
+  return best;
+}
+function buildVpnColors(pts) {
+  const cnt = new Map();
+  for (const p of pts) if (p.vpnLabel) cnt.set(p.vpnLabel, (cnt.get(p.vpnLabel) || 0) + 1);
+  const sorted = [...cnt.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  const map = new Map();
+  sorted.forEach(([label], idx) => map.set(label, css(`--vc${idx % 8}`)));
+  return map;
+}
 function prepare(recs) {
   const keep = 25 * 60000; let li = null, lt = 0;
   return recs.map((r) => {
     if (r.inet != null) { li = r.inet; lt = r.t; }
     const inet = li != null && r.t - lt <= keep ? li : null;
     const off = r.b === "novpn", offline = r.b === "offline" || r.b === "captive";
-    return { t: r.t, off, score: off || offline ? null : r.s, ovh: r.ovh ?? null, lat: r.lat, share: r.share != null ? r.share * 100 : null, spd: r.spd, inet, inetRaw: r.inet ?? null,
+    return { t: r.t, off, score: off || offline ? null : r.s, ovh: r.ovh ?? null, lat: r.lat, share: r.share != null ? r.share * 100 : null, spd: r.spd, inet, inetRaw: r.inet ?? null, ul: r.ul ?? null, vpnLabel: recVpnLabel(r),
       vpn: off ? "bad" : offline || r.b === "unknown" ? "idle" : "good",
       // v0.6: те же звенья и пороги, что в меню (thresholds), но по каждой проверке как есть, без медианы
       ovhS: off || offline ? "idle" : r.lat != null ? (r.lat <= TH().vpn_good_ms ? "good" : r.lat <= TH().vpn_bad_ms ? "warn" : "bad") : "idle",
@@ -698,7 +737,8 @@ function bucket(pts, from, to, step) {
   for (let t = from - (from % step); t < to; t += step) {
     const g = pts.filter((p) => p.t >= t && p.t < t + step); if (!g.length) continue;
     const m = (k) => median(g.map((p) => p[k]));
-    out.push({ t: t + step / 2, step, off: g.filter((p) => p.off).length / g.length >= 0.5, score: m("score"), ovh: m("ovh"), lat: m("lat"), share: m("share"), spd: m("spd"), inet: m("inet"), inetRaw: m("inetRaw"),
+    out.push({ t: t + step / 2, step, off: g.filter((p) => p.off).length / g.length >= 0.5, score: m("score"), ovh: m("ovh"), lat: m("lat"), share: m("share"), spd: m("spd"), inet: m("inet"), inetRaw: m("inetRaw"), ul: m("ul"),
+      vpnLabel: modeStr(g.map((p) => p.vpnLabel)),
       vpn: worst(g.map((p) => p.vpn)), ovhS: worst(g.map((p) => p.ovhS)), shareS: worst(g.map((p) => p.shareS)), inetS: worst(g.map((p) => p.inetS)) });
   }
   return out;
@@ -715,22 +755,46 @@ const ttip = tippy(document.body, { content: "", theme: "vpn", trigger: "manual"
 function showTip(e, node) { ttip.setProps({ getReferenceClientRect: () => ({ width: 0, height: 0, top: e.clientY, bottom: e.clientY, left: e.clientX, right: e.clientX }) }); ttip.setContent(node); ttip.show(); }
 const hideTip = () => ttip.hide();
 const LANES = [["vpn", "VPN включён"], ["ovhS", "Задержка VPN"], ["shareS", "Скорость SVN"], ["inetS", "Интернет"]];
-function renderLanes(pts, from, to) {
+function renderLanes(pts, from, to, vcMap) {
   const host = $("#lanes"); host.replaceChildren();
   const lg = $("#laneLegend"); lg.replaceChildren(...["good", "warn", "bad", "idle"].map((s) => el("span", { class: s }, el("b"), WORD[s])));
-  const w = host.clientWidth || 900, row = 22, gap = 8, h = LANES.length * (row + gap) + 18, x = xs(from, to, w);
-  const svg = sv("svg", { viewBox: `0 0 ${w} ${h}`, height: h, role: "img", "aria-label": "Где было плохо по времени" });
+  const vlg = $("#vpnLegend");
+  if (vcMap.size) {
+    vlg.hidden = false;
+    vlg.replaceChildren(el("span", { text: "Клиент VPN:" }), ...[...vcMap.entries()].map(([label, col]) => el("span", {}, el("b", { style: `background:${col}` }), label)));
+  } else {
+    vlg.hidden = true;
+    vlg.replaceChildren();
+  }
+  const hasVpnLane = vcMap.size > 0;
+  const totalRows = LANES.length + (hasVpnLane ? 1 : 0);
+  const w = host.clientWidth || 900, row = 22, gap = 8, h = totalRows * (row + gap) + 18, x = xs(from, to, w);
+  const svg = sv("svg", { viewBox: `0 0 ${w} ${h}`, height: h, role: "img", "aria-label": "Где было плохо по времени и какой клиент VPN работал" });
   LANES.forEach(([k, name], i) => {
     const y = i * (row + gap); const l = sv("text", { x: 0, y: y + row / 2 + 4 }); l.textContent = name; svg.append(l);
     svg.append(sv("rect", { x: PAD_L, y, width: w - PAD_L - PAD_R, height: row, rx: 4, fill: css("--idle-bg") }));
     for (const p of pts) { if (p[k] === "idle") continue; const x0 = x(p.t - p.step / 2), x1 = x(p.t + p.step / 2); svg.append(sv("rect", { x: x0, y, width: Math.max(1, x1 - x0 - 1), height: row, fill: css("--" + p[k]) })); }
   });
+  if (hasVpnLane) {
+    const y = LANES.length * (row + gap);
+    const l = sv("text", { x: 0, y: y + row / 2 + 4 }); l.textContent = "Клиент VPN"; svg.append(l);
+    svg.append(sv("rect", { x: PAD_L, y, width: w - PAD_L - PAD_R, height: row, rx: 4, fill: css("--idle-bg") }));
+    for (const p of pts) {
+      if (!p.vpnLabel) continue;
+      const col = vcMap.get(p.vpnLabel); if (!col) continue;
+      const x0 = x(p.t - p.step / 2), x1 = x(p.t + p.step / 2);
+      svg.append(sv("rect", { x: x0, y, width: Math.max(1, x1 - x0 - 1), height: row, fill: col }));
+    }
+  }
   for (const [t, l] of ticks(from, to, w)) { const tx = sv("text", { x: x(t), y: h - 2, "text-anchor": "middle" }); tx.textContent = l; svg.append(tx); }
   const cl = sv("line", { y1: 0, y2: h - 16, stroke: css("--ink"), "stroke-width": 1, opacity: 0 }); svg.append(cl);
   crosses.push((t) => { if (t == null) return cl.setAttribute("opacity", 0); const xx = x(t); cl.setAttribute("x1", xx); cl.setAttribute("x2", xx); cl.setAttribute("opacity", .35); });
   const hit = sv("rect", { x: PAD_L, y: 0, width: w - PAD_L - PAD_R, height: h - 16, fill: "transparent" });
   hit.addEventListener("pointermove", (e) => { const r = svg.getBoundingClientRect(); const t = from + ((e.clientX - r.left) * (w / r.width) - PAD_L) / (w - PAD_L - PAD_R) * (to - from); const p = near(pts, t); if (!p) return; cross(p.t);
-    showTip(e, el("div", { class: "tip" }, el("span", { class: "mut", text: `${when(p.t - p.step / 2)}–${hhmm(p.t + p.step / 2)}` }), ...LANES.map(([k, n]) => el("div", { class: "r" }, el("span", { class: "k", text: n }), el("b", { text: WORD[p[k]] }))))); });
+    const vCol = p.vpnLabel ? vcMap.get(p.vpnLabel) : null;
+    showTip(e, el("div", { class: "tip" }, el("span", { class: "mut", text: `${when(p.t - p.step / 2)}–${hhmm(p.t + p.step / 2)}` }),
+      ...LANES.map(([k, n]) => el("div", { class: "r" }, el("span", { class: "k", text: n }), el("b", { text: WORD[p[k]] }))),
+      hasVpnLane ? el("div", { class: "r" }, el("span", { class: "k" }, vCol ? el("i", { style: `background:${vCol};height:8px;width:8px;border-radius:2px` }) : null, "Клиент VPN"), el("b", { text: p.vpnLabel || (p.off ? "выключен" : "—") })) : null)); });
   hit.addEventListener("pointerleave", () => { cross(null); hideTip(); });
   svg.append(hit); host.append(svg);
 }
@@ -767,6 +831,7 @@ function lineChart(host, pts, from, to, cfg) {
   hit.addEventListener("pointermove", (e) => { const r = svg.getBoundingClientRect(); const t = from + ((e.clientX - r.left) * (w / r.width) - PAD_L) / (w - PAD_L - PAD_R) * (to - from); const p = near(pts, t); if (!p) return; cross(p.t);
     showTip(e, el("div", { class: "tip" }, el("span", { class: "mut", text: p.step ? `${when(p.t - p.step / 2)}–${hhmm(p.t + p.step / 2)}, медиана` : when(p.t) }),
       ...cfg.series.map((s) => el("div", { class: "r" }, el("span", { class: "k" }, el("i", { style: `background:${s.color}` }), s.name), el("b", { text: p[s.key] == null ? (p.off ? "VPN выкл." : "—") : cfg.fmt(p[s.key]) }))),
+      p.vpnLabel ? el("span", { class: "mut", text: `VPN: ${p.vpnLabel}` }) : null,
       cfg.norm != null ? el("span", { class: "mut", text: `норма ${cfg.fmt(cfg.norm)}` }) : null)); });
   hit.addEventListener("pointerleave", () => { cross(null); hideTip(); });
   svg.append(hit, ...marks); wrap.append(svg); host.append(wrap);
@@ -777,7 +842,9 @@ function renderCharts(pts, from, to) {
   lineChart(host, pts, from, to, { title: "Оценка VPN", marks: true, max: 100, fmt: (v) => num(v), series: [{ key: "score", name: "Оценка", color: css("--s1") }] });
   lineChart(host, pts, from, to, { title: `Задержка VPN до офиса, мс (норма до ${num(th.vpn_good_ms)})`, fmt: (v) => `${num(v)} мс`, norm: th.vpn_good_ms, normLow: 0, normHigh: 1, series: [{ key: "lat", name: "Задержка VPN", color: css("--s1") }] });
   if (pts.some((p) => p.spd != null)) lineChart(host, pts, from, to, { title: `Скорость SVN, Мбит/с (норма от ${num(th.svn_good_mbps)})`, fmt: (v) => num(v, 1), norm: th.svn_good_mbps, normLow: 1, normHigh: 3, series: [{ key: "spd", name: "Скорость SVN", color: css("--s3") }] });
-  lineChart(host, pts, from, to, { title: "Интернет без VPN, Мбит/с", fmt: (v) => num(v, 1), series: [{ key: "inetRaw", name: "Интернет", color: css("--s2"), dots: range === "day" }] });
+  const inetSeries = [{ key: "inetRaw", name: "Скачивание", color: css("--s2"), dots: range === "day" }];
+  if (pts.some((p) => p.ul != null)) inetSeries.push({ key: "ul", name: "Отдача", color: css("--vc1"), dots: range === "day" });
+  lineChart(host, pts, from, to, { title: "Интернет без VPN, Мбит/с", fmt: (v) => num(v, 1), series: inetSeries });
 }
 function incidents(lanes, raw) {
   const kinds = [["vpn", "VPN в офис выключен"], ["ovhS", "Долгая задержка VPN"], ["shareS", "SVN качал медленно"], ["inetS", "Нет или слабый интернет"]];
@@ -786,6 +853,7 @@ function incidents(lanes, raw) {
     for (const p of lanes) { if (p[k] === "bad") { if (!cur) cur = { name, start: p.t - p.step / 2, end: 0, k }; cur.end = p.t + p.step / 2; cur.last = p.t; } else if (p[k] !== "idle" && (!cur || p.t - cur.last > p.step)) close(); }
     close(); }
   for (const i of out) { const r = raw.filter((p) => p.t >= i.start && p.t <= i.end);
+    i.clients = [...new Set(r.map((p) => p.vpnLabel).filter(Boolean))];
     if (i.k === "ovhS") { const v = r.map((p) => p.lat).filter((x) => x != null); i.worst = v.length ? `${num(Math.max(...v))} мс` : "—"; }
     else if (i.k === "shareS") { const v = r.map((p) => p.spd).filter((x) => x != null); i.worst = v.length ? `${num(Math.min(...v), 1)} Мбит/с` : "—"; }
     else i.worst = "—"; }
@@ -797,14 +865,19 @@ function incidentAction(i) {
   if (t) return el("a", { class: "tklink", href: /^https:\/\//.test(t.url) ? t.url : "#", target: "_blank", rel: "noopener", text: t.key, title: `Запрос ${t.key} отправлен ${when(t.created_ms)}` });
   const b = el("button", { class: "btn ghost sm", type: "button", text: "Запрос в Jira" });
   b.addEventListener("click", () => openSupport({ summary: `VPN Monitor: ${i.name} — ${when(i.start)}–${hhmm(i.end)}`,
-    intro: `Было плохо: ${i.name}, ${when(i.start)}–${hhmm(i.end)} (${dur(i.end - i.start)}), худшее — ${i.worst}.` }));
+    intro: `Было плохо: ${i.name}, ${when(i.start)}–${hhmm(i.end)} (${dur(i.end - i.start)}), худшее — ${i.worst}${i.clients?.length ? `, клиент VPN — ${i.clients.join(", ")}` : ""}.` }));
   return b; }
+function renderVpnCell(clients, vcMap) {
+  if (!clients || !clients.length) return el("span", { class: "st", text: "—" });
+  return el("div", { class: "vc-tags" }, ...clients.map((label) => el("span", { class: "vc-tag" }, el("i", { style: `background:${vcMap.get(label) || css("--idle")}` }), label)));
+}
 function renderHistory() {
   if (!H || !S) return; crosses.length = 0;
   const raw = prepare(H.records), step = range === "day" ? 600000 : 3600000;
   const lanes = bucket(raw, H.from, H.to, step), lines = range === "day" ? raw : lanes;
+  const vcMap = buildVpnColors(raw);
   $("#histInfo").textContent = `${H.records.length} проверок` + (range === "day" ? " · полосы — по 10 минут" : " · по часам");
-  renderLanes(lanes, H.from, H.to); renderCharts(lines, H.from, H.to);
+  renderLanes(lanes, H.from, H.to, vcMap); renderCharts(lines, H.from, H.to);
   const list = incidents(lanes, raw), host = $("#incidents"); host.replaceChildren();
   // итог недели (v0.7): сколько раз было плохо, сколько всего, обычные цифры и худший час — видно, система это или случай
   if (range === "week") {
@@ -822,13 +895,14 @@ function renderHistory() {
   if (!list.length && !sent.length) { host.append(el("div", { class: "empty", text: "За этот период всё было в норме." })); return; }
   const rows = [...list.slice(0, 30).map((i) => ({ t: i.start, i })), ...sent.map((k) => ({ t: k.created_ms, k }))].sort((a, b) => b.t - a.t);
   const tb = el("tbody"); for (const r of rows) {
-    if (r.i) { const i = r.i; tb.append(el("tr", {}, el("td", { class: "num", text: when(i.start) }), el("td", { class: "num", text: dur(i.end - i.start) }), el("td", {}, badge("bad", i.name)), el("td", { class: "num", text: i.worst }), el("td", {}, incidentAction(i)))); continue; }
+    if (r.i) { const i = r.i; tb.append(el("tr", {}, el("td", { class: "num", text: when(i.start) }), el("td", { class: "num", text: dur(i.end - i.start) }), el("td", {}, badge("bad", i.name)), el("td", {}, renderVpnCell(i.clients, vcMap)), el("td", { class: "num", text: i.worst }), el("td", {}, incidentAction(i)))); continue; }
     const k = r.k, [cls, word] = ST_CAT[k.status_category] || ["idle", "статус неизвестен"];
     tb.append(el("tr", { class: "tkrow" }, el("td", { class: "num", text: when(k.created_ms) }), el("td", { class: "num", text: "—" }),
       el("td", {}, el("span", { class: "st sent" }, el("i", { text: "↗", "aria-hidden": "true" }), `Отправлен запрос в Jira: ${k.summary.replace(/^VPN Monitor: /, "")}`)),
+      el("td", { text: "—" }),
       el("td", {}, el("span", { class: `pill ${cls}`, text: k.status || word })),
       el("td", {}, el("a", { class: "tklink", href: /^https:\/\//.test(k.url) ? k.url : "#", target: "_blank", rel: "noopener", text: k.key })))); }
-  host.append(el("div", { class: "tablewrap" }, el("table", {}, el("thead", {}, el("tr", {}, ...["Когда", "Сколько длилось", "Что", "Худшее", "Поддержка"].map((t) => el("th", { text: t })))), tb)));
+  host.append(el("div", { class: "tablewrap" }, el("table", {}, el("thead", {}, el("tr", {}, ...["Когда", "Сколько длилось", "Что", "Клиент VPN", "Худшее", "Поддержка"].map((t) => el("th", { text: t })))), tb)));
 }
 
 // ---------- ПОДКЛЮЧЕНИЕ ----------

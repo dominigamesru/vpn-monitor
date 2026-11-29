@@ -328,8 +328,8 @@ function spark(vals) {
 }
 const raw3 = (m, f) => m?.raw?.length ? h("span", { class: "tm", text: `проверки: ${m.raw.map(f).join(" · ")} → медиана ${f(m.value)}` }) : null;
 const clientName = () => S?.snapshot?.client?.name || "VPN";
-// адрес сервера — только для админов (лог, отчёт); сотруднику — имя профиля или сервера (0.9.8)
-const clientFull = () => { const c = S?.snapshot?.client; return c ? `${c.name}${c.profile ? " · " + c.profile : ""}` : "клиент VPN не определён"; };
+// адрес сервера — только для админов (лог, отчёт); сотруднику — название, версия и профиль (0.11.1)
+const clientFull = () => { const c = S?.snapshot?.client; return c ? [c.name, c.version ? `v${c.version}` : "", c.profile || ""].filter(Boolean).join(" · ") : "клиент VPN не определён"; };
 
 // ---------- состояние: вывод ----------
 function verdict() {
@@ -512,7 +512,7 @@ function viewDash() {
     tile("Скорость SVN", P(r?.st_svn), svn == null ? "—" : num(svn, 1), "Мбит/с", gauge(svn, Math.max(16, th.svn_good_mbps * 2), th.svn_good_mbps, P(r?.st_svn), B()?.speed_mbps), r?.because_office ? `${r.because_office} · норма от ${num(th.svn_good_mbps)}` : `норма от ${num(th.svn_good_mbps)}`, tipSvn),
     tile("Задержка VPN", P(r?.st_vpn_lat ?? r?.st_vpn), vpn == null ? "нет" : vpn >= 1000 ? num(vpn / 1000, 1) : num(vpn), vpn == null ? "" : vpn >= 1000 ? "с" : "мс", gauge(vpn == null ? 0 : Math.min(vpn, th.vpn_bad_ms * 1.15), th.vpn_bad_ms * 1.15, th.vpn_good_ms, P(r?.st_vpn_lat ?? r?.st_vpn), B()?.latency_ms != null ? Math.min(B().latency_ms, th.vpn_bad_ms * 1.15) : null), vpn == null ? "не подключён" : r?.because_vpn ? `${r.because_vpn} · норма до ${ms(th.vpn_good_ms)}` : `норма до ${ms(th.vpn_good_ms)}`, tipVpn),
     // приборная панель: мир — под интернетом (ChatGPT и др. идут напрямую или через VPN), справа — только офис
-    groupTile("Интернет", P(r?.st_inet), r?.inet.value == null ? "—" : mbps(r.inet.value), `задержка ${ms(r?.inet_ms.value)}${r && r.st_inet_lat !== "good" ? " — медленно" : ""}`, tipInet, worldT().map(worldRow)),
+    groupTile("Интернет", P(r?.st_inet), r?.inet.value == null ? "—" : (S?.snapshot?.internet?.upload_mbps != null ? `↓${num(r.inet.value, r.inet.value < 10 ? 1 : 0)} ↑${num(S.snapshot.internet.upload_mbps, S.snapshot.internet.upload_mbps < 10 ? 1 : 0)} Мбит/с` : mbps(r.inet.value)), `задержка ${ms(r?.inet_ms.value)}${r && r.st_inet_lat !== "good" ? " — медленно" : ""}`, tipInet, worldT().map(worldRow)),
     groupTile("Сервисы в офисе", P(r?.st_office), office().length ? `отвечают ${office().filter((t) => t.ok).length} из ${office().length}` : "—", "", null, office().map(officeRow))
   )];
 }
