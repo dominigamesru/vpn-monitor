@@ -11,58 +11,230 @@ pub const PROTOCOL: &str = "2025-06-18";
 pub trait Data {
     /// Сводка для поддержки — несколько строк текста.
     fn summary(&self) -> String;
-    /// Состояние для машины: вывод, маршрут, цифры звеньев, сервисы (JSON без секретов).
+    /// Состояние для машины: вывод, маршрут, цифры звеньев, сервисы, окружение, аварии (JSON без секретов).
     fn status(&self) -> Value;
-    /// История: `hour` / `day` / `week` — сводка (сколько проверок, когда было плохо, медианы).
+    /// Структурированное окружение машины (ОС, сеть, адаптеры, прокси, VPN-клиенты с версиями, статус токенов).
+    fn environment(&self) -> Value;
+    /// История: `hour` / `day` / `week` / `month` — сводка, отрезки «плохо», разбивка по клиентам VPN и сетям.
     fn history(&self, range: &str) -> Value;
-    /// Проверить сейчас и вернуть итог (может занять до минуты).
-    fn check(&self) -> String;
-    /// Диагностика подключения: шаги проверки каждого сервиса (последний отчёт или новый запуск).
-    fn diagnostics(&self) -> Value;
-    /// Хвост лога без секретов.
-    fn log_tail(&self, lines: usize) -> String;
+    /// Проверить сейчас (всё или конкретную цель `target`) и вернуть итог.
+    fn check(&self, target: Option<&str>) -> String;
+    /// Диагностика подключения: шаги проверки каждого сервиса (`fresh=true` форсирует новый прогон).
+    fn diagnostics(&self, fresh: bool) -> Value;
+    /// Read-only проба произвольного хоста: системный DNS vs физический, маршрут Windows, TCP, HTTP(S) HEAD.
+    fn probe_host(&self, host: &str, port: Option<u16>, scheme: Option<&str>) -> Value;
+    /// Парное к `vpn_probe_host`: предложить сотруднику добавить сервис в мониторинг (утверждает в UI).
+    fn suggest_target(
+        &self,
+        name: &str,
+        url: &str,
+        role: &str,
+        reason: &str,
+    ) -> Result<Value, String>;
+    /// Хвост лога без секретов с фильтрацией по тегу, уровню и подстроке.
+    fn log_tail(
+        &self,
+        lines: usize,
+        tag: Option<&str>,
+        level: Option<&str>,
+        query: Option<&str>,
+    ) -> String;
     /// Отчёт HTML (тёмная и светлая тема) — для показа агентом.
     fn report_html(&self) -> String;
+    /// Карта возможностей и инструкция для LLM (`/llms.txt`).
+    fn llms_txt(&self) -> String;
     fn version(&self) -> String;
     /// Уведомление Windows сотруднику (заголовок, текст, ссылка https) — агент привлекает внимание (v0.9).
     fn notify(&self, title: &str, text: &str, link: Option<&str>) -> String;
 }
 
+/// Единый документ `/llms.txt` для AI-агентов (отдаётся по `GET /llms.txt` и как MCP-ресурс `vpn://llms.txt`).
+pub fn llms_txt(base_url: &str, version: &str) -> String {
+    let base = base_url.trim_end_matches('/');
+    format!(
+        r#"# Domini VPN Monitor ({version}) — карта для AI-агентов
+
+Локальный инструмент диагностики корпоративной сети и VPN (Happ, OpenVPN Connect, OpenVPN GUI) на Windows.
+Работает только на `127.0.0.1`, пароли и токены никогда не возвращаются.
+
+## Подключение по MCP
+- Endpoint: `{base}/mcp` (Streamable HTTP, POST JSON-RPC 2.0, `Content-Type: application/json`)
+- Протокол: `{PROTOCOL}`
+
+## Инструменты MCP
+- `vpn_status` — текущее состояние, оценка 1–99, звенья маршрута (`интернет → VPN → офис → мир`), скорость скачивания и отдачи (`DL/UL`), клиент VPN (название, версия, профиль), окружение (`environment`), активные объявления админов (`announce`), микроджобы (`jobs`), открытые заявки Jira (`tickets`), пользовательские сервисы (`custom_targets`).
+- `vpn_probe_host(host, port?, scheme?)` — read-only проверка любого корпоративного или внешнего хоста: системный DNS vs физический UDP DNS, маршрут Windows (адаптер и `via_vpn`), TCP-коннект (`fake-ip` детектируется), TLS и `HTTP HEAD`.
+- `vpn_suggest_target(name, url, role?, reason?)` — парный инструмент к `vpn_probe_host`: предлагает сотруднику добавить проверенный хост в постоянный мониторинг, историю (30 дней) и отчёты сисадминам. Сотрудник сам утверждает или правит короткое имя в окне приложения.
+- `vpn_history(range?)` — история за `hour` | `day` | `week` | `month` (30 дней): отрезки «плохо» с клиентом VPN и сетью, разбивка `by_client` (Happ vs OpenVPN, версии и профили), `by_network` и `by_custom_target`, медианы `vpn_ms`, `svn_mbps`, `inet_mbps`, `inet_upload_mbps`.
+- `vpn_diagnostics(fresh?)` — пошаговая диагностика каждого сервиса (DNS → маршрут → TCP → HTTP → вход). Автоматически перепрогоняет, если отчёт старше 5 минут или передан `fresh: true`.
+- `vpn_check(target?)` — немедленная проверка всех сервисов или одного конкретного (`svn`, `jira`, `confluence`, `gitlab`, `world` или `custom_*`).
+- `vpn_log(lines?, tag?, level?, query?)` — чтение и фильтрация лога (`tag`: `probe`/`vpn`/`check`/`diag`/`update`/`office`; `level`: `warn`/`error`).
+- `vpn_report` — полная сводка для поддержки + окружение + диагностика + хвост лога.
+- `vpn_notify(title, text?, link?)` — уведомление Windows сотруднику (ссылки только `https://` на доверенные домены).
+
+## Готовые MCP-промпты (`prompts/list`)
+- `diagnose-corp-network` — пошаговое расследование проблемы с корпоративной сетью.
+- `compare-vpn-clients` — сравнение Happ и OpenVPN (версий и профилей) по истории.
+- `prepare-support-ticket` — сбор фактов для заявки сисадминам в Jira.
+
+## Ресурсы MCP
+- `vpn://status` — текстовая сводка для поддержки
+- `vpn://environment.json` — структурированное окружение машины
+- `vpn://report.html` — HTML-отчёт (светлая и тёмная тема)
+- `vpn://llms.txt` — этот документ
+
+## HTTP API (если агент без MCP)
+- `GET {base}/llms.txt` — этот документ
+- `GET {base}/api/help` — полная справка по HTTP API
+- `GET {base}/api/state` — полное состояние JSON
+- `GET {base}/api/history?range=day|week|month` — сырые записи истории (до 30 дней)
+- `GET {base}/api/summary` — текстовая сводка + окружение + клиенты за 7 дней
+- `GET {base}/api/diagnostics` — последний отчёт диагностики
+- `GET {base}/api/log?lines=200` — хвост лога
+- Изменяющие `POST`/`DELETE` требуют заголовка `X-Domini-VPN-Monitor: 1` (а критичные — ещё и сессионный токен окна `X-Domini-Token`).
+
+## Порядок диагностики проблем с корп. сетью
+1. Вызови `vpn_status`: сначала проверь `announce` (нет ли уже объявленной аварии у админов), `world_warning` (в РФ «мир» должен идти через Happ) и `route.cause` (`inet` vs `vpn` vs `office`).
+2. Помни про Happ `fake-ip` (`1.2.3.4` / `198.18.x.x`): `tcp=0мс` — это локальный TUN, реальную задержку смотри по `server_ms` и `ttfb_ms`.
+3. Если проблема с конкретным сервисом, которого нет в списке целей — вызови `vpn_probe_host`, чтобы увидеть DNS (системный vs физический), адаптер маршрута и TCP/HTTP-ответ. Если сервис нужен сотруднику регулярно — предложи добавить его через `vpn_suggest_target`.
+4. Для плавающих проблем вызови `vpn_history(range="week")` или `"month"` и сравни `by_client` и `by_network`, а при ошибках входа/обрыва — `vpn_log(level="warn")`.
+"#
+    )
+}
+
 fn tools() -> Value {
     let no_args = json!({"type": "object", "properties": {}, "additionalProperties": false});
     json!([
-        {"name": "vpn_status", "title": "Состояние VPN",
-         "description": "Можно ли сейчас работать и в чём причина, если нет: вывод, оценка 1–99, звенья маршрута интернет → VPN → офис → мир с цифрами, сервисы офиса и мира, клиент и профиль VPN, советы.",
+        {"name": "vpn_status", "title": "Состояние VPN и окружение",
+         "description": "Можно ли сейчас работать и в чём причина: вывод, оценка 1–99, маршрут интернет (DL+UL) → VPN → офис → мир, клиент VPN (название, версия, профиль), окружение (ОС, сеть, прокси, адаптеры, токены без секретов), объявления админов, микроджобы, заявки Jira и пользовательские сервисы.",
          "inputSchema": no_args, "annotations": {"readOnlyHint": true}},
-        {"name": "vpn_history", "title": "История VPN",
-         "description": "История за час, сутки или неделю: сколько проверок, когда и сколько было плохо, медианы задержки VPN, скорости SVN и интернета.",
-         "inputSchema": {"type": "object", "properties": {"range": {"type": "string", "enum": ["hour", "day", "week"], "description": "период, по умолчанию day"}}, "additionalProperties": false},
+        {"name": "vpn_history", "title": "История VPN (до 30 дней)",
+         "description": "История за hour, day, week или month (30 дней): отрезки «плохо» с клиентом VPN и сетью, разбивка по клиентам (версии/профили), сетям и пользовательским сервисам, медианы задержки VPN, SVN и интернета (DL и UL).",
+         "inputSchema": {"type": "object", "properties": {"range": {"type": "string", "enum": ["hour", "day", "week", "month"], "description": "период: hour, day, week или month (30 дней); по умолчанию day"}}, "additionalProperties": false},
          "annotations": {"readOnlyHint": true}},
-        {"name": "vpn_check", "title": "Проверить VPN сейчас",
-         "description": "Запускает проверку прямо сейчас (до минуты) и возвращает свежий итог. Безопасно: только читает сервисы офиса.",
-         "inputSchema": no_args, "annotations": {"readOnlyHint": false, "idempotentHint": true}},
+        {"name": "vpn_check", "title": "Проверить VPN или сервис сейчас",
+         "description": "Запускает свежую проверку (всё целиком или один конкретный сервис по target: svn, jira, confluence, gitlab, world или id пользовательского сервиса). Безопасно: только читает.",
+         "inputSchema": {"type": "object", "properties": {"target": {"type": "string", "description": "необязательно: id цели (svn, jira, confluence, gitlab, world или custom_...) для быстрой точечной проверки"}}, "additionalProperties": false},
+         "annotations": {"readOnlyHint": false, "idempotentHint": true}},
+        {"name": "vpn_probe_host", "title": "Проверить произвольный хост/порт",
+         "description": "Read-only диагностика любого корп. или внешнего хоста: системный DNS vs физический UDP DNS, маршрут Windows (адаптер и via_vpn), TCP handshake (детектирует fake-ip), TLS и HTTP HEAD. Пароли не шлёт, localhost/link-local запрещены. Парный к vpn_suggest_target.",
+         "inputSchema": {"type": "object", "properties": {
+             "host": {"type": "string", "description": "имя хоста, host:port или URL (например nexus.corp.dominigames.com или 172.20.8.10:5432)"},
+             "port": {"type": "integer", "minimum": 1, "maximum": 65535, "description": "порт (по умолчанию 443 для https, 80 для http)"},
+             "scheme": {"type": "string", "enum": ["https", "http", "tcp"], "description": "режим проверки: https, http или только tcp"}},
+           "required": ["host"], "additionalProperties": false},
+         "annotations": {"readOnlyHint": true}},
+        {"name": "vpn_suggest_target", "title": "Предложить добавить сервис в мониторинг",
+         "description": "Парный к vpn_probe_host: отправляет в UI VPN Monitor предложение добавить сервис в постоянный мониторинг, историю (30 дней) и отчёты сисадминам. Сотрудник сам утвердит или поправит короткое имя в окне приложения (без его подтверждения ничего не добавляется).",
+         "inputSchema": {"type": "object", "properties": {
+             "name": {"type": "string", "description": "короткое имя сервиса (например Nexus, Figma, Perplexity; 1–32 символа)"},
+             "url": {"type": "string", "description": "адрес https://..., http://... или tcp://host:port"},
+             "role": {"type": "string", "enum": ["office", "world"], "description": "office — корп. сервис (внутри офиса/VPN), world — внешний/мировой сервис"},
+             "reason": {"type": "string", "description": "коротко зачем добавить (покажется сотруднику в баннере)"}},
+           "required": ["name", "url"], "additionalProperties": false},
+         "annotations": {"readOnlyHint": false, "idempotentHint": true, "destructiveHint": false}},
+        {"name": "vpn_diagnostics", "title": "Пошаговая диагностика сервисов",
+         "description": "Шаги проверки каждого сервиса (DNS, маршрут, TCP, HTTP, вход) и окружение. Автоматически перепрогоняет, если прошлый отчёт старше 5 мин или передан fresh=true.",
+         "inputSchema": {"type": "object", "properties": {"fresh": {"type": "boolean", "description": "true — запустить свежую диагностику сейчас, не брать кэш"}}, "additionalProperties": false},
+         "annotations": {"readOnlyHint": true}},
+        {"name": "vpn_log", "title": "Лог VPN Monitor с фильтром",
+         "description": "Читает последние строки лога без секретов; можно фильтровать по тегу (probe, vpn, check, diag, update, office), уровню (warn, error) и подстроке.",
+         "inputSchema": {"type": "object", "properties": {
+             "lines": {"type": "integer", "minimum": 1, "maximum": 500, "description": "сколько строк вернуть (по умолчанию 100, до 500)"},
+             "tag": {"type": "string", "description": "фильтр по тегу в квадратных скобках, например probe, vpn, check, diag, update"},
+             "level": {"type": "string", "enum": ["all", "warn", "error"], "description": "all (по умолчанию), warn (WARN+ERROR) или error"},
+             "query": {"type": "string", "description": "подстрока для поиска без учёта регистра"}},
+           "additionalProperties": false},
+         "annotations": {"readOnlyHint": true}},
         {"name": "vpn_report", "title": "Отчёт для поддержки",
-         "description": "Полный отчёт для запроса в поддержку: сводка (пользователь, состояние, сервисы, клиенты VPN, профиль), советы, диагностика и хвост лога. Без паролей и токенов.",
+         "description": "Полный отчёт для запроса в поддержку: сводка (пользователь, состояние, сервисы, клиенты VPN с версиями, окружение), диагностика и хвост лога. Без паролей и токенов.",
          "inputSchema": no_args, "annotations": {"readOnlyHint": true}},
         {"name": "vpn_notify", "title": "Уведомить сотрудника",
-         "description": "Показывает уведомление Windows на компьютере сотрудника: заголовок, текст и необязательная ссылка (https) — кнопка «Открыть». Чтобы привлечь внимание: задача готова, нужен ответ, что-то сломалось.",
+         "description": "Показывает уведомление Windows на компьютере сотрудника: заголовок, текст и необязательная доверенная ссылка (https) — кнопка «Открыть».",
          "inputSchema": {"type": "object", "properties": {
              "title": {"type": "string", "description": "заголовок, до 80 символов"},
              "text": {"type": "string", "description": "текст, до 300 символов"},
-             "link": {"type": "string", "description": "ссылка https:// — откроется по кнопке «Открыть» или клику"}},
+             "link": {"type": "string", "description": "ссылка https:// на доверенный домен"}},
            "required": ["title"], "additionalProperties": false},
          "annotations": {"readOnlyHint": false, "idempotentHint": false, "destructiveHint": false}},
-        {"name": "vpn_diagnostics", "title": "Диагностика подключения",
-         "description": "Шаги проверки каждого сервиса: DNS, соединение, вход, что сделать.",
-         "inputSchema": no_args, "annotations": {"readOnlyHint": true}},
     ])
 }
 
 fn resources() -> Value {
     json!([
         {"uri": "vpn://status", "name": "status", "title": "Состояние VPN — текст", "mimeType": "text/plain"},
+        {"uri": "vpn://environment.json", "name": "environment", "title": "Окружение машины — JSON", "mimeType": "application/json"},
         {"uri": "vpn://report.html", "name": "report", "title": "Отчёт VPN — HTML", "mimeType": "text/html"},
+        {"uri": "vpn://llms.txt", "name": "llms", "title": "Инструкция для AI-агентов (llms.txt)", "mimeType": "text/markdown"},
     ])
+}
+
+fn prompts() -> Value {
+    json!([
+        {
+            "name": "diagnose-corp-network",
+            "title": "Диагностика проблем с корп. сетью и VPN",
+            "description": "Пошаговый разбор, почему не работает или тормозит корпоративный ресурс: аварии админов → маршрут → DNS/fake-ip → конкретный хост → сравнение клиентов.",
+            "arguments": [{"name": "symptom", "description": "на что жалуется сотрудник (например, «не открывается SVN» или «тормозит Jenkins»)", "required": false}]
+        },
+        {
+            "name": "compare-vpn-clients",
+            "title": "Сравнить клиенты VPN (Happ vs OpenVPN)",
+            "description": "Сравнить стабильность, задержку и скорость SVN по клиентам, версиям, профилям и сетям за неделю или 30 дней.",
+            "arguments": [{"name": "range", "description": "week или month (по умолчанию week)", "required": false}]
+        },
+        {
+            "name": "prepare-support-ticket",
+            "title": "Подготовить отчёт для сисадминов",
+            "description": "Собрать факты, окружение, логи и проблемные сервисы (включая пользовательские) для заявки в Jira без секретов.",
+            "arguments": [{"name": "problem", "description": "суть проблемы одной фразой", "required": false}]
+        }
+    ])
+}
+
+fn prompt_messages(name: &str, args: &Value) -> Option<Value> {
+    let text = match name {
+        "diagnose-corp-network" => {
+            let sym = args
+                .get("symptom")
+                .and_then(|v| v.as_str())
+                .unwrap_or("проблема с корпоративной сетью");
+            format!(
+                "Разбери проблему сотрудника: «{sym}».\n\
+                 Действуй строго по шагам:\n\
+                 1. Вызови `vpn_status`. Первым делом проверь `announce` (не объявлена ли уже общая авария), `route.cause` (интернет / VPN / офис) и `world_warning`.\n\
+                 2. Проверь `environment`: тип сети (Wi-Fi сигнал / кабель / лимит), активные прокси, клиент VPN (название, версия, профиль) и `fake_ip_detected` (при fake-ip `tcp=0мс` — это локальный TUN, реальную задержку смотри по `server_ms` / `ttfb_ms`).\n\
+                 3. Если сотрудник назвал конкретный сервис/домен — вызови `vpn_probe_host` по нему: сравни системный и физический DNS, адаптер маршрута (`via_vpn`) и TCP/HTTP-ответ. Если сервис нужен регулярно — предложи добавить его в мониторинг через `vpn_suggest_target`.\n\
+                 4. При ошибках входа или обрывах посмотри `vpn_log(level=\"warn\")` и `vpn_diagnostics(fresh=true)`.\n\
+                 5. Ответь по-русски: сначала короткий вывод (кто виноват), затем факты и конкретное действие."
+            )
+        }
+        "compare-vpn-clients" => {
+            let r = args.get("range").and_then(|v| v.as_str()).unwrap_or("week");
+            format!(
+                "Вызови `vpn_history(range=\"{r}\")` и `vpn_status`.\n\
+                 Сравни в таблице: клиенты VPN (`by_client`: название, версия, профиль — задержка, SVN Мбит/с, % плохих) и сети (`by_network`).\n\
+                 Ответь по-русски: на каком клиенте/версии/профиле работа стабильнее и на что переключиться."
+            )
+        }
+        "prepare-support-ticket" => {
+            let p = args
+                .get("problem")
+                .and_then(|v| v.as_str())
+                .unwrap_or("проблема с VPN / корпоративными сервисами");
+            format!(
+                "Подготовь короткое, фактологическое описание заявки в Jira для сисадминов по проблеме: «{p}».\n\
+                 1. Вызови `vpn_status`, `vpn_history(range=\"week\")` и `vpn_log(level=\"warn\", lines=60)`.\n\
+                 2. Если затронут нестандартный хост — вызови `vpn_probe_host` по нему.\n\
+                 3. Сформируй текст: суть проблемы, когда началось, виновное звено, клиент VPN (название, версия, профиль), сеть и локация, ключевые строки диагностики (без паролей и токенов)."
+            )
+        }
+        _ => return None,
+    };
+    Some(json!({
+        "description": name,
+        "messages": [{"role": "user", "content": {"type": "text", "text": text}}]
+    }))
 }
 
 fn text(t: String) -> Value {
@@ -92,22 +264,43 @@ pub fn handle(req: &Value, data: &dyn Data) -> Option<Value> {
             &id,
             json!({
                 "protocolVersion": PROTOCOL,
-                "capabilities": {"tools": {"listChanged": false}, "resources": {"listChanged": false}},
+                "capabilities": {
+                    "tools": {"listChanged": false},
+                    "resources": {"listChanged": false},
+                    "prompts": {"listChanged": false}
+                },
                 "serverInfo": {"name": "domini-vpn-monitor", "title": "Domini VPN Monitor", "version": data.version()},
-                "instructions": "Состояние VPN сотрудника: vpn_status — сейчас, vpn_history — за период, vpn_report — для запроса в поддержку. Отвечай по-русски, начинай с вывода и причины.",
+                "instructions": "Диагностика VPN и корп. сети сотрудника: сначала проверь vpn_status (в т.ч. announce, route.cause, environment и fake-ip); для нестандартного домена/порта вызови vpn_probe_host и при необходимости предложи добавить его в мониторинг через vpn_suggest_target (утверждает человек в UI); для динамики и сравнения Happ/OpenVPN — vpn_history (до 30 дней: month); для ошибок — vpn_log(level='warn'). Отвечай по-русски, начинай с вывода и причины.",
             }),
         ),
         "ping" => ok(&id, json!({})),
         "tools/list" => ok(&id, json!({"tools": tools()})),
         "resources/list" => ok(&id, json!({"resources": resources()})),
+        "prompts/list" => ok(&id, json!({"prompts": prompts()})),
+        "prompts/get" => {
+            let name = params.get("name").and_then(|n| n.as_str()).unwrap_or("");
+            let args = params.get("arguments").cloned().unwrap_or(Value::Null);
+            match prompt_messages(name, &args) {
+                Some(v) => ok(&id, v),
+                None => err(&id, -32602, &format!("неизвестный промпт: {name}")),
+            }
+        }
         "resources/read" => match params.get("uri").and_then(|u| u.as_str()) {
             Some("vpn://status") => ok(
                 &id,
                 json!({"contents": [{"uri": "vpn://status", "mimeType": "text/plain", "text": data.summary()}]}),
             ),
+            Some("vpn://environment.json") => ok(
+                &id,
+                json!({"contents": [{"uri": "vpn://environment.json", "mimeType": "application/json", "text": pretty(&data.environment())}]}),
+            ),
             Some("vpn://report.html") => ok(
                 &id,
                 json!({"contents": [{"uri": "vpn://report.html", "mimeType": "text/html", "text": data.report_html()}]}),
+            ),
+            Some("vpn://llms.txt") => ok(
+                &id,
+                json!({"contents": [{"uri": "vpn://llms.txt", "mimeType": "text/markdown", "text": data.llms_txt()}]}),
             ),
             _ => err(&id, -32602, "неизвестный ресурс"),
         },
@@ -122,8 +315,10 @@ pub fn handle(req: &Value, data: &dyn Data) -> Option<Value> {
                 }
                 "vpn_history" => {
                     let range = args.get("range").and_then(|r| r.as_str()).unwrap_or("day");
-                    let range = if ["hour", "day", "week"].contains(&range) {
+                    let range = if ["hour", "day", "week", "month"].contains(&range) {
                         range
+                    } else if range == "30d" {
+                        "month"
                     } else {
                         "day"
                     };
@@ -132,17 +327,100 @@ pub fn handle(req: &Value, data: &dyn Data) -> Option<Value> {
                     r["structuredContent"] = h;
                     ok(&id, r)
                 }
-                "vpn_check" => ok(&id, text(data.check())),
+                "vpn_check" => {
+                    let target = args
+                        .get("target")
+                        .and_then(|v| v.as_str())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty());
+                    ok(&id, text(data.check(target)))
+                }
+                "vpn_probe_host" => {
+                    let host = args
+                        .get("host")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .trim();
+                    if host.is_empty() {
+                        return Some(err(&id, -32602, "нужен host"));
+                    }
+                    let port = args
+                        .get("port")
+                        .and_then(|v| v.as_u64())
+                        .and_then(|p| u16::try_from(p).ok())
+                        .filter(|p| *p > 0);
+                    let scheme = args
+                        .get("scheme")
+                        .and_then(|v| v.as_str())
+                        .filter(|s| ["https", "http", "tcp"].contains(s));
+                    let res = data.probe_host(host, port, scheme);
+                    let mut r = text(pretty(&res));
+                    r["structuredContent"] = res;
+                    ok(&id, r)
+                }
+                "vpn_suggest_target" => {
+                    let tname = args
+                        .get("name")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .trim();
+                    let url = args
+                        .get("url")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .trim();
+                    if tname.is_empty() || url.is_empty() {
+                        return Some(err(&id, -32602, "нужны name и url"));
+                    }
+                    let role = args.get("role").and_then(|v| v.as_str()).unwrap_or("world");
+                    let reason = args.get("reason").and_then(|v| v.as_str()).unwrap_or("");
+                    match data.suggest_target(tname, url, role, reason) {
+                        Ok(res) => {
+                            let mut r = text(pretty(&res));
+                            r["structuredContent"] = res;
+                            ok(&id, r)
+                        }
+                        Err(e) => err(&id, -32602, &e),
+                    }
+                }
+                "vpn_diagnostics" => {
+                    let fresh = args.get("fresh").and_then(|v| v.as_bool()).unwrap_or(false);
+                    let d = data.diagnostics(fresh);
+                    let mut r = text(pretty(&d));
+                    r["structuredContent"] = d;
+                    ok(&id, r)
+                }
+                "vpn_log" => {
+                    let lines = args
+                        .get("lines")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(100)
+                        .clamp(1, 500) as usize;
+                    let tag = args
+                        .get("tag")
+                        .and_then(|v| v.as_str())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty());
+                    let level = args
+                        .get("level")
+                        .and_then(|v| v.as_str())
+                        .filter(|s| ["all", "warn", "error"].contains(s));
+                    let query = args
+                        .get("query")
+                        .and_then(|v| v.as_str())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty());
+                    ok(&id, text(data.log_tail(lines, tag, level, query)))
+                }
                 "vpn_report" => ok(
                     &id,
                     text(format!(
                         "{}\n\nДиагностика:\n{}\n\nЛог (последние строки):\n{}",
                         data.summary(),
-                        pretty(&data.diagnostics()),
-                        data.log_tail(80)
+                        pretty(&data.diagnostics(false)),
+                        data.log_tail(80, None, None, None)
                     )),
                 ),
-                "vpn_diagnostics" => ok(&id, text(pretty(&data.diagnostics()))),
                 "vpn_notify" => {
                     let title: String = args["title"]
                         .as_str()
@@ -208,23 +486,47 @@ mod tests {
         fn status(&self) -> Value {
             json!({"score": 47, "cause": "vpn"})
         }
+        fn environment(&self) -> Value {
+            json!({"os": {"version": "Windows 11"}})
+        }
         fn history(&self, range: &str) -> Value {
             json!({"range": range, "checks": 3})
         }
-        fn check(&self) -> String {
-            "проверено".into()
+        fn check(&self, target: Option<&str>) -> String {
+            format!("проверено: {}", target.unwrap_or("всё"))
         }
-        fn diagnostics(&self) -> Value {
-            json!({"targets": []})
+        fn diagnostics(&self, fresh: bool) -> Value {
+            json!({"targets": [], "fresh": fresh})
         }
-        fn log_tail(&self, _: usize) -> String {
-            "лог".into()
+        fn probe_host(&self, host: &str, port: Option<u16>, scheme: Option<&str>) -> Value {
+            json!({"ok": true, "host": host, "port": port.unwrap_or(443), "scheme": scheme.unwrap_or("https")})
+        }
+        fn suggest_target(
+            &self,
+            name: &str,
+            url: &str,
+            role: &str,
+            _reason: &str,
+        ) -> Result<Value, String> {
+            Ok(json!({"pending": true, "name": name, "url": url, "role": role}))
+        }
+        fn log_tail(
+            &self,
+            lines: usize,
+            tag: Option<&str>,
+            level: Option<&str>,
+            _query: Option<&str>,
+        ) -> String {
+            format!("лог({lines},{:?},{:?})", tag, level)
         }
         fn report_html(&self) -> String {
             "<!doctype html>".into()
         }
+        fn llms_txt(&self) -> String {
+            llms_txt("http://127.0.0.1:5151", "0.11.2")
+        }
         fn version(&self) -> String {
-            "0.7.1".into()
+            "0.11.2".into()
         }
         fn notify(&self, title: &str, _: &str, link: Option<&str>) -> String {
             format!(
@@ -245,6 +547,7 @@ mod tests {
         );
         assert_eq!(r["result"]["serverInfo"]["name"], "domini-vpn-monitor");
         assert_eq!(r["result"]["protocolVersion"], PROTOCOL);
+        assert!(r["result"]["capabilities"]["prompts"].is_object());
         let r = call(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}));
         let names: Vec<&str> = r["result"]["tools"]
             .as_array()
@@ -258,10 +561,24 @@ mod tests {
                 "vpn_status",
                 "vpn_history",
                 "vpn_check",
+                "vpn_probe_host",
+                "vpn_suggest_target",
+                "vpn_diagnostics",
+                "vpn_log",
                 "vpn_report",
-                "vpn_notify",
-                "vpn_diagnostics"
+                "vpn_notify"
             ]
+        );
+        let p = call(json!({"jsonrpc": "2.0", "id": 10, "method": "prompts/list"}));
+        assert_eq!(p["result"]["prompts"].as_array().unwrap().len(), 3);
+        let pg = call(
+            json!({"jsonrpc": "2.0", "id": 11, "method": "prompts/get", "params": {"name": "diagnose-corp-network", "arguments": {"symptom": "SVN висит"}}}),
+        );
+        assert!(
+            pg["result"]["messages"][0]["content"]["text"]
+                .as_str()
+                .unwrap()
+                .contains("SVN висит")
         );
         // уведомление — без ответа
         assert!(
@@ -287,18 +604,39 @@ mod tests {
         );
         assert_eq!(r["result"]["structuredContent"]["score"], 47);
         let r = call(
-            json!({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "vpn_history", "arguments": {"range": "bogus"}}}),
+            json!({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "vpn_history", "arguments": {"range": "month"}}}),
         );
-        assert_eq!(r["result"]["structuredContent"]["range"], "day");
+        assert_eq!(r["result"]["structuredContent"]["range"], "month");
+        let r = call(
+            json!({"jsonrpc": "2.0", "id": 40, "method": "tools/call", "params": {"name": "vpn_probe_host", "arguments": {"host": "nexus.corp.dominigames.com"}}}),
+        );
+        assert_eq!(r["result"]["structuredContent"]["ok"], true);
+        let r = call(
+            json!({"jsonrpc": "2.0", "id": 41, "method": "tools/call", "params": {"name": "vpn_suggest_target", "arguments": {"name": "Nexus", "url": "https://nexus.corp.dominigames.com", "role": "office"}}}),
+        );
+        assert_eq!(r["result"]["structuredContent"]["pending"], true);
+        let r = call(
+            json!({"jsonrpc": "2.0", "id": 42, "method": "tools/call", "params": {"name": "vpn_log", "arguments": {"lines": 50, "level": "warn", "tag": "vpn"}}}),
+        );
+        assert!(
+            r["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("50")
+        );
         let r = call(
             json!({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "nope"}}),
         );
         assert_eq!(r["error"]["code"], -32602);
         assert!(handle_body("{", &Fake).is_err());
         let r = call(
-            json!({"jsonrpc": "2.0", "id": 6, "method": "resources/read", "params": {"uri": "vpn://report.html"}}),
+            json!({"jsonrpc": "2.0", "id": 6, "method": "resources/read", "params": {"uri": "vpn://llms.txt"}}),
         );
-        assert_eq!(r["result"]["contents"][0]["mimeType"], "text/html");
+        assert_eq!(r["result"]["contents"][0]["mimeType"], "text/markdown");
+        let r = call(
+            json!({"jsonrpc": "2.0", "id": 60, "method": "resources/read", "params": {"uri": "vpn://environment.json"}}),
+        );
+        assert_eq!(r["result"]["contents"][0]["mimeType"], "application/json");
         let r = call(
             json!({"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "vpn_notify", "arguments": {"title": "Сборка готова", "link": "http://bad"}}}),
         );

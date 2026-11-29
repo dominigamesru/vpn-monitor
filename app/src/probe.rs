@@ -364,6 +364,19 @@ pub fn probe_target_with(
     let (a, url) = auth_for_url(t.kind(), secrets, url);
     let (mut headers, note) = (a.headers, a.missing);
 
+    // 0.11.2: пользовательские TCP-цели (`tcp://host:port`) — только DNS + TCP connect без HTTP и без паролей
+    if url.to_lowercase().starts_with("tcp://") {
+        let mut r = probe_tcp_target(
+            &t.id,
+            &t.name,
+            Some(t.role),
+            &url,
+            Duration::from_secs(t.timeout_sec.min(10)),
+        );
+        r.auth_used = a.label;
+        return r;
+    }
+
     // Защита пароля AD: никогда не слать секреты по открытому HTTP мимо VPN или на чужие домены!
     if !headers.is_empty()
         && let Err(why) = crate::net::check_credential_transport(&url, settings)
@@ -385,6 +398,8 @@ pub fn probe_target_with(
     } else if t.role == Role::Speed && t.id == "gitlab" {
         headers.push(("Range".into(), "bytes=0-131071".into()));
         Some(128 * 1024)
+    } else if t.role == Role::Custom {
+        Some(64 * 1024)
     } else {
         None
     };
@@ -400,7 +415,7 @@ pub fn probe_target_with(
         } else {
             Duration::from_secs(t.timeout_sec)
         },
-        if t.role == Role::World {
+        if matches!(t.role, Role::World | Role::Custom) {
             Some(Duration::from_millis(800))
         } else {
             full.then(|| Duration::from_secs(FULL_PROBE_SECS))
@@ -410,6 +425,15 @@ pub fn probe_target_with(
         t.role == Role::Light,
     );
     r.auth_used = a.label.clone();
+    // Для пользовательских корпоративных целей без пароля: 2xx/3xx/401/403 — сервер отвечает по сети
+    if t.role == Role::Custom && r.reachable {
+        let st = r.http_status.unwrap_or(0);
+        if (200..400).contains(&st) || st == 401 || st == 403 {
+            r.ok = true;
+            r.fail = None;
+            r.error = None;
+        }
+    }
     // 3× keep-alive PROPFIND для реального RTT метаданных SVN и оценки «мелких файлов/с»
     if t.kind() == AuthKind::Svn && r.reachable {
         let auth_only: Vec<(String, String)> = headers
@@ -478,6 +502,64 @@ pub fn probe_target_with(
         r.error = Some("Confluence вернул страницу входа — вход не принят: войдите логином AD заново или задайте CONFLUENCE_TOKEN".into());
     }
     r.into()
+}
+
+/// Проба пользовательской TCP-цели (`tcp://host:port`): DNS + TCP connect без HTTP и секретов.
+fn probe_tcp_target(
+    id: &str,
+    name: &str,
+    role: Option<Role>,
+    url: &str,
+    timeout: Duration,
+) -> ProbeResult {
+    let rest = url
+        .strip_prefix("tcp://")
+        .or_else(|| url.strip_prefix("TCP://"))
+        .unwrap_or(url)
+        .split('/')
+        .next()
+        .unwrap_or("");
+    let Some((host, port_s)) = rest.rsplit_once(':') else {
+        return ProbeResult::new(id, name, role, url, false)
+            .failed(Fail::Config, "нет порта tcp://");
+    };
+    let Ok(port) = port_s.parse::<u16>() else {
+        return ProbeResult::new(id, name, role, host, false).failed(Fail::Config, "неверный порт");
+    };
+    let mut r = ProbeResult::new(id, name, role, host, false);
+    let t0 = Instant::now();
+    let addrs: Vec<SocketAddr> = match (host, port).to_socket_addrs() {
+        Ok(it) => it.collect(),
+        Err(e) => return r.failed(Fail::Dns, format!("DNS: {e}")),
+    };
+    r.dns_ms = Some(ms(t0.elapsed()));
+    let Some(addr) = addrs
+        .iter()
+        .find(|a| a.is_ipv4())
+        .or(addrs.first())
+        .copied()
+    else {
+        return r.failed(Fail::Dns, "DNS вернул пустой список");
+    };
+    r.resolved = Some(addr.ip().to_string());
+    r.fake_ip = is_fake_ip(&addr);
+    let t_tcp = Instant::now();
+    match TcpStream::connect_timeout(&addr, timeout) {
+        Ok(_) => {
+            r.latency_ms = Some(ms(t_tcp.elapsed()));
+            r.reachable = true;
+            r.ok = true;
+            r
+        }
+        Err(e) => r.failed(
+            if e.kind() == std::io::ErrorKind::TimedOut {
+                Fail::Timeout
+            } else {
+                Fail::Connect
+            },
+            format!("TCP {host}:{port}: {e}"),
+        ),
+    }
 }
 
 /// Креды и адрес для цели. Для Confluence (и Basic AD, и PAT) ходим в лёгкий `/rest/api/user/current` (~200 байт

@@ -200,7 +200,7 @@ fn round2(v: f64) -> f64 {
     (v * 100.0).round() / 100.0
 }
 
-/// История проверок в памяти (текущий день + 7 полных) и запись файлов.
+/// История проверок в памяти (текущий день + 30 полных) и запись файлов `metrics_1d.json`, `metrics_7d.json`, `metrics_30d.json`.
 pub struct Store {
     dir: PathBuf,
     meta: Meta,
@@ -215,12 +215,16 @@ pub fn local_day_start(t_ms: i64) -> i64 {
 }
 
 impl Store {
-    /// Загружает историю из `metrics_7d.json` (если есть).
+    /// Загружает историю из `metrics_30d.json`, а при первом запуске после обновления — из `metrics_7d.json`.
     pub fn open(dir: &Path, meta: Meta) -> Self {
-        let records = std::fs::read_to_string(dir.join("metrics_7d.json"))
-            .ok()
-            .and_then(|t| serde_json::from_str::<File>(&t).ok())
-            .map(|f| f.records)
+        let records = ["metrics_30d.json", "metrics_7d.json"]
+            .iter()
+            .find_map(|name| {
+                std::fs::read_to_string(dir.join(name))
+                    .ok()
+                    .and_then(|t| serde_json::from_str::<File>(&t).ok())
+                    .map(|f| f.records)
+            })
             .unwrap_or_default();
         let mut s = Store {
             dir: dir.to_path_buf(),
@@ -232,11 +236,11 @@ impl Store {
     }
 
     fn trim(&mut self, now: i64) {
-        let from = local_day_start(now) - 7 * 86_400_000;
+        let from = local_day_start(now) - 30 * 86_400_000;
         self.records.retain(|r| r.t >= from);
     }
 
-    /// Добавляет проверку и переписывает оба файла. Ошибка записи не роняет приложение — уходит в лог.
+    /// Добавляет проверку и переписывает `metrics_1d.json`, `metrics_7d.json` и `metrics_30d.json`.
     pub fn push(&mut self, rec: Record) -> Result<(), String> {
         let now = rec.t;
         self.records.push(rec);
@@ -248,10 +252,18 @@ impl Store {
             .filter(|r| r.t >= today)
             .cloned()
             .collect();
+        let week_from = today - 7 * 86_400_000;
+        let week: Vec<Record> = self
+            .records
+            .iter()
+            .filter(|r| r.t >= week_from)
+            .cloned()
+            .collect();
         self.write("metrics_1d.json", "сутки", day)?;
+        self.write("metrics_7d.json", "сегодня и 7 полных дней", week)?;
         self.write(
-            "metrics_7d.json",
-            "сегодня и 7 полных дней",
+            "metrics_30d.json",
+            "сегодня и 30 полных дней",
             self.records.clone(),
         )
     }
@@ -698,16 +710,25 @@ mod tests {
         };
         let mut st = Store::open(&dir, meta.clone());
         let now = now_ms();
-        st.records.push(rec(now - 10 * 86_400_000)); // старше окна — уйдёт
-        st.records.push(rec(now - 2 * 86_400_000));
+        st.records.push(rec(now - 35 * 86_400_000)); // старше 30 дней — уйдёт
+        st.records.push(rec(now - 12 * 86_400_000)); // в 30d, но не в 7d
+        st.records.push(rec(now - 2 * 86_400_000)); // в 7d и 30d
         st.push(rec(now)).unwrap();
-        assert_eq!(st.records.len(), 2);
+        assert_eq!(st.records.len(), 3);
         let st2 = Store::open(&dir, meta);
-        assert_eq!(st2.records.len(), 2, "история читается из metrics_7d.json");
+        assert_eq!(st2.records.len(), 3, "история читается из metrics_30d.json");
         let day: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(dir.join("metrics_1d.json")).unwrap())
                 .unwrap();
+        let week: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.join("metrics_7d.json")).unwrap())
+                .unwrap();
+        let month: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.join("metrics_30d.json")).unwrap())
+                .unwrap();
         assert_eq!(day["records"].as_array().unwrap().len(), 1);
+        assert_eq!(week["records"].as_array().unwrap().len(), 2);
+        assert_eq!(month["records"].as_array().unwrap().len(), 3);
         assert_eq!(day["meta"]["computer"], "PC");
         std::fs::remove_dir_all(&dir).ok();
     }

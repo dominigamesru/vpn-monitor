@@ -203,6 +203,8 @@ pub enum Role {
     /// Сервис в мире (ChatGPT, Claude, Luma): доступен ли и через VPN ли (v0.5). В `settings.json` — только в
     /// `role_kind`: старые версии значение `world` в `role` не поймут.
     World,
+    /// Пользовательский корпоративный сервис (из `user.json → custom_targets`, только в памяти, в `settings.json` не пишется).
+    Custom,
     /// Значение из будущих версий.
     #[serde(other)]
     Unknown,

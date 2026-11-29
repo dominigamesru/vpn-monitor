@@ -238,6 +238,16 @@ pub fn connect_physical_tcp(
     std::net::TcpStream::connect_timeout(&addr, timeout)
 }
 
+/// Прямой UDP A-запрос через физический интерфейс (мимо Happ fake-ip / VPN DNS) — для сравнения DNS в `vpn_probe_host`.
+pub fn resolve_physical_v4(host: &str) -> Vec<Ipv4Addr> {
+    #[cfg(windows)]
+    if let Some(if_index) = crate::diag::physical_if_index() {
+        return physical::resolve_v4_direct(host, if_index);
+    }
+    let _ = host;
+    vec![]
+}
+
 /// Город и страна сотрудника по физическому каналу (мимо VPN): цепочка провайдеров (`ipwho.is` → `ipinfo.io` → `ipapi.co`),
 /// чтобы не упираться в лимит 429 одного `ipapi.co` на 150 пользователях.
 pub fn geo_direct() -> Result<GeoInfo, String> {
@@ -469,6 +479,19 @@ mod physical {
             let _ = ioctlsocket(s, FIONBIO, &mut blk);
             Ok(TcpStream::from_raw_socket(s as _))
         }
+    }
+
+    /// Публичный хелпер прямого UDP DNS через `if_index` (1.1.1.1 → 8.8.8.8).
+    pub(super) fn resolve_v4_direct(host: &str, if_index: u32) -> Vec<Ipv4Addr> {
+        let t = Duration::from_secs(2);
+        for dns in [Ipv4Addr::new(1, 1, 1, 1), Ipv4Addr::new(8, 8, 8, 8)] {
+            if let Some(ips) = dns_a_on_if(host, if_index, dns, t)
+                && !ips.is_empty()
+            {
+                return ips;
+            }
+        }
+        vec![]
     }
 
     /// Минимальный UDP DNS A-запрос через физический интерфейс (обходит Happ fake-ip `198.18.x.x` / `1.2.3.4`).

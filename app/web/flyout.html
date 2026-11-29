@@ -382,7 +382,7 @@ function worldTip(t, st) {
       kv([["задержка", t.reachable ? ms(t.latency) : "—"], ["маршрут", t.via_vpn == null ? "—" : t.via_vpn ? "через VPN" : "напрямую, без VPN"], t.adapter ? ["адаптер", t.adapter] : null]),
       !t.ok && t.error ? h("span", { class: "tm", text: t.error }) : t.http === 403 ? h("span", { class: "tm", text: "Отвечает проверкой Cloudflare (HTTP 403) — в браузере откроется." }) : null));
 }
-const office = () => (S?.snapshot?.targets || []).filter((t) => t.role === "light" || t.role === "speed");
+const office = () => (S?.snapshot?.targets || []).filter((t) => t.role === "light" || t.role === "speed" || t.role === "custom");
 const worldT = () => (S?.snapshot?.targets || []).filter((t) => t.role === "world");
 
 function tipInet() {

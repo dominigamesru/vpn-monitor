@@ -279,6 +279,259 @@ pub fn env_proxy() -> String {
     if s.is_empty() { "нет".into() } else { s }
 }
 
+/// 0.11.2: read-only диагностика произвольного хоста для MCP `vpn_probe_host`:
+/// системный DNS vs физический UDP DNS, маршрут Windows (адаптер и `via_vpn`), TCP handshake, опционально HTTP(S) HEAD.
+/// Пароли и токены никогда не отправляются; loopback и link-local запрещены.
+pub fn probe_host(
+    raw_host: &str,
+    port_arg: Option<u16>,
+    scheme_arg: Option<&str>,
+    settings: &Settings,
+) -> serde_json::Value {
+    use serde_json::json;
+    // Извлекаем чистый хост/порт/схему, если передали URL или host:port
+    let trimmed = raw_host.trim();
+    let (inferred_scheme, after_scheme) = if let Some(r) = trimmed.strip_prefix("https://") {
+        (Some("https"), r)
+    } else if let Some(r) = trimmed.strip_prefix("http://") {
+        (Some("http"), r)
+    } else if let Some(r) = trimmed.strip_prefix("tcp://") {
+        (Some("tcp"), r)
+    } else {
+        (None, trimmed)
+    };
+    let authority = after_scheme.split('/').next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') {
+        return json!({"ok": false, "error": "Укажите имя хоста или адрес без логина/пароля."});
+    }
+    let (host, parsed_port) = if let Some((h, p)) = authority.rsplit_once(':')
+        && let Ok(pn) = p.parse::<u16>()
+    {
+        (h.trim_matches(['[', ']']), Some(pn))
+    } else {
+        (authority.trim_matches(['[', ']']), None)
+    };
+    if host.is_empty()
+        || host.len() > 200
+        || host.chars().any(|c| c.is_control() || c.is_whitespace())
+        || crate::prefs::is_forbidden_host(host)
+    {
+        return json!({"ok": false, "error": "Недопустимый или запрещённый (localhost/link-local) адрес."});
+    }
+    let port = port_arg
+        .or(parsed_port)
+        .unwrap_or(match scheme_arg.or(inferred_scheme) {
+            Some("http") => 80,
+            _ => 443,
+        });
+    let scheme = scheme_arg.or(inferred_scheme).unwrap_or(match port {
+        80 => "http",
+        443 => "https",
+        _ => "tcp",
+    });
+
+    // 1. Системный DNS (через текущий стек Windows / Happ / OpenVPN)
+    let t_dns = Instant::now();
+    let sys_addrs: Vec<SocketAddr> = match (host, port).to_socket_addrs() {
+        Ok(it) => it.collect(),
+        Err(e) => {
+            let phys_ips: Vec<String> = net::resolve_physical_v4(host)
+                .into_iter()
+                .map(|ip| ip.to_string())
+                .collect();
+            return json!({
+                "ok": false,
+                "host": host, "port": port, "scheme": scheme,
+                "dns": {"ok": false, "error": e.to_string(), "ms": t_dns.elapsed().as_millis(), "physical_dns_ips": phys_ips},
+                "verdict": if phys_ips.is_empty() {
+                    "Имя не разрешается ни через системный, ни через физический DNS — проверьте опечатку или включите корпоративный VPN."
+                } else {
+                    "Физический DNS хост знает, а системный (VPN) не резолвит — проблема DNS внутри VPN-туннеля."
+                },
+            });
+        }
+    };
+    let dns_ms = t_dns.elapsed().as_millis() as u64;
+    let sys_ips: Vec<String> = sys_addrs.iter().map(|a| a.ip().to_string()).collect();
+    let Some(addr) = sys_addrs
+        .iter()
+        .find(|a| a.is_ipv4())
+        .or(sys_addrs.first())
+        .copied()
+    else {
+        return json!({"ok": false, "host": host, "error": "DNS вернул пустой список"});
+    };
+    let fake_ip = crate::probe::is_fake_ip(&addr);
+    let phys_ips: Vec<String> = if host.parse::<IpAddr>().is_ok() {
+        vec![]
+    } else {
+        net::resolve_physical_v4(host)
+            .into_iter()
+            .map(|ip| ip.to_string())
+            .collect()
+    };
+
+    // 2. Маршрут Windows (адаптер и via_vpn)
+    let route_info =
+        crate::vpn::route(&addr.ip(), &settings.vpn_clients, &settings.ignore_adapters);
+    let via_vpn = route_info.as_ref().map(|r| r.via_vpn);
+    let adapter_name = route_info.as_ref().map(|r| r.adapter.clone());
+    let adapter_desc = route_info.as_ref().map(|r| r.description.clone());
+
+    // 3. TCP handshake (таймаут 5 с)
+    let t_tcp = Instant::now();
+    let (tcp_ok, tcp_ms, tcp_err) = match TcpStream::connect_timeout(&addr, Duration::from_secs(5))
+    {
+        Ok(_) => (true, Some(t_tcp.elapsed().as_millis() as u64), None),
+        Err(e) => (false, None, Some(e.to_string())),
+    };
+
+    // 4. HTTP(S) HEAD (если scheme = http/https и TCP прошёл)
+    let url = match (scheme, port) {
+        ("https", 443) => format!("https://{host}/"),
+        ("http", 80) => format!("http://{host}/"),
+        ("https", p) => format!("https://{host}:{p}/"),
+        ("http", p) => format!("http://{host}:{p}/"),
+        _ => format!("tcp://{host}:{port}"),
+    };
+    let http_val = if matches!(scheme, "http" | "https") && tcp_ok {
+        let t_http = Instant::now();
+        match net::agent_no_redirect(Duration::from_secs(5))
+            .head(&url)
+            .call()
+        {
+            Ok(resp) => {
+                let st = resp.status().as_u16();
+                let loc = resp
+                    .headers()
+                    .get("location")
+                    .and_then(|v| v.to_str().ok())
+                    .map(net::sanitize_url);
+                let srv = resp
+                    .headers()
+                    .get("server")
+                    .and_then(|v| v.to_str().ok())
+                    .map(String::from);
+                json!({
+                    "ok": true,
+                    "status": st,
+                    "ttfb_ms": t_http.elapsed().as_millis() as u64,
+                    "location": loc,
+                    "server": srv,
+                })
+            }
+            Err(e) => json!({
+                "ok": false,
+                "error": e.to_string(),
+                "ttfb_ms": t_http.elapsed().as_millis() as u64,
+            }),
+        }
+    } else {
+        serde_json::Value::Null
+    };
+
+    let http_ok = http_val["ok"].as_bool().unwrap_or(false);
+    let overall_ok = if matches!(scheme, "http" | "https") {
+        tcp_ok && http_ok
+    } else {
+        tcp_ok
+    };
+    let is_corp = host.ends_with(".dominigames.com")
+        || host.ends_with(".corp")
+        || host.ends_with(".local")
+        || match addr.ip() {
+            IpAddr::V4(v4) => v4.is_private(),
+            _ => false,
+        };
+    let suggested_role = if is_corp { "office" } else { "world" };
+    let suggested_name = host
+        .split('.')
+        .next()
+        .map(|s| {
+            let mut ch = s.chars();
+            match ch.next() {
+                Some(first) => format!("{}{}", first.to_uppercase(), ch.as_str()),
+                None => host.to_string(),
+            }
+        })
+        .unwrap_or_else(|| host.to_string());
+
+    let verdict = if overall_ok {
+        if fake_ip {
+            format!(
+                "{host}:{port} отвечает через туннель (fake-ip {}, адаптер {}, HTTP {}).",
+                addr.ip(),
+                adapter_name.as_deref().unwrap_or("?"),
+                http_val["status"]
+                    .as_u64()
+                    .map(|s| s.to_string())
+                    .unwrap_or_else(|| "TCP ok".into())
+            )
+        } else {
+            format!(
+                "{host}:{port} доступен ({}, адаптер {}).",
+                if via_vpn == Some(true) {
+                    "через VPN"
+                } else {
+                    "напрямую без VPN"
+                },
+                adapter_name.as_deref().unwrap_or("?")
+            )
+        }
+    } else if !tcp_ok {
+        format!(
+            "TCP {host}:{port} ({}) не соединился через {}: {}.",
+            addr.ip(),
+            adapter_name.as_deref().unwrap_or("?"),
+            tcp_err.as_deref().unwrap_or("таймаут")
+        )
+    } else {
+        format!(
+            "TCP до {host}:{port} открылся{}, но HTTP/TLS не ответил: {}.",
+            if fake_ip {
+                " (локальный fake-ip TUN)"
+            } else {
+                ""
+            },
+            http_val["error"].as_str().unwrap_or("ошибка")
+        )
+    };
+
+    json!({
+        "ok": overall_ok,
+        "host": host,
+        "port": port,
+        "scheme": scheme,
+        "dns": {
+            "ok": true,
+            "ms": dns_ms,
+            "system_ips": sys_ips,
+            "physical_dns_ips": phys_ips,
+            "fake_ip": fake_ip,
+        },
+        "route": {
+            "ip": addr.ip().to_string(),
+            "adapter": adapter_name,
+            "description": adapter_desc,
+            "via_vpn": via_vpn,
+        },
+        "tcp": {
+            "ok": tcp_ok,
+            "ms": tcp_ms,
+            "error": tcp_err,
+            "fake_ip_local_tun": fake_ip && tcp_ok,
+        },
+        "http": http_val,
+        "verdict": verdict,
+        "suggested_target": {
+            "name": suggested_name,
+            "url": url,
+            "role": suggested_role,
+            "hint": "Чтобы добавить этот сервис в постоянный мониторинг и историю, вызовите vpn_suggest_target — сотрудник утвердит короткое имя в окне.",
+        }
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn diag_url(
     id: &str,
@@ -407,6 +660,15 @@ fn diag_url(
             };
             return d;
         }
+    }
+
+    // Для пользовательских TCP-целей (`tcp://host:port`) HTTP не нужен
+    if uri.scheme_str() == Some("tcp") {
+        d.verdict = "ok";
+        d.passed
+            .push(format!("TCP-порт {host}:{port} открыт ({tcp_ms} мс)"));
+        d.hint = format!("Порт {host}:{port} доступен.");
+        return d;
     }
 
     // HTTP (для тяжёлых файлов — Range: bytes=0-0, чтобы диагностика не качала мегабайты)

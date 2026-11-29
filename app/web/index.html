@@ -189,6 +189,15 @@ svg.branchline path { fill: none; stroke-width: 2; }
 .vc-tag { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--ink); }
 .vc-tag i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; flex: none; }
 .vc-tags { display: flex; flex-wrap: wrap; gap: 4px 10px; }
+.ct-list { list-style: none; padding: 0; margin: 10px 0 14px; display: grid; gap: 6px; }
+.ct-row { display: grid; grid-template-columns: auto minmax(0,1fr) auto; gap: 6px 10px; align-items: center; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; }
+.ct-row small { display: block; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.ct-form { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1.6fr) auto auto; gap: 10px; align-items: end; }
+@media (max-width: 720px) { .ct-form { grid-template-columns: 1fr; } }
+.ct-form select, .pt-card select { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--axis); border-radius: 8px; padding: 9px 10px; }
+.pt-card { display: grid; gap: 8px; padding: 12px 16px; margin-bottom: 14px; border-radius: 12px; background: var(--surface); border: 1px solid var(--line); border-left: 4px solid var(--accent); }
+.pt-card .pt-form { display: grid; grid-template-columns: minmax(0,1fr) auto auto auto; gap: 8px; align-items: center; }
+@media (max-width: 640px) { .pt-card .pt-form { grid-template-columns: 1fr; } }
 .chart { position: relative; }
 .chart .label { font-size: 12.5px; color: var(--muted); margin: 14px 0 2px; display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .chart svg { display: block; width: 100%; overflow: visible; }
@@ -267,6 +276,7 @@ pre.log { background: var(--surface-2); border-radius: 10px; padding: 12px; over
   <div class="banner" id="jsErr" hidden style="--c: var(--bad)"><p id="jsErrText"></p></div>
   <div class="banner" id="offlineBanner" hidden style="--c: var(--bad)"><p>Приложение не отвечает — возможно, перезапускается после обновления. Страница переподключится сама.</p></div>
   <div id="annBox"></div>
+  <div id="pendingBox"></div>
   <div class="banner" id="notifyBanner" hidden style="--c: var(--warn)"><p id="notifyBannerText"></p><div class="row"><button class="btn" type="button" data-open-notify>Открыть настройки уведомлений</button><button class="btn ghost" type="button" id="notifyLater">Не сейчас</button></div></div>
   <!-- 0.9.8: обновление пришло — поставить сейчас, не дожидаясь; до перезапуска в новую версию -->
   <div class="banner" id="updBanner" hidden><div id="updText"></div><button class="btn" id="updNow" type="button">Поставить сейчас</button></div>
@@ -301,7 +311,7 @@ pre.log { background: var(--surface-2); border-radius: 10px; padding: 12px; over
   </section>
   <section data-tab="history" hidden>
     <div class="filters">
-      <div class="seg" role="group" aria-label="Период"><button data-range="day" aria-pressed="true">Сутки</button><button data-range="week" aria-pressed="false">7 дней</button></div>
+      <div class="seg" role="group" aria-label="Период"><button data-range="day" aria-pressed="true">Сутки</button><button data-range="week" aria-pressed="false">7 дней</button><button data-range="month" aria-pressed="false">30 дней</button></div>
       <span class="st" id="histInfo"></span>
     </div>
     <div class="card">
@@ -367,6 +377,18 @@ pre.log { background: var(--surface-2); border-radius: 10px; padding: 12px; over
         <div class="choice" id="worldPolicyChoice"></div>
       </div>
     </div>
+    <div class="card" id="customTargetsCard">
+      <h2>Мои сервисы для проверки</h2>
+      <p class="sub">Добавьте корпоративный или внешний сервис (вручную или по предложению AI-агента) — он появится на вкладке «Сейчас», в истории (30 дней), в диагностике и в запросах сисадминам. Пароли AD туда никогда не отправляются.</p>
+      <ul class="ct-list" id="ctList"></ul>
+      <form class="ct-form" id="ctForm" autocomplete="off">
+        <label class="f">Короткое имя<input type="text" id="ctName" maxlength="32" placeholder="Nexus или Figma" required></label>
+        <label class="f">Адрес (https://, http:// или host:port)<input type="text" id="ctUrl" maxlength="240" placeholder="https://nexus.corp.dominigames.com" required></label>
+        <label class="f">Группа<select id="ctRole"><option value="office">Офис (VPN)</option><option value="world">Мир</option></select></label>
+        <button class="btn" type="submit" id="ctAddBtn">Добавить</button>
+      </form>
+      <p class="st" id="ctErr" style="margin:8px 0 0;color:var(--bad)" hidden></p>
+    </div>
     <div class="card">
       <div class="row" style="justify-content:space-between" id="diagnostics">
         <div><h2>Диагностика</h2><p class="sub" style="margin:0" id="diagInfo">Проверка каждого сервиса по шагам: сеть, VPN, вход.</p></div>
@@ -424,19 +446,21 @@ pre.log { background: var(--surface-2); border-radius: 10px; padding: 12px; over
       <div class="card">
         <h2>Что умеет агент</h2>
         <ul class="tools">
-          <li><b>vpn_status</b> — можно ли работать и в чём причина, звенья с цифрами, советы</li>
-          <li><b>vpn_history</b> — час, сутки или неделя: когда было плохо и обычные цифры</li>
-          <li><b>vpn_check</b> — проверить сейчас (до минуты)</li>
-          <li><b>vpn_report</b> — отчёт для запроса в поддержку</li>
-          <li><b>vpn_diagnostics</b> — шаги проверки каждого сервиса</li>
-          <li><b>vpn_notify</b> — показать вам уведомление Windows (заголовок, текст, ссылка): агент зовёт, когда задача готова</li>
+          <li><b>vpn_status</b> — состояние, маршрут (DL/UL), окружение (сеть, прокси, адаптеры, токены), объявления админов и пользовательские сервисы</li>
+          <li><b>vpn_probe_host</b> — проверить любой корп. или внешний хост/порт (системный vs физ. DNS, маршрут/адаптер, TCP, TLS/HTTP)</li>
+          <li><b>vpn_suggest_target</b> — предложить добавить проверенный сервис в мониторинг, историю и запросы сисадминам (вы утверждаете имя в окне)</li>
+          <li><b>vpn_history</b> — час, сутки, 7 или 30 дней: плохие отрезки с клиентом VPN и сетью, сравнение Happ и OpenVPN</li>
+          <li><b>vpn_check</b> — проверить сейчас всё или конкретный сервис (<code>svn</code>, <code>jira</code>, <code>world</code>, свой сервис)</li>
+          <li><b>vpn_diagnostics</b> — пошаговая диагностика каждого сервиса (с автообновлением)</li>
+          <li><b>vpn_log</b> — лог приложения с фильтрами по тегу, уровню и тексту</li>
+          <li><b>vpn_report</b> — полная сводка с окружением для запроса в поддержку</li>
+          <li><b>vpn_notify</b> — показать вам уведомление Windows (заголовок, текст, доверенная ссылка)</li>
         </ul>
-        <p class="sub">Попросите агента: «что с VPN?», «почему SVN медленный?», «собери отчёт для поддержки».</p>
+        <p class="sub">Также доступны готовые MCP-промпты (<code>diagnose-corp-network</code>, <code>compare-vpn-clients</code>, <code>prepare-support-ticket</code>) и ресурсы <code>vpn://llms.txt</code>, <code>vpn://environment.json</code>.</p>
       </div>
       <div class="card">
-        <h2>API для скриптов</h2>
-        <p class="sub">Те же данные — обычным HTTP: <a id="apiHelp" href="/api/help" target="_blank" rel="noopener">/api/help</a>
-          (адреса и примеры). Меняющие запросы — POST с заголовком <code>X-Domini-VPN-Monitor: 1</code>.</p>
+        <h2>API для скриптов и /llms.txt</h2>
+        <p class="sub">Карта для любых AI-агентов: <a id="llmsLink" href="/llms.txt" target="_blank" rel="noopener">/llms.txt</a> · справка HTTP API: <a id="apiHelp" href="/api/help" target="_blank" rel="noopener">/api/help</a>. Меняющие запросы — POST с заголовком <code>X-Domini-VPN-Monitor: 1</code>.</p>
         <pre class="code" id="cmdCurl"></pre>
       </div>
     </div>
@@ -551,7 +575,7 @@ const msf = (x) => x == null ? "—" : x >= 1000 ? `${num(x / 1000, 1)} с` : `$
 const clientName = () => S?.snapshot?.client?.name || "VPN";
 // адрес сервера — только для админов (лог, отчёт); сотруднику — название, версия и профиль (0.11.1)
 const clientFull = () => { const c = S?.snapshot?.client; return c ? [c.name, c.version ? `v${c.version}` : "", c.profile || ""].filter(Boolean).join(" · ") : "клиент VPN не определён"; };
-const officeT = () => (S?.snapshot?.targets || []).filter((x) => x.role === "light" || x.role === "speed");
+const officeT = () => (S?.snapshot?.targets || []).filter((x) => x.role === "light" || x.role === "speed" || x.role === "custom");
 function verdict() {
   const sn = S?.snapshot, r = R(), th = TH();
   if (S?.paused) return { st: "idle", idx: "II", title: `Проверки на паузе до ${hhmm(S.prefs.pause_until_ms)}`, sub: "«Проверить» — разовая проверка" };
@@ -687,6 +711,67 @@ function renderAnnounce() { const box = $("#annBox"); box.replaceChildren();
   for (const a of S?.announce || []) { const x = el("button", { class: "annx", type: "button", "aria-label": "Закрыть сообщение", title: "Закрыть", text: "×" });
     x.addEventListener("click", async () => { const r = await api("/api/announce/dismiss", { method: "POST", body: JSON.stringify({ key: a.dismiss_key }) }).catch(() => null); if (r) S.announce = r.announce; renderAnnounce(); });
     box.append(el("div", { class: `ann ${a.level}` }, el("div", {}, el("b", { text: a.title }), a.text ? el("p", { text: a.text }) : null, a.link && /^https:\/\//.test(a.link) ? el("a", { href: a.link, target: "_blank", rel: "noopener", text: "Подробнее" }) : null), x)); } }
+// предложения от AI-агента (0.11.2): сотрудник утверждает или правит короткое имя
+let pendingKey = "";
+function renderPending() {
+  const list = S?.prefs?.pending_targets || [];
+  const key = list.map((p) => `${p.id}|${p.url}|${p.name}`).join(";");
+  if (key === pendingKey) return;
+  pendingKey = key;
+  const box = $("#pendingBox"); box.replaceChildren();
+  for (const p of list) {
+    const nameIn = el("input", { type: "text", value: p.name, maxlength: "32", "aria-label": "Короткое имя сервиса" });
+    const roleSel = el("select", { "aria-label": "Группа" },
+      el("option", { value: "office", text: "Офис (VPN)" }),
+      el("option", { value: "world", text: "Мир" }));
+    roleSel.value = p.role === "office" ? "office" : "world";
+    const errEl = el("span", { class: "st", style: "color:var(--bad)" });
+    const okBtn = el("button", { class: "btn sm", type: "button", text: "Добавить" });
+    const noBtn = el("button", { class: "btn ghost sm", type: "button", text: "Отклонить" });
+    okBtn.addEventListener("click", async () => {
+      okBtn.disabled = true; errEl.textContent = "";
+      const r = await api("/api/custom-targets", { method: "POST", body: JSON.stringify({ name: nameIn.value, url: p.url, role: roleSel.value, pending_id: p.id }) }).catch(() => ({ error: "Нет связи с приложением" }));
+      if (r.error) { errEl.textContent = r.error; okBtn.disabled = false; return; }
+      pendingKey = ""; poll(true);
+    });
+    noBtn.addEventListener("click", async () => {
+      noBtn.disabled = true;
+      await api("/api/pending-targets/dismiss", { method: "POST", body: JSON.stringify({ id: p.id }) }).catch(() => {});
+      pendingKey = ""; poll(true);
+    });
+    box.append(el("div", { class: "pt-card" },
+      el("div", {}, el("b", { text: "AI-агент предлагает отслеживать сервис" }), el("span", { class: "st", text: ` · ${p.url}${p.reason ? " — " + p.reason : ""}` })),
+      el("div", { class: "pt-form" }, nameIn, roleSel, okBtn, noBtn),
+      errEl));
+  }
+}
+function renderCustomTargets() {
+  const host = $("#ctList"); if (!host) return;
+  const list = S?.prefs?.custom_targets || [];
+  const tgs = S?.snapshot?.targets || [];
+  if (!list.length) { host.replaceChildren(el("li", { class: "st", text: "Пока ничего не добавлено." })); return; }
+  host.replaceChildren(...list.map((ct) => {
+    const live = tgs.find((x) => x.id === ct.id);
+    const st = !live ? "idle" : live.ok ? "good" : live.reachable ? "warn" : "bad";
+    const liveTxt = !live ? "ждёт проверки" : live.ok ? `${live.latency != null ? num(live.latency) + " мс" : "отвечает"}${live.via_vpn != null ? (live.via_vpn ? " · VPN" : " · напрямую") : ""}` : (live.error || "не отвечает");
+    const del = el("button", { class: "btn ghost sm", type: "button", text: "Удалить" });
+    del.addEventListener("click", async () => { del.disabled = true; await api("/api/custom-targets", { method: "DELETE", body: JSON.stringify({ id: ct.id }) }).catch(() => {}); poll(true); });
+    return el("li", { class: "ct-row" },
+      el("span", { class: `dot ${st}` }),
+      el("div", {}, el("b", { text: ct.name }), el("span", { class: "st", text: ` · ${ct.role === "office" ? "Офис" : "Мир"}${ct.added_by === "agent" ? " · от агента" : ""}` }), el("small", { text: `${ct.url} — ${liveTxt}` })),
+      del);
+  }));
+}
+$("#ctForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const btn = $("#ctAddBtn"), err = $("#ctErr");
+  btn.disabled = true; err.hidden = true;
+  const r = await api("/api/custom-targets", { method: "POST", body: JSON.stringify({ name: $("#ctName").value, url: $("#ctUrl").value, role: $("#ctRole").value }) }).catch(() => ({ error: "Приложение не ответило" }));
+  btn.disabled = false;
+  if (r.error) { err.textContent = r.error; err.hidden = false; return; }
+  $("#ctName").value = ""; $("#ctUrl").value = "";
+  poll(true);
+});
 function tipTarget(x) {
   const st = x.ok ? "good" : x.reachable ? "warn" : "bad";
   return el("div", { class: "tip" }, el("span", { class: "big", text: x.name }),
@@ -718,11 +803,15 @@ function buildVpnColors(pts) {
 }
 function prepare(recs) {
   const keep = 25 * 60000; let li = null, lt = 0;
+  const customNames = new Map((S?.prefs?.custom_targets || []).map((c) => [c.id, c.name]));
   return recs.map((r) => {
     if (r.inet != null) { li = r.inet; lt = r.t; }
     const inet = li != null && r.t - lt <= keep ? li : null;
     const off = r.b === "novpn", offline = r.b === "offline" || r.b === "captive";
-    return { t: r.t, off, score: off || offline ? null : r.s, ovh: r.ovh ?? null, lat: r.lat, share: r.share != null ? r.share * 100 : null, spd: r.spd, inet, inetRaw: r.inet ?? null, ul: r.ul ?? null, vpnLabel: recVpnLabel(r),
+    const cEntries = Object.entries(r.tg || {}).filter(([k]) => k.startsWith("custom_"));
+    const customBad = cEntries.filter(([, v]) => !v.ok).map(([k]) => customNames.get(k) || k.replace(/^custom_/, ""));
+    const customS = !cEntries.length ? "idle" : customBad.length ? "bad" : "good";
+    return { t: r.t, off, score: off || offline ? null : r.s, ovh: r.ovh ?? null, lat: r.lat, share: r.share != null ? r.share * 100 : null, spd: r.spd, inet, inetRaw: r.inet ?? null, ul: r.ul ?? null, vpnLabel: recVpnLabel(r), customS, customBad,
       vpn: off ? "bad" : offline || r.b === "unknown" ? "idle" : "good",
       // v0.6: те же звенья и пороги, что в меню (thresholds), но по каждой проверке как есть, без медианы
       ovhS: off || offline ? "idle" : r.lat != null ? (r.lat <= TH().vpn_good_ms ? "good" : r.lat <= TH().vpn_bad_ms ? "warn" : "bad") : "idle",
@@ -739,6 +828,7 @@ function bucket(pts, from, to, step) {
     const m = (k) => median(g.map((p) => p[k]));
     out.push({ t: t + step / 2, step, off: g.filter((p) => p.off).length / g.length >= 0.5, score: m("score"), ovh: m("ovh"), lat: m("lat"), share: m("share"), spd: m("spd"), inet: m("inet"), inetRaw: m("inetRaw"), ul: m("ul"),
       vpnLabel: modeStr(g.map((p) => p.vpnLabel)),
+      customS: worst(g.map((p) => p.customS)),
       vpn: worst(g.map((p) => p.vpn)), ovhS: worst(g.map((p) => p.ovhS)), shareS: worst(g.map((p) => p.shareS)), inetS: worst(g.map((p) => p.inetS)) });
   }
   return out;
@@ -766,17 +856,19 @@ function renderLanes(pts, from, to, vcMap) {
     vlg.hidden = true;
     vlg.replaceChildren();
   }
+  const hasCustom = pts.some((p) => p.customS && p.customS !== "idle");
+  const activeLanes = hasCustom ? [...LANES, ["customS", "Мои сервисы"]] : LANES;
   const hasVpnLane = vcMap.size > 0;
-  const totalRows = LANES.length + (hasVpnLane ? 1 : 0);
+  const totalRows = activeLanes.length + (hasVpnLane ? 1 : 0);
   const w = host.clientWidth || 900, row = 22, gap = 8, h = totalRows * (row + gap) + 18, x = xs(from, to, w);
   const svg = sv("svg", { viewBox: `0 0 ${w} ${h}`, height: h, role: "img", "aria-label": "Где было плохо по времени и какой клиент VPN работал" });
-  LANES.forEach(([k, name], i) => {
+  activeLanes.forEach(([k, name], i) => {
     const y = i * (row + gap); const l = sv("text", { x: 0, y: y + row / 2 + 4 }); l.textContent = name; svg.append(l);
     svg.append(sv("rect", { x: PAD_L, y, width: w - PAD_L - PAD_R, height: row, rx: 4, fill: css("--idle-bg") }));
     for (const p of pts) { if (p[k] === "idle") continue; const x0 = x(p.t - p.step / 2), x1 = x(p.t + p.step / 2); svg.append(sv("rect", { x: x0, y, width: Math.max(1, x1 - x0 - 1), height: row, fill: css("--" + p[k]) })); }
   });
   if (hasVpnLane) {
-    const y = LANES.length * (row + gap);
+    const y = activeLanes.length * (row + gap);
     const l = sv("text", { x: 0, y: y + row / 2 + 4 }); l.textContent = "Клиент VPN"; svg.append(l);
     svg.append(sv("rect", { x: PAD_L, y, width: w - PAD_L - PAD_R, height: row, rx: 4, fill: css("--idle-bg") }));
     for (const p of pts) {
@@ -793,7 +885,7 @@ function renderLanes(pts, from, to, vcMap) {
   hit.addEventListener("pointermove", (e) => { const r = svg.getBoundingClientRect(); const t = from + ((e.clientX - r.left) * (w / r.width) - PAD_L) / (w - PAD_L - PAD_R) * (to - from); const p = near(pts, t); if (!p) return; cross(p.t);
     const vCol = p.vpnLabel ? vcMap.get(p.vpnLabel) : null;
     showTip(e, el("div", { class: "tip" }, el("span", { class: "mut", text: `${when(p.t - p.step / 2)}–${hhmm(p.t + p.step / 2)}` }),
-      ...LANES.map(([k, n]) => el("div", { class: "r" }, el("span", { class: "k", text: n }), el("b", { text: WORD[p[k]] }))),
+      ...activeLanes.map(([k, n]) => el("div", { class: "r" }, el("span", { class: "k", text: n }), el("b", { text: WORD[p[k]] }))),
       hasVpnLane ? el("div", { class: "r" }, el("span", { class: "k" }, vCol ? el("i", { style: `background:${vCol};height:8px;width:8px;border-radius:2px` }) : null, "Клиент VPN"), el("b", { text: p.vpnLabel || (p.off ? "выключен" : "—") })) : null)); });
   hit.addEventListener("pointerleave", () => { cross(null); hideTip(); });
   svg.append(hit); host.append(svg);
@@ -818,7 +910,7 @@ function lineChart(host, pts, from, to, cfg) {
     g.append(sv("line", { x1: xx, x2: xx, y1: top, y2: h - bottom, stroke: css("--accent"), "stroke-dasharray": "3 3", "stroke-width": 1.2 }));
     if (cfg.marks) { const t = sv("text", { x: xx + 4, y: top + 10, fill: css("--accent") }); t.textContent = tk.key; g.append(t); }
     marks.push(g); }
-  const gap = range === "day" ? 25 * 60000 : 2.5 * 3600000;
+  const gap = range === "day" ? 25 * 60000 : range === "month" ? 10 * 3600000 : 2.5 * 3600000;
   for (const s of cfg.series) {
     let d = "", prev = null;
     for (const p of pts) { const v = p[s.key]; if (v == null) { prev = null; continue; } d += (prev && p.t - prev.t <= gap ? "L" : "M") + x(p.t).toFixed(1) + " " + y(v).toFixed(1); prev = p; }
@@ -847,7 +939,7 @@ function renderCharts(pts, from, to) {
   lineChart(host, pts, from, to, { title: "Интернет без VPN, Мбит/с", fmt: (v) => num(v, 1), series: inetSeries });
 }
 function incidents(lanes, raw) {
-  const kinds = [["vpn", "VPN в офис выключен"], ["ovhS", "Долгая задержка VPN"], ["shareS", "SVN качал медленно"], ["inetS", "Нет или слабый интернет"]];
+  const kinds = [["vpn", "VPN в офис выключен"], ["ovhS", "Долгая задержка VPN"], ["shareS", "SVN качал медленно"], ["inetS", "Нет или слабый интернет"], ["customS", "Добавленный сервис не отвечал"]];
   const out = [];
   for (const [k, name] of kinds) { let cur = null; const close = () => { if (cur) { out.push(cur); cur = null; } };
     for (const p of lanes) { if (p[k] === "bad") { if (!cur) cur = { name, start: p.t - p.step / 2, end: 0, k }; cur.end = p.t + p.step / 2; cur.last = p.t; } else if (p[k] !== "idle" && (!cur || p.t - cur.last > p.step)) close(); }
@@ -856,6 +948,7 @@ function incidents(lanes, raw) {
     i.clients = [...new Set(r.map((p) => p.vpnLabel).filter(Boolean))];
     if (i.k === "ovhS") { const v = r.map((p) => p.lat).filter((x) => x != null); i.worst = v.length ? `${num(Math.max(...v))} мс` : "—"; }
     else if (i.k === "shareS") { const v = r.map((p) => p.spd).filter((x) => x != null); i.worst = v.length ? `${num(Math.min(...v), 1)} Мбит/с` : "—"; }
+    else if (i.k === "customS") { const bads = [...new Set(r.flatMap((p) => p.customBad || []))]; i.worst = bads.length ? bads.join(", ") : "—"; }
     else i.worst = "—"; }
   return out.sort((a, b) => b.start - a.start);
 }
@@ -873,22 +966,24 @@ function renderVpnCell(clients, vcMap) {
 }
 function renderHistory() {
   if (!H || !S) return; crosses.length = 0;
-  const raw = prepare(H.records), step = range === "day" ? 600000 : 3600000;
+  const raw = prepare(H.records), step = range === "day" ? 600000 : range === "month" ? 4 * 3600000 : 3600000;
   const lanes = bucket(raw, H.from, H.to, step), lines = range === "day" ? raw : lanes;
   const vcMap = buildVpnColors(raw);
-  $("#histInfo").textContent = `${H.records.length} проверок` + (range === "day" ? " · полосы — по 10 минут" : " · по часам");
+  $("#histInfo").textContent = `${H.records.length} проверок` + (range === "day" ? " · полосы — по 10 минут" : range === "month" ? " · по 4 часа" : " · по часам");
   renderLanes(lanes, H.from, H.to, vcMap); renderCharts(lines, H.from, H.to);
   const list = incidents(lanes, raw), host = $("#incidents"); host.replaceChildren();
-  // итог недели (v0.7): сколько раз было плохо, сколько всего, обычные цифры и худший час — видно, система это или случай
-  if (range === "week") {
+  // итог периода (неделя / 30 дней): сколько раз было плохо, сколько всего, обычные цифры и худший час
+  if (range === "week" || range === "month") {
+    const periodLabel = range === "month" ? "за 30 дней" : "за неделю";
+    const stepLabel = range === "month" ? "по 4 часа" : "по часам";
     const total = list.reduce((a, i) => a + (i.end - i.start), 0);
     const hours = {}; for (const i of list) { const hh = new Date(i.start).getHours(); hours[hh] = (hours[hh] || 0) + (i.end - i.start); }
     const worstH = Object.entries(hours).sort((a, b) => b[1] - a[1])[0];
     const mLat = median(raw.map((p) => p.lat)), mSpd = median(raw.map((p) => p.spd));
-    const parts = [list.length ? `за неделю плохо было ${list.length} ${list.length % 10 === 1 && list.length % 100 !== 11 ? "раз" : list.length % 10 >= 2 && list.length % 10 <= 4 && (list.length % 100 < 10 || list.length % 100 >= 20) ? "раза" : "раз"}, всего ${dur(total)}` : "за неделю всё было в норме",
+    const parts = [list.length ? `${periodLabel} плохо было ${list.length} ${list.length % 10 === 1 && list.length % 100 !== 11 ? "раз" : list.length % 10 >= 2 && list.length % 10 <= 4 && (list.length % 100 < 10 || list.length % 100 >= 20) ? "раза" : "раз"}, всего ${dur(total)}` : `${periodLabel} всё было в норме`,
       mLat != null ? `обычная задержка VPN ${num(mLat)} мс` : null, mSpd != null ? `SVN ${num(mSpd, 1)} Мбит/с` : null,
       worstH && list.length > 1 ? `чаще всего около ${String(worstH[0]).padStart(2, "0")}:00` : null].filter(Boolean);
-    $("#histInfo").textContent = `${H.records.length} проверок · по часам — ${parts.join("; ")}`;
+    $("#histInfo").textContent = `${H.records.length} проверок · ${stepLabel} — ${parts.join("; ")}`;
   }
   // запросы в поддержку за период — строками вперемешку с отрезками «плохо», по времени (v0.8.1)
   const sent = TICKETS.filter((t) => t.created_ms >= H.from && t.created_ms <= H.to);
@@ -1076,7 +1171,7 @@ function renderAgent() {
   $("#cmdCodex").textContent = `codex mcp add domini-vpn-monitor --url ${base}/mcp`;
   $("#cmdCodexToml").textContent = `[mcp_servers.domini-vpn-monitor]\nurl = "${base}/mcp"`;
   $("#cmdDesktop").textContent = JSON.stringify({ mcpServers: { "domini-vpn-monitor": { type: "http", url: `${base}/mcp` } } }, null, 2);
-  $("#cmdCurl").textContent = `curl ${base}/api/state\ncurl ${base}/api/summary`;
+  $("#cmdCurl").textContent = `curl ${base}/llms.txt\ncurl ${base}/api/state\ncurl ${base}/api/summary`;
   document.querySelectorAll(".copyi").forEach((b) => { if (!b.firstChild) b.append(svgIcon(COPY_D)); });
 }
 const COPY_D = "M9 9h10v10H9zM5 15V5h10", CHECK_D = "M5 12l5 5 9-10";
@@ -1167,7 +1262,7 @@ function renderAll(once) {
     applyTheme();
     // фавикон = иконка в трее с текущим статусом
     const fk = `${S.snapshot?.at ?? 0}-${S.checking}`; const fav = $("#favicon"); if (fav && fk !== poll.fk) { poll.fk = fk; fav.href = `/favicon.ico?s=${encodeURIComponent(fk)}`; }
-    renderHeader(); renderAnnounce(); renderWelcome(); renderNotifyBanner();
+    renderHeader(); renderAnnounce(); renderPending(); renderCustomTargets(); renderWelcome(); renderNotifyBanner();
     $("#loginBanner").hidden = !!S.login || !(S.snapshot?.targets || []).some((t) => t.note);
     renderNow(); renderConn(); renderUpdate(); if (!once) news();
     const at = S.snapshot?.at || 0; if (at !== lastAt) { lastAt = at; if (!$("section[data-tab=history]").hidden) loadHistory(); }

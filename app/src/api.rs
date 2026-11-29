@@ -184,6 +184,7 @@ fn handle(
         let data = McpData {
             shared: shared.clone(),
             cmd: cmd.clone(),
+            port,
         };
         std::thread::spawn(move || {
             let resp = match vpn_monitor::mcp::handle_body(&body, &data) {
@@ -217,6 +218,8 @@ fn handle(
                 | "/api/open"
                 | "/api/autostart"
                 | "/api/update"
+                | "/api/custom-targets"
+                | "/api/pending-targets/dismiss"
         );
     if needs_token && header(&req, "X-Domini-Token").as_deref() != Some(api_token()) {
         return req
@@ -304,6 +307,12 @@ fn handle(
     let resp = match (&method, path) {
         (Method::Get, "/") | (Method::Get, "/index.html") => html_resp(inject_token(PAGE)),
         (Method::Get, "/flyout") => html_resp(inject_token(FLYOUT)),
+        (Method::Get, "/llms.txt") => Response::from_string(vpn_monitor::mcp::llms_txt(
+            &format!("http://127.0.0.1:{port}"),
+            VERSION,
+        ))
+        .with_header(ctype("text/markdown; charset=utf-8"))
+        .with_header(no_store()),
         (Method::Get, "/vendor/popper.min.js") => Response::from_string(POPPER)
             .with_header(ctype("text/javascript; charset=utf-8"))
             .with_header(no_store()),
@@ -624,6 +633,92 @@ fn handle(
                 let _ = sh.prefs.save(&d);
             }
             json_resp(&json!({"announce": sh.announce}), 200)
+        }
+        (Method::Post, "/api/custom-targets") => {
+            let v = serde_json::from_str::<Value>(&body).unwrap_or(Value::Null);
+            let name = v["name"].as_str().unwrap_or("");
+            let url = v["url"].as_str().unwrap_or("");
+            let role = v["role"].as_str().unwrap_or("world");
+            let pending_id = v["pending_id"].as_str().map(String::from);
+            match vpn_monitor::prefs::validate_custom_target(name, url, role) {
+                Ok((id, clean_name, norm_url, norm_role)) => {
+                    let mut sh = lock(shared);
+                    let already = sh.prefs.custom_targets.iter().any(|c| c.id == id);
+                    if !already
+                        && sh.prefs.custom_targets.len() >= vpn_monitor::prefs::MAX_CUSTOM_TARGETS
+                    {
+                        json_resp(
+                            &json!({"error": format!("Можно добавить не больше {} сервисов.", vpn_monitor::prefs::MAX_CUSTOM_TARGETS)}),
+                            400,
+                        )
+                    } else {
+                        let added_by = if pending_id.is_some() {
+                            "agent"
+                        } else {
+                            "user"
+                        };
+                        let ct = vpn_monitor::prefs::CustomTarget {
+                            id: id.clone(),
+                            name: clean_name.clone(),
+                            url: norm_url.clone(),
+                            role: norm_role,
+                            added_by: added_by.into(),
+                        };
+                        sh.prefs.custom_targets.retain(|c| c.id != id);
+                        sh.prefs.custom_targets.push(ct.clone());
+                        if let Some(pid) = &pending_id {
+                            sh.prefs.pending_targets.retain(|p| &p.id != pid);
+                        }
+                        sh.prefs.pending_targets.retain(|p| p.url != norm_url);
+                        let d = sh.dir.clone();
+                        let _ = sh.prefs.save(&d);
+                        crate::app::sync_custom_targets(&mut sh);
+                        info!(
+                            "api",
+                            "добавлен пользовательский сервис «{clean_name}» ({norm_url})"
+                        );
+                        let _ = cmd.send(Cmd::CheckTargets(vec![id]));
+                        json_resp(
+                            &json!({"ok": true, "target": ct, "custom_targets": sh.prefs.custom_targets, "pending_targets": sh.prefs.pending_targets}),
+                            200,
+                        )
+                    }
+                }
+                Err(e) => json_resp(&json!({"error": e}), 400),
+            }
+        }
+        (Method::Delete, "/api/custom-targets") => {
+            let id = serde_json::from_str::<Value>(&body)
+                .ok()
+                .and_then(|v| v["id"].as_str().map(String::from))
+                .unwrap_or_default();
+            let mut sh = lock(shared);
+            let before = sh.prefs.custom_targets.len();
+            sh.prefs.custom_targets.retain(|c| c.id != id);
+            if sh.prefs.custom_targets.len() != before {
+                let d = sh.dir.clone();
+                let _ = sh.prefs.save(&d);
+                crate::app::sync_custom_targets(&mut sh);
+                info!("api", "удалён пользовательский сервис {id}");
+            }
+            json_resp(
+                &json!({"ok": true, "custom_targets": sh.prefs.custom_targets}),
+                200,
+            )
+        }
+        (Method::Post, "/api/pending-targets/dismiss") => {
+            let id = serde_json::from_str::<Value>(&body)
+                .ok()
+                .and_then(|v| v["id"].as_str().map(String::from))
+                .unwrap_or_default();
+            let mut sh = lock(shared);
+            sh.prefs.pending_targets.retain(|p| p.id != id);
+            let d = sh.dir.clone();
+            let _ = sh.prefs.save(&d);
+            json_resp(
+                &json!({"ok": true, "pending_targets": sh.prefs.pending_targets}),
+                200,
+            )
         }
         (Method::Get, "/api/tickets") => {
             let dir = lock(shared).dir.clone();
@@ -1016,6 +1111,14 @@ fn summary(shared: &SharedRef) -> String {
                 }
             ));
         }
+        if let Some(ct) = sh.prefs.custom_targets.iter().find(|c| c.id == t.target_id) {
+            let who = if ct.added_by == "agent" {
+                "добавлен с агентом"
+            } else {
+                "добавлен вручную"
+            };
+            parts.push(format!("{who}: {}", ct.url));
+        }
         out.push(format!("  {} — {}", t.name, parts.join(", ")));
     }
     let world: Vec<String> = sn
@@ -1023,9 +1126,17 @@ fn summary(shared: &SharedRef) -> String {
         .iter()
         .filter(|t| matches!(t.role, Some(vpn_monitor::settings::Role::World)))
         .map(|t| {
+            let custom_note = sh
+                .prefs
+                .custom_targets
+                .iter()
+                .find(|c| c.id == t.target_id)
+                .map(|ct| format!(" [{}]", ct.url))
+                .unwrap_or_default();
             format!(
-                "{} — {}{}",
+                "{}{} — {}{}",
                 t.name,
+                custom_note,
                 if t.ok {
                     "открывается"
                 } else {
@@ -1439,6 +1550,8 @@ fn history(shared: &SharedRef, range: &str) -> Value {
     let now = vpn_monitor::metrics::now_ms();
     let from = if range == "hour" {
         now - 3_600_000
+    } else if range == "month" || range == "30d" {
+        local_day_start(now) - 30 * 86_400_000
     } else if range == "week" {
         local_day_start(now) - 7 * 86_400_000
     } else {
@@ -1456,67 +1569,267 @@ fn tail_log(n: usize) -> String {
     lines[lines.len().saturating_sub(n)..].join("\n")
 }
 
+fn filtered_log(n: usize, tag: Option<&str>, level: Option<&str>, query: Option<&str>) -> String {
+    let Some(p) = log::path() else {
+        return String::new();
+    };
+    let text = std::fs::read_to_string(&p).unwrap_or_default();
+    let tag_needle = tag.map(|t| format!("[{}]", t.to_lowercase()));
+    let q_needle = query.map(|q| q.to_lowercase());
+    let matched: Vec<&str> = text
+        .lines()
+        .filter(|line| {
+            let lower = line.to_lowercase();
+            if let Some(lv) = level {
+                match lv {
+                    "error" if !line.contains(" ERROR ") => return false,
+                    "warn" if !line.contains(" WARN ") && !line.contains(" ERROR ") => {
+                        return false;
+                    }
+                    _ => {}
+                }
+            }
+            if let Some(tn) = &tag_needle
+                && !lower.contains(tn)
+            {
+                return false;
+            }
+            if let Some(qn) = &q_needle
+                && !lower.contains(qn)
+            {
+                return false;
+            }
+            true
+        })
+        .collect();
+    matched[matched.len().saturating_sub(n)..].join("\n")
+}
+
 /// Данные для MCP из общего состояния трея.
 struct McpData {
     shared: SharedRef,
     cmd: Sender<Cmd>,
+    port: u16,
 }
 
 impl vpn_monitor::mcp::Data for McpData {
     fn summary(&self) -> String {
         summary(&self.shared)
     }
+    fn environment(&self) -> Value {
+        environment_json(&self.shared)
+    }
     fn status(&self) -> Value {
         let st = state(&self.shared);
+        let env = environment_json(&self.shared);
+        let dir = lock(&self.shared).dir.clone();
+        let tickets = vpn_monitor::jsm::load_tickets(&dir);
         json!({
-            "version": st["version"], "city": st["city"], "login": st["login"], "paused": st["paused"],
+            "version": st["version"],
+            "city": st["city"],
+            "country_code": st["country_code"],
+            "world_requires_happ_effective": st["world_requires_happ_effective"],
+            "login": st["login"],
+            "paused": st["paused"],
+            "checking": st["checking"],
+            "announce": st["announce"],
+            "jobs": st["jobs"],
+            "custom_targets": st["prefs"]["custom_targets"],
+            "pending_targets": st["prefs"]["pending_targets"],
+            "tickets": tickets,
             "snapshot": {
-                "at": st["snapshot"]["at"], "color": st["snapshot"]["color"], "badge": st["snapshot"]["badge"],
-                "score": st["snapshot"]["score"], "client": st["snapshot"]["client"], "route": st["snapshot"]["route"],
-                "advice": st["snapshot"]["advice"], "baseline": st["snapshot"]["baseline"],
+                "at": st["snapshot"]["at"],
+                "color": st["snapshot"]["color"],
+                "badge": st["snapshot"]["badge"],
+                "score": st["snapshot"]["score"],
+                "client": st["snapshot"]["client"],
+                "world_client": st["snapshot"]["world_client"],
+                "world_warning": st["snapshot"]["world_warning"],
+                "route": st["snapshot"]["route"],
+                "internet": st["snapshot"]["internet"],
+                "net": st["snapshot"]["net"],
+                "call": st["snapshot"]["call"],
+                "advice": st["snapshot"]["advice"],
+                "baseline": st["snapshot"]["baseline"],
                 "targets": st["snapshot"]["targets"],
             },
+            "environment": env,
             "thresholds": st["thresholds"],
         })
     }
     fn history(&self, range: &str) -> Value {
         let h = history(&self.shared, range);
-        let recs = h["records"].as_array().cloned().unwrap_or_default();
+        let recs_json = h["records"].as_array().cloned().unwrap_or_default();
+        let (typed_recs, custom_defs) = {
+            let sh = lock(&self.shared);
+            let from = h["from"].as_i64().unwrap_or(0);
+            (sh.store.since(from), sh.prefs.custom_targets.clone())
+        };
         let med = |key: &str| {
-            let mut v: Vec<f64> = recs.iter().filter_map(|r| r[key].as_f64()).collect();
+            let mut v: Vec<f64> = recs_json.iter().filter_map(|r| r[key].as_f64()).collect();
             v.sort_by(|a, b| a.total_cmp(b));
             (!v.is_empty()).then(|| v[v.len() / 2])
         };
-        // отрезки «плохо» (красный или VPN выключен), подряд идущие проверки — один отрезок
+        // отрезки «плохо» с указанием клиента VPN (название, версия, профиль), сети и худших значений
         let mut bad: Vec<Value> = vec![];
-        let mut cur: Option<(i64, i64, String)> = None;
-        for r in &recs {
-            let t = r["t"].as_i64().unwrap_or(0);
-            let is_bad = r["c"] == "red" || r["b"] == "novpn";
+        struct BadCur {
+            from: i64,
+            to: i64,
+            kind: String,
+            clients: Vec<String>,
+            nets: Vec<String>,
+            worst_lat: Option<f64>,
+            worst_spd: Option<f64>,
+        }
+        let mut cur: Option<BadCur> = None;
+        let flush = |b: BadCur, out: &mut Vec<Value>| {
+            out.push(json!({
+                "from": b.from,
+                "to": b.to,
+                "minutes": (b.to - b.from) / 60000 + 1,
+                "kind": b.kind,
+                "clients": b.clients,
+                "networks": b.nets,
+                "worst_vpn_ms": b.worst_lat,
+                "worst_svn_mbps": b.worst_spd,
+            }));
+        };
+        for r in &typed_recs {
+            let is_bad = r.c == "red" || r.b == "novpn";
+            let client_lbl = r.vc.as_ref().map(|vc| {
+                let mut parts = vec![vc.clone()];
+                if let Some(vv) = &r.vv {
+                    parts.push(format!("v{vv}"));
+                }
+                if let Some(vp) = &r.vp {
+                    parts.push(vp.clone());
+                }
+                parts.join(" · ")
+            });
             match (&mut cur, is_bad) {
-                (Some(c), true) => c.1 = t,
-                (None, true) => cur = Some((t, t, r["b"].as_str().unwrap_or("").to_string())),
+                (Some(c), true) => {
+                    c.to = r.t;
+                    if let Some(cl) = client_lbl
+                        && !c.clients.contains(&cl)
+                    {
+                        c.clients.push(cl);
+                    }
+                    if let Some(n) = &r.net
+                        && !c.nets.contains(n)
+                    {
+                        c.nets.push(n.clone());
+                    }
+                    if let Some(l) = r.lat {
+                        c.worst_lat = Some(c.worst_lat.map_or(l, |p| p.max(l)));
+                    }
+                    if let Some(s) = r.spd {
+                        c.worst_spd = Some(c.worst_spd.map_or(s, |p| p.min(s)));
+                    }
+                }
+                (None, true) => {
+                    cur = Some(BadCur {
+                        from: r.t,
+                        to: r.t,
+                        kind: r.b.clone(),
+                        clients: client_lbl.into_iter().collect(),
+                        nets: r.net.clone().into_iter().collect(),
+                        worst_lat: r.lat,
+                        worst_spd: r.spd,
+                    });
+                }
                 (Some(_), false) => {
-                    let (a, b, k) = cur.take().unwrap_or_default();
-                    bad.push(
-                        json!({"from": a, "to": b, "minutes": (b - a) / 60000 + 1, "kind": k}),
-                    );
+                    if let Some(done) = cur.take() {
+                        flush(done, &mut bad);
+                    }
                 }
                 (None, false) => {}
             }
         }
-        if let Some((a, b, k)) = cur {
-            bad.push(json!({"from": a, "to": b, "minutes": (b - a) / 60000 + 1, "kind": k}));
+        if let Some(done) = cur {
+            flush(done, &mut bad);
         }
+        // Сводка по пользовательским сервисам за период
+        let by_custom: Vec<Value> = custom_defs
+            .iter()
+            .map(|ct| {
+                let mut total = 0usize;
+                let mut ok_n = 0usize;
+                let mut lats = vec![];
+                for r in &typed_recs {
+                    if let Some(tr) = r.tg.get(&ct.id) {
+                        total += 1;
+                        if tr.ok {
+                            ok_n += 1;
+                        }
+                        if let Some(l) = tr.lat {
+                            lats.push(l);
+                        }
+                    }
+                }
+                json!({
+                    "id": ct.id,
+                    "name": ct.name,
+                    "url": ct.url,
+                    "role": ct.role,
+                    "checks": total,
+                    "ok_pct": if total > 0 { Some((ok_n as f64 / total as f64 * 1000.0).round() / 10.0) } else { None },
+                    "median_ms": vpn_monitor::route::median(&lats),
+                })
+            })
+            .collect();
+        let by_client = vpn_monitor::metrics::vpn_clients_summary(&typed_recs);
+        let by_network = vpn_monitor::metrics::networks(&typed_recs);
         json!({
-            "range": range, "checks": recs.len(), "from": h["from"], "to": h["to"],
+            "range": range,
+            "checks": typed_recs.len(),
+            "from": h["from"],
+            "to": h["to"],
             "bad_periods": bad,
-            "median": {"vpn_ms": med("lat"), "svn_mbps": med("spd"), "inet_mbps": med("inet"), "score": med("s")},
+            "by_client": by_client,
+            "by_network": by_network,
+            "by_custom_target": by_custom,
+            "median": {
+                "vpn_ms": med("lat"),
+                "svn_mbps": med("spd"),
+                "inet_mbps": med("inet"),
+                "inet_upload_mbps": med("ul"),
+                "score": med("s"),
+            },
         })
     }
-    fn check(&self) -> String {
+    fn check(&self, target: Option<&str>) -> String {
         let before = lock(&self.shared).snapshot.as_ref().map(|s| s.at);
-        let _ = self.cmd.send(Cmd::CheckNow);
+        if let Some(t) = target {
+            let ids: Vec<String> = {
+                let sh = lock(&self.shared);
+                if t.eq_ignore_ascii_case("world") {
+                    sh.settings
+                        .targets
+                        .iter()
+                        .filter(|x| x.enabled && x.role == vpn_monitor::settings::Role::World)
+                        .map(|x| x.id.clone())
+                        .collect()
+                } else {
+                    sh.settings
+                        .targets
+                        .iter()
+                        .filter(|x| {
+                            x.enabled
+                                && (x.id.eq_ignore_ascii_case(t) || x.name.eq_ignore_ascii_case(t))
+                        })
+                        .map(|x| x.id.clone())
+                        .collect()
+                }
+            };
+            if ids.is_empty() {
+                return format!(
+                    "Цель «{t}» не найдена. Доступны: confluence, jira, svn, gitlab, world или id добавленного сервиса."
+                );
+            }
+            let _ = self.cmd.send(Cmd::CheckTargets(ids));
+        } else {
+            let _ = self.cmd.send(Cmd::CheckNow);
+        }
         for _ in 0..90 {
             std::thread::sleep(std::time::Duration::from_secs(1));
             let sh = lock(&self.shared);
@@ -1526,13 +1839,21 @@ impl vpn_monitor::mcp::Data for McpData {
         }
         summary(&self.shared)
     }
-    fn diagnostics(&self) -> Value {
-        let (running, report) = {
+    fn diagnostics(&self, fresh: bool) -> Value {
+        let now = vpn_monitor::metrics::now_ms();
+        let (running, stale) = {
             let sh = lock(&self.shared);
-            (sh.diag_running, sh.diag.clone())
+            let age_ok = sh
+                .diag
+                .as_ref()
+                .and_then(|d| d["at_ms"].as_i64())
+                .is_some_and(|at| now.saturating_sub(at) < 5 * 60_000);
+            (sh.diag_running, fresh || !age_ok)
         };
-        if report.is_none() && !running {
+        if stale && !running {
             start_diag(&self.shared);
+        }
+        if stale || running {
             for _ in 0..60 {
                 std::thread::sleep(std::time::Duration::from_secs(1));
                 if !lock(&self.shared).diag_running {
@@ -1540,13 +1861,103 @@ impl vpn_monitor::mcp::Data for McpData {
                 }
             }
         }
-        lock(&self.shared)
+        let report = lock(&self.shared)
             .diag
             .clone()
-            .unwrap_or(json!({"note": "диагностика ещё идёт"}))
+            .unwrap_or(json!({"note": "диагностика ещё идёт"}));
+        let env = environment_json(&self.shared);
+        json!({"report": report, "environment": env})
     }
-    fn log_tail(&self, lines: usize) -> String {
-        tail_log(lines)
+    fn probe_host(&self, host: &str, port: Option<u16>, scheme: Option<&str>) -> Value {
+        let settings = lock(&self.shared).settings.clone();
+        diag::probe_host(host, port, scheme, &settings)
+    }
+    fn suggest_target(
+        &self,
+        name: &str,
+        url: &str,
+        role: &str,
+        reason: &str,
+    ) -> Result<Value, String> {
+        let (id, clean_name, norm_url, norm_role) =
+            vpn_monitor::prefs::validate_custom_target(name, url, role)?;
+        let reason_clean: String = reason
+            .trim()
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(160)
+            .collect();
+        let (already_added, api_url) = {
+            let mut sh = lock(&self.shared);
+            if sh
+                .prefs
+                .custom_targets
+                .iter()
+                .any(|c| c.id == id || c.url == norm_url)
+            {
+                (true, sh.api_url.clone())
+            } else {
+                sh.prefs
+                    .pending_targets
+                    .retain(|p| p.id != id && p.url != norm_url);
+                if sh.prefs.pending_targets.len() >= 10 {
+                    sh.prefs.pending_targets.remove(0);
+                }
+                sh.prefs
+                    .pending_targets
+                    .push(vpn_monitor::prefs::PendingTarget {
+                        id: id.clone(),
+                        name: clean_name.clone(),
+                        url: norm_url.clone(),
+                        role: norm_role.clone(),
+                        reason: reason_clean.clone(),
+                        created_ms: vpn_monitor::metrics::now_ms(),
+                    });
+                let d = sh.dir.clone();
+                let _ = sh.prefs.save(&d);
+                info!(
+                    "mcp",
+                    "агент предложил добавить сервис «{clean_name}» ({norm_url}, {norm_role})"
+                );
+                (false, sh.api_url.clone())
+            }
+        };
+        if already_added {
+            return Ok(json!({
+                "status": "already_monitored",
+                "id": id,
+                "name": clean_name,
+                "url": norm_url,
+                "message": "Этот сервис уже отслеживается в VPN Monitor.",
+            }));
+        }
+        let open_hint = api_url.unwrap_or_else(|| format!("http://127.0.0.1:{}/", self.port));
+        let _ = win::toast_link(
+            &format!("Добавить «{clean_name}» в мониторинг?"),
+            &format!(
+                "AI-агент предлагает отслеживать {norm_url}. Откройте окно VPN Monitor, чтобы утвердить короткое имя."
+            ),
+            None,
+        );
+        Ok(json!({
+            "status": "pending_approval",
+            "id": id,
+            "name": clean_name,
+            "url": norm_url,
+            "role": norm_role,
+            "reason": reason_clean,
+            "ui_url": format!("{open_hint}#settings"),
+            "message": "Предложение отправлено в окно VPN Monitor: сотрудник сможет поправить короткое имя и нажать «Добавить».",
+        }))
+    }
+    fn log_tail(
+        &self,
+        lines: usize,
+        tag: Option<&str>,
+        level: Option<&str>,
+        query: Option<&str>,
+    ) -> String {
+        filtered_log(lines, tag, level, query)
     }
     fn report_html(&self) -> String {
         let esc = |t: &str| {
@@ -1563,6 +1974,9 @@ impl vpn_monitor::mcp::Data for McpData {
              </style></head><body><h1>Отчёт Domini VPN Monitor</h1><p>Сводка для поддержки — без паролей и токенов.</p><pre>{}</pre></body></html>",
             esc(&summary(&self.shared))
         )
+    }
+    fn llms_txt(&self) -> String {
+        vpn_monitor::mcp::llms_txt(&format!("http://127.0.0.1:{}", self.port), VERSION)
     }
     fn version(&self) -> String {
         VERSION.to_string()
@@ -1589,7 +2003,7 @@ fn support_files(shared: &SharedRef, summary: &str) -> Vec<(String, Vec<u8>)> {
     // состоянием сервисов, диагностикой подключения, сетями за неделю и микроджобами
     let st = state(shared);
     let env = environment_json(shared);
-    let (diag, nets, vpn_clients, jobs) = {
+    let (diag, nets, vpn_clients, custom_targets, jobs) = {
         let sh = lock(shared);
         let week = sh
             .store
@@ -1599,6 +2013,7 @@ fn support_files(shared: &SharedRef, summary: &str) -> Vec<(String, Vec<u8>)> {
             serde_json::to_value(vpn_monitor::metrics::networks(&week)).unwrap_or(Value::Null),
             serde_json::to_value(vpn_monitor::metrics::vpn_clients_summary(&week))
                 .unwrap_or(Value::Null),
+            serde_json::to_value(&sh.prefs.custom_targets).unwrap_or(Value::Null),
             serde_json::to_value(sh.jobs.list()).unwrap_or(Value::Null),
         )
     };
@@ -1610,6 +2025,7 @@ fn support_files(shared: &SharedRef, summary: &str) -> Vec<(String, Vec<u8>)> {
         "state": {"snapshot": st["snapshot"], "services": st["services"], "checking": st["checking"],
                   "next_check_ms": st["next_check_ms"], "thresholds": st["thresholds"], "intervals": st["intervals"]},
         "diagnostics": diag,
+        "custom_targets": custom_targets,
         "vpn_clients_week": vpn_clients,
         "networks_week": nets,
         "jobs": jobs,
@@ -1624,10 +2040,9 @@ fn support_files(shared: &SharedRef, summary: &str) -> Vec<(String, Vec<u8>)> {
     if !log.is_empty() {
         files.push(("vpn-monitor.log".into(), log.into_bytes()));
     }
-    // история проверок за сутки и неделю (0.9.9: оба файла в metrics.zip) — в ней имена сетей, сотрудник видит
-    // это в окне запроса
+    // история проверок за сутки, неделю и 30 дней — в metrics.zip
     let dir = lock(shared).dir.clone();
-    let parts: Vec<(&str, Vec<u8>)> = ["metrics_1d.json", "metrics_7d.json"]
+    let parts: Vec<(&str, Vec<u8>)> = ["metrics_1d.json", "metrics_7d.json", "metrics_30d.json"]
         .into_iter()
         .filter_map(|n| std::fs::read(dir.join(n)).ok().map(|d| (n, d)))
         .collect();

@@ -81,6 +81,18 @@ pub fn lock(s: &SharedRef) -> std::sync::MutexGuard<'_, Shared> {
     s.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Подмешивает пользовательские цели (`user.json → custom_targets`) в runtime `settings.targets` без изменения
+/// встроенного `settings.json` и поднимает `settings_rev`, чтобы поток проверок подхватил их автоматически.
+pub fn sync_custom_targets(sh: &mut Shared) {
+    sh.settings.targets.retain(|t| !t.id.starts_with("custom_"));
+    sh.settings
+        .targets
+        .extend(vpn_monitor::prefs::custom_to_settings_targets(
+            &sh.prefs.custom_targets,
+        ));
+    sh.settings_rev += 1;
+}
+
 struct Ui {
     tray: TrayIcon,
     title: MenuItem,
@@ -207,6 +219,13 @@ pub fn run(replace: bool, first_run: bool) {
         store.records.len()
     );
     let prefs = vpn_monitor::prefs::Prefs::load(&dir);
+    let mut settings = settings;
+    settings.targets.retain(|t| !t.id.starts_with("custom_"));
+    settings
+        .targets
+        .extend(vpn_monitor::prefs::custom_to_settings_targets(
+            &prefs.custom_targets,
+        ));
     let init_fp = vpn_monitor::netctx::current().fingerprint;
     let cached_geo = (!init_fp.is_empty())
         .then(|| prefs.geo_cache.get(&init_fp).cloned())
@@ -1091,7 +1110,7 @@ fn spawn_office(base: Settings, dir: PathBuf, shared: SharedRef) {
                         let _ = std::fs::write(&path, &text);
                         let mut sh = lock(&shared);
                         sh.settings = s;
-                        sh.settings_rev += 1;
+                        sync_custom_targets(&mut sh);
                         sh.office_keys = Some(keys);
                         sh.office_at = Some(vpn_monitor::metrics::now_ms());
                         last = Some(text);
@@ -1104,7 +1123,7 @@ fn spawn_office(base: Settings, dir: PathBuf, shared: SharedRef) {
                         let _ = std::fs::remove_file(&path);
                         let mut sh = lock(&shared);
                         sh.settings = base.clone();
-                        sh.settings_rev += 1;
+                        sync_custom_targets(&mut sh);
                         sh.office_keys = None;
                         sh.office_at = Some(vpn_monitor::metrics::now_ms());
                         last = None;
