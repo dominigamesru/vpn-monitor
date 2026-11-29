@@ -21,6 +21,12 @@ pub struct Net {
     /// Лимитная сеть (Windows) — проверки без скачивания.
     #[serde(default)]
     pub metered: bool,
+    /// MAC точки доступа Wi‑Fi (для стабильного кеша города; остаётся только локально).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub bssid: String,
+    /// Стабильный отпечаток сети (`wifi:SSID|BSSID` или `cable:GW`) — ключ кеша города.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub fingerprint: String,
 }
 
 /// Порог слабого сигнала, % (заказчик 2026-11-02: «годится»).
@@ -41,15 +47,19 @@ pub fn band_of(channel: u32) -> &'static str {
     }
 }
 
-/// Хотспот телефона: адреса, которые раздают iPhone (172.20.10.x) и Android (192.168.43.x), или имя сети.
+/// Хотспот телефона: адреса iPhone (`172.20.10.x`), Android Wi‑Fi (`192.168.43.x`), Android USB (`192.168.42.x`) или имя сети.
 pub fn phone_hotspot(ipv4: &[String], ssid: &str) -> bool {
     let s = ssid.to_lowercase();
-    ipv4.iter()
-        .any(|a| a.starts_with("172.20.10.") || a.starts_with("192.168.43."))
-        || s.contains("iphone")
+    ipv4.iter().any(|a| {
+        a.starts_with("172.20.10.") || a.starts_with("192.168.43.") || a.starts_with("192.168.42.")
+    }) || s.contains("iphone")
         || s.contains("android")
         || s.contains("galaxy")
         || s.contains("redmi")
+        || s.contains("pixel")
+        || s.contains("xiaomi")
+        || s.contains("honor")
+        || s.contains("huawei")
         || s.contains("hotspot")
 }
 
@@ -151,7 +161,7 @@ pub fn bubbles(
     out
 }
 
-/// Сеть сейчас — по Windows: Wi‑Fi (WlanAPI), хотспот телефона, кабель; лимитная — NetworkCost.
+/// Сеть сейчас — по Windows: приоритет активному физическому маршруту по умолчанию (кабель > Wi‑Fi), хотспот, лимит.
 #[cfg(windows)]
 pub fn current() -> Net {
     let adapters = crate::diag::adapters();
@@ -161,8 +171,31 @@ pub fn current() -> Net {
         .flat_map(|a| a.ipv4.clone())
         .collect();
     let metered = crate::diag::win::metered();
-    if let Some((ssid, signal, channel, rx)) = crate::diag::win::wifi() {
+    let phys = crate::diag::physical_gateway();
+    // Если активный физический маршрут по умолчанию — кабель (Ethernet), он главнее фонового Wi‑Fi!
+    if let Some((_, gw, a)) = &phys
+        && a.kind.starts_with("кабель")
+    {
+        let phone = phone_hotspot(&a.ipv4, &a.name);
+        return Net {
+            kind: if phone { "phone" } else { "cable" }.into(),
+            name: if phone {
+                "телефон (USB)".into()
+            } else {
+                format!("кабель: {gw}")
+            },
+            metered,
+            fingerprint: format!("cable:{gw}"),
+            ..Default::default()
+        };
+    }
+    if let Some((ssid, bssid, signal, channel, rx)) = crate::diag::win::wifi() {
         let phone = phone_hotspot(&ipv4, &ssid);
+        let fp = if bssid.is_empty() || bssid == "00:00:00:00:00:00" {
+            format!("wifi:{ssid}")
+        } else {
+            format!("wifi:{ssid}|{bssid}")
+        };
         return Net {
             kind: if phone { "phone" } else { "wifi" }.into(),
             name: ssid,
@@ -170,11 +203,21 @@ pub fn current() -> Net {
             band: band_of(channel).into(),
             link_mbps: (rx > 0.0).then_some(rx),
             metered,
+            bssid,
+            fingerprint: fp,
         };
     }
     let cable = adapters
         .iter()
         .any(|a| a.up && !a.vpn_like && a.kind.starts_with("кабель"));
+    let gw_name = phys
+        .as_ref()
+        .map(|(_, gw, _)| format!("кабель: {gw}"))
+        .unwrap_or_else(|| "кабель".into());
+    let gw_fp = phys
+        .as_ref()
+        .map(|(_, gw, _)| format!("cable:{gw}"))
+        .unwrap_or_default();
     Net {
         kind: if phone_hotspot(&ipv4, "") {
             "phone"
@@ -184,12 +227,9 @@ pub fn current() -> Net {
             "unknown"
         }
         .into(),
-        name: if cable {
-            "кабель".into()
-        } else {
-            String::new()
-        },
+        name: if cable { gw_name } else { String::new() },
         metered,
+        fingerprint: gw_fp,
         ..Default::default()
     }
 }
@@ -212,6 +252,7 @@ mod tests {
             band: "2,4 ГГц".into(),
             link_mbps: Some(26.0),
             metered: false,
+            ..Default::default()
         };
         assert!(weak_wifi(&n, Some(3.1)));
         n.signal = Some(82);

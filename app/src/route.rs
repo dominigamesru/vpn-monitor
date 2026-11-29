@@ -69,6 +69,8 @@ pub struct Input<'a> {
     pub vpn_up: bool,
     /// Сервисы офиса: имя, состояние, меряет ли скорость (SVN).
     pub office: &'a [(String, Svc, bool)],
+    /// Другие офисные цели (например, GitLab) качают быстро при хорошей задержке VPN → тормозит именно сервер SVN, не VPN.
+    pub svn_server_suspect: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -216,7 +218,11 @@ pub fn evaluate(i: &Input, th: &Thresholds) -> Route {
     } else if st_vpn_lat != St::Good {
         (Some("vpn"), Some("lat"))
     } else if st_svn != St::Good {
-        (Some("vpn"), Some("speed"))
+        if i.svn_server_suspect && st_vpn_lat == St::Good {
+            (Some("office"), Some("svn_slow"))
+        } else {
+            (Some("vpn"), Some("speed"))
+        }
     } else if auth_failed.len() >= 2 {
         (Some("office"), Some("auth"))
     } else if st_office != St::Good {
@@ -298,15 +304,28 @@ pub fn headline(r: &Route, client: &str) -> String {
         (Some("vpn"), Some("stall")) => format!("{client} включён, но не пропускает трафик"),
         (Some("vpn"), Some("lat")) => format!("VPN медленный — переподключите {client}"),
         (Some("vpn"), _) => "SVN качает медленно — режет VPN".into(),
+        (Some("office"), Some("svn_slow")) => "Сервер SVN отвечает медленно — VPN в порядке".into(),
         (Some("office"), Some("auth")) => "Пароль AD не подошёл — войдите заново".into(),
         (Some("office"), _) => {
-            let bad: Vec<&str> = r
-                .services
-                .iter()
-                .filter(|s| s.st != St::Good)
-                .map(|s| s.name.as_str())
-                .collect();
-            format!("{} не отвечает — остальное работает", bad.join(", "))
+            if !r.auth_failed.is_empty()
+                && r.services
+                    .iter()
+                    .filter(|s| s.st != St::Good)
+                    .all(|s| r.auth_failed.contains(&s.name))
+            {
+                format!(
+                    "{}: вход AD не принят — войдите заново",
+                    r.auth_failed.join(", ")
+                )
+            } else {
+                let bad: Vec<&str> = r
+                    .services
+                    .iter()
+                    .filter(|s| s.st != St::Good)
+                    .map(|s| s.name.as_str())
+                    .collect();
+                format!("{} не отвечает — остальное работает", bad.join(", "))
+            }
         }
         _ => "Можно работать".into(),
     }
@@ -388,6 +407,7 @@ mod tests {
                 svn_mbps: &[1.9, 3.4, 1.3],
                 vpn_up: true,
                 office: &o,
+                svn_server_suspect: false,
             },
             &th(),
         );
@@ -402,6 +422,21 @@ mod tests {
             (35..=60).contains(&n),
             "медленный SVN — красный, но не «1»: {n}"
         );
+        // Если GitLab/другой офисный сервис быстрый и задержка VPN в норме — виним сам сервер SVN, не VPN
+        let r2 = evaluate(
+            &Input {
+                inet_mbps: &[50.0],
+                inet_ms: &[30.0],
+                vpn_ms: &[180.0],
+                svn_mbps: &[1.5],
+                vpn_up: true,
+                office: &o,
+                svn_server_suspect: true,
+            },
+            &th(),
+        );
+        assert_eq!((r2.cause, r2.why), (Some("office"), Some("svn_slow")));
+        assert!(headline(&r2, "Happ").contains("Сервер SVN"));
     }
 
     #[test]
@@ -415,6 +450,7 @@ mod tests {
                 svn_mbps: &[3.5, 3.2, 3.6],
                 vpn_up: true,
                 office: &o,
+                svn_server_suspect: false,
             },
             &th(),
         );
@@ -435,6 +471,7 @@ mod tests {
                 svn_mbps: &[9.0],
                 vpn_up: true,
                 office: &o,
+                svn_server_suspect: false,
             },
             &th(),
         );
@@ -458,6 +495,7 @@ mod tests {
                 svn_mbps: &[12.0],
                 vpn_up: false,
                 office: &o,
+                svn_server_suspect: false,
             },
             &th(),
         );
@@ -477,6 +515,7 @@ mod tests {
                 svn_mbps: &[12.0],
                 vpn_up: true,
                 office: &o,
+                svn_server_suspect: false,
             },
             &th(),
         );
@@ -495,6 +534,7 @@ mod tests {
                 svn_mbps: &[13.9, 12.8, 13.5],
                 vpn_up: true,
                 office: &o,
+                svn_server_suspect: false,
             },
             &th(),
         );
@@ -514,6 +554,7 @@ mod tests {
                 svn_mbps: &[1.9],
                 vpn_up: true,
                 office: &o,
+                svn_server_suspect: false,
             },
             &th(),
         );

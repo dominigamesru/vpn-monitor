@@ -1,15 +1,25 @@
-//! Креды AD и токен GitLab в Диспетчере учётных данных Windows (ADR 0006): шифрование DPAPI, привязка к
-//! пользователю Windows; ни в файлы, ни в лог не попадают. Не на Windows — только в памяти процесса (тесты, `--check`).
+//! Креды AD и токены (Confluence PAT, Jira PAT, GitLab OAuth) в Диспетчере учётных данных Windows (ADR 0006):
+//! шифрование DPAPI, привязка к пользователю Windows; ни в файлы, ни в лог не попадают. Секреты затираются в памяти
+//! (`zeroize`) при освобождении. Не на Windows — только в памяти процесса (тесты, `--check`).
 
 use serde::{Deserialize, Serialize};
+use zeroize::Zeroize;
 
 const AD_TARGET: &str = "DominiVPNMonitor/ad";
 const GITLAB_TARGET: &str = "DominiVPNMonitor/gitlab-oauth";
+const CONFLUENCE_PAT_TARGET: &str = "DominiVPNMonitor/confluence-pat";
+const JIRA_PAT_TARGET: &str = "DominiVPNMonitor/jira-pat";
 
 #[derive(Clone)]
 pub struct AdCreds {
     pub login: String,
     pub password: String,
+}
+
+impl Drop for AdCreds {
+    fn drop(&mut self) {
+        self.password.zeroize();
+    }
 }
 
 impl std::fmt::Debug for AdCreds {
@@ -29,6 +39,30 @@ pub struct GitlabToken {
     pub expires_at: u64,
 }
 
+impl Drop for GitlabToken {
+    fn drop(&mut self) {
+        self.access_token.zeroize();
+        if let Some(rt) = &mut self.refresh_token {
+            rt.zeroize();
+        }
+    }
+}
+
+impl std::fmt::Debug for GitlabToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "GitlabToken {{ access_token: ***, refresh_token: {}, expires_at: {} }}",
+            if self.refresh_token.is_some() {
+                "Some(***)"
+            } else {
+                "None"
+            },
+            self.expires_at
+        )
+    }
+}
+
 pub fn load_ad() -> Option<AdCreds> {
     let (user, secret) = store::read(AD_TARGET)?;
     (!user.is_empty() && !secret.is_empty()).then_some(AdCreds {
@@ -37,23 +71,60 @@ pub fn load_ad() -> Option<AdCreds> {
     })
 }
 
+/// Только логин AD без расшифровки и копирования пароля в кучу (для `/api/state`, сводок и UI).
+pub fn load_ad_login() -> Option<String> {
+    store::read_user(AD_TARGET).filter(|u| !u.is_empty())
+}
+
 pub fn save_ad(c: &AdCreds) -> Result<(), String> {
     store::write(AD_TARGET, &c.login, &c.password)
 }
 
 pub fn delete_ad() -> Result<(), String> {
     let _ = store::delete(GITLAB_TARGET);
+    let _ = store::delete(CONFLUENCE_PAT_TARGET);
+    let _ = store::delete(JIRA_PAT_TARGET);
     store::delete(AD_TARGET)
 }
 
 pub fn load_gitlab() -> Option<GitlabToken> {
-    let (_, secret) = store::read(GITLAB_TARGET)?;
-    serde_json::from_str(&secret).ok()
+    let (_, mut secret) = store::read(GITLAB_TARGET)?;
+    let parsed = serde_json::from_str(&secret).ok();
+    secret.zeroize();
+    parsed
 }
 
 pub fn save_gitlab(t: &GitlabToken) -> Result<(), String> {
-    let json = serde_json::to_string(t).map_err(|e| e.to_string())?;
-    store::write(GITLAB_TARGET, "gitlab", &json)
+    let mut json = serde_json::to_string(t).map_err(|e| e.to_string())?;
+    let res = store::write(GITLAB_TARGET, "gitlab", &json);
+    json.zeroize();
+    res
+}
+
+pub fn load_confluence_pat() -> Option<String> {
+    let (_, secret) = store::read(CONFLUENCE_PAT_TARGET)?;
+    (!secret.is_empty()).then_some(secret)
+}
+
+pub fn save_confluence_pat(token: &str) -> Result<(), String> {
+    store::write(CONFLUENCE_PAT_TARGET, "confluence-pat", token)
+}
+
+pub fn delete_confluence_pat() -> Result<(), String> {
+    store::delete(CONFLUENCE_PAT_TARGET)
+}
+
+pub fn load_jira_pat() -> Option<String> {
+    let (_, secret) = store::read(JIRA_PAT_TARGET)?;
+    (!secret.is_empty()).then_some(secret)
+}
+
+pub fn save_jira_pat(token: &str) -> Result<(), String> {
+    store::write(JIRA_PAT_TARGET, "jira-pat", token)
+}
+
+pub fn delete_jira_pat() -> Result<(), String> {
+    store::delete(JIRA_PAT_TARGET)
 }
 
 #[cfg(windows)]
@@ -62,6 +133,7 @@ mod store {
         CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC, CREDENTIALW, CredDeleteW, CredFree,
         CredReadW, CredWriteW,
     };
+    use zeroize::Zeroize;
 
     fn wide(s: &str) -> Vec<u16> {
         s.encode_utf16().chain(std::iter::once(0)).collect()
@@ -80,6 +152,24 @@ mod store {
         }
     }
 
+    pub fn read_user(target: &str) -> Option<String> {
+        let t = wide(target);
+        let mut p: *mut CREDENTIALW = std::ptr::null_mut();
+        unsafe {
+            if CredReadW(t.as_ptr(), CRED_TYPE_GENERIC, 0, &mut p) == 0 || p.is_null() {
+                return None;
+            }
+            let c = &*p;
+            let user = from_wide(c.UserName);
+            if !c.CredentialBlob.is_null() && c.CredentialBlobSize > 0 {
+                std::slice::from_raw_parts_mut(c.CredentialBlob, c.CredentialBlobSize as usize)
+                    .zeroize();
+            }
+            CredFree(p as *const _);
+            Some(user)
+        }
+    }
+
     pub fn read(target: &str) -> Option<(String, String)> {
         let t = wide(target);
         let mut p: *mut CREDENTIALW = std::ptr::null_mut();
@@ -89,14 +179,22 @@ mod store {
             }
             let c = &*p;
             let user = from_wide(c.UserName);
-            let blob = std::slice::from_raw_parts(c.CredentialBlob, c.CredentialBlobSize as usize);
-            let units: Vec<u16> = blob
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|b| u16::from_le_bytes(*b))
-                .collect();
-            let secret = String::from_utf16_lossy(&units);
+            let secret = if !c.CredentialBlob.is_null() && c.CredentialBlobSize > 0 {
+                let blob =
+                    std::slice::from_raw_parts_mut(c.CredentialBlob, c.CredentialBlobSize as usize);
+                let mut units: Vec<u16> = blob
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|b| u16::from_le_bytes(*b))
+                    .collect();
+                let s = String::from_utf16_lossy(&units);
+                units.zeroize();
+                blob.zeroize();
+                s
+            } else {
+                String::new()
+            };
             CredFree(p as *const _);
             Some((user, secret))
         }
@@ -119,7 +217,7 @@ mod store {
             ..Default::default()
         };
         let ok = unsafe { CredWriteW(&cred, 0) };
-        blob.iter_mut().for_each(|b| *b = 0);
+        blob.zeroize();
         if ok == 0 {
             Err(format!(
                 "Диспетчер учётных данных: не записать ({})",
@@ -150,6 +248,13 @@ mod store {
 
     static MEM: Mutex<Option<HashMap<String, (String, String)>>> = Mutex::new(None);
 
+    pub fn read_user(target: &str) -> Option<String> {
+        MEM.lock()
+            .ok()?
+            .as_ref()?
+            .get(target)
+            .map(|(u, _)| u.clone())
+    }
     pub fn read(target: &str) -> Option<(String, String)> {
         MEM.lock().ok()?.as_ref()?.get(target).cloned()
     }
@@ -174,16 +279,40 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ad_roundtrip_and_debug_hides_password() {
-        save_ad(&AdCreds {
+    fn debug_hides_secrets() {
+        let c = AdCreds {
             login: "s.rykov".into(),
             password: "p@ss".into(),
-        })
-        .unwrap();
-        let c = load_ad().unwrap();
+        };
         assert_eq!(c.login, "s.rykov");
         assert!(!format!("{c:?}").contains("p@ss"));
-        delete_ad().unwrap();
-        assert!(load_ad().is_none());
+        let g = GitlabToken {
+            access_token: "glpat-secret".into(),
+            refresh_token: Some("refresh-secret".into()),
+            expires_at: 123,
+        };
+        let dbg = format!("{g:?}");
+        assert!(!dbg.contains("glpat-secret"));
+        assert!(!dbg.contains("refresh-secret"));
+    }
+
+    #[test]
+    fn test_target_roundtrip_does_not_touch_production_ad() {
+        // Пишем в отдельный тестовый ключ, чтобы не затирать боевой вход разработчика в Windows Credential Manager
+        const TEST_TARGET: &str = "DominiVPNMonitor/ad-unit-test";
+        if let Err(e) = store::write(TEST_TARGET, "s.rykov", "p@ss") {
+            // В изолированной песочнице Windows Credential Manager может вернуть Access denied (5)
+            assert!(
+                e.contains("os error 5") || e.contains("Access is denied"),
+                "неожиданная ошибка записи: {e}"
+            );
+            return;
+        }
+        let (u, p) = store::read(TEST_TARGET).unwrap();
+        assert_eq!(u, "s.rykov");
+        assert_eq!(p, "p@ss");
+        assert_eq!(store::read_user(TEST_TARGET).as_deref(), Some("s.rykov"));
+        store::delete(TEST_TARGET).unwrap();
+        assert!(store::read(TEST_TARGET).is_none());
     }
 }

@@ -52,8 +52,10 @@ pub struct Shared {
     pub diag_running: bool,
     /// Выбор сотрудника: вид меню, канал, пауза, уведомления (user.json; до 0.5.3 — prefs.json), v0.5.
     pub prefs: vpn_monitor::prefs::Prefs,
-    /// Город, где нас видит интернет (по внешнему адресу), v0.6; обновляется раз в 6 часов.
+    /// Город и страна (ISO-2), где нас видит физический интернет (мимо VPN), кешируются по отпечатку сети.
     pub city: Option<String>,
+    pub country_code: Option<String>,
+    pub geo_net_fp: String,
     /// Удалённые настройки (v0.7): номер версии настроек (растёт при каждом применении office.json), какие ключи
     /// пришли из office.json и когда применены.
     pub settings_rev: u64,
@@ -192,9 +194,7 @@ pub fn run(replace: bool, first_run: bool) {
         computer: std::env::var("COMPUTERNAME").unwrap_or_default(),
         user: std::env::var("USERNAME").unwrap_or_default(),
         version: VERSION.into(),
-        login: vpn_monitor::creds::load_ad()
-            .map(|c| c.login)
-            .unwrap_or_default(),
+        login: vpn_monitor::creds::load_ad_login().unwrap_or_default(),
         period: String::new(),
     };
     let store = Store::open(&dir, meta);
@@ -206,11 +206,21 @@ pub fn run(replace: bool, first_run: bool) {
         "история: {} проверок из metrics_7d.json",
         store.records.len()
     );
+    let prefs = vpn_monitor::prefs::Prefs::load(&dir);
+    let init_fp = vpn_monitor::netctx::current().fingerprint;
+    let cached_geo = (!init_fp.is_empty())
+        .then(|| prefs.geo_cache.get(&init_fp).cloned())
+        .flatten();
     let shared: SharedRef = Arc::new(Mutex::new(Shared {
         settings: settings.clone(),
         dir: dir.clone(),
         snapshot: None,
-        city: None,
+        city: cached_geo.as_ref().map(|g| g.city.clone()),
+        country_code: cached_geo
+            .as_ref()
+            .filter(|g| !g.country_code.is_empty())
+            .map(|g| g.country_code.clone()),
+        geo_net_fp: init_fp,
         city_at: None,
         announce: vec![],
         announce_file: Default::default(),
@@ -226,7 +236,7 @@ pub fn run(replace: bool, first_run: bool) {
         api_error: None,
         diag: None,
         diag_running: false,
-        prefs: vpn_monitor::prefs::Prefs::load(&dir),
+        prefs,
         settings_rev: 0,
         office_keys,
         office_at: None,
@@ -569,6 +579,7 @@ fn spawn_checker(
         );
         let mut rev = 0u64;
         let mut notifier = vpn_monitor::notify::Notifier::default();
+        m.retry_jitter_sec = slot.sec as u64;
         let mut wait = Duration::from_secs(2); // первая проверка — сразу после старта
         let mut manual = false;
         let mut last_check = std::time::SystemTime::now();
@@ -613,10 +624,25 @@ fn spawn_checker(
             }
             let _ = proxy.send_event(UserEvent::Checking);
             // своя норма — для текущей сети (v0.9): дома, в отеле и через телефон нормы разные
-            let net_now = vpn_monitor::netctx::current().name;
+            let net_ctx = vpn_monitor::netctx::current();
+            let net_now = net_ctx.name.clone();
+            let net_fp = net_ctx.fingerprint.clone();
             {
                 let mut sh = lock(&shared);
                 sh.checking = true;
+                // При смене сети сразу подтягиваем город/страну из локального кеша, если эту сеть уже видели
+                if !net_fp.is_empty() && sh.geo_net_fp != net_fp {
+                    sh.geo_net_fp = net_fp.clone();
+                    if let Some(g) = sh.prefs.geo_cache.get(&net_fp).cloned() {
+                        sh.city = Some(g.city);
+                        sh.country_code = (!g.country_code.is_empty()).then_some(g.country_code);
+                    }
+                    sh.city_at = None;
+                }
+                m.require_world_vpn = sh
+                    .prefs
+                    .world_requires_happ
+                    .unwrap_or_else(|| sh.country_code.as_deref() == Some("RU"));
                 m.baseline = sh.store.baseline_for(
                     &sh.settings.thresholds,
                     m.last_client.as_deref(),
@@ -641,19 +667,56 @@ fn spawn_checker(
                     error!("metrics", "не записать метрики: {e}");
                 }
                 sh.snapshot = Some(snap.clone());
-                // город — раз в 6 часов и только когда есть интернет; отдельным потоком, чтобы не держать проверку
-                let due = sh
-                    .city_at
-                    .is_none_or(|t| t.elapsed() > Duration::from_secs(6 * 3600));
+                // Стабильный город/страна по физическому каналу (мимо VPN):
+                // пока отпечаток сети (SSID+BSSID или шлюз кабеля) не менялся и кеш моложе 7 дней — город не переспрашиваем!
+                let now_ms = vpn_monitor::metrics::now_ms();
+                let cache_fresh =
+                    !net_fp.is_empty()
+                        && sh.prefs.geo_cache.get(&net_fp).is_some_and(|g| {
+                            g.is_valid() && now_ms - g.updated_ms < 7 * 86_400_000
+                        });
+                let due = !cache_fresh
+                    && sh
+                        .city_at
+                        .is_none_or(|t| t.elapsed() > Duration::from_secs(10 * 60));
                 if due && snap.route.is_some() {
                     sh.city_at = Some(std::time::Instant::now());
                     let sh2 = shared.clone();
-                    std::thread::spawn(move || match vpn_monitor::net::city() {
-                        Ok(c) => {
-                            info!("geo", "город: {c}");
-                            lock(&sh2).city = Some(c);
+                    let fp2 = net_fp.clone();
+                    std::thread::spawn(move || match vpn_monitor::net::geo_direct() {
+                        Ok(g) => {
+                            let mut sh = lock(&sh2);
+                            // Защита от скачков CGNAT: если для той же сети уже есть город в том же ASN или /24,
+                            // обновляем только timestamp и не даём городу «прыгать»
+                            let mut final_g = g.clone();
+                            if !fp2.is_empty()
+                                && let Some(prev) = sh.prefs.geo_cache.get(&fp2)
+                                && prev.is_valid()
+                                && ((!prev.asn.is_empty() && prev.asn == g.asn)
+                                    || vpn_monitor::net::same_ipv4_24(&prev.ip, &g.ip))
+                            {
+                                final_g.city = prev.city.clone();
+                                if !prev.country_code.is_empty() {
+                                    final_g.country_code = prev.country_code.clone();
+                                }
+                            }
+                            info!(
+                                "geo",
+                                "местоположение (физ. канал): {}, {} (сеть: {})",
+                                final_g.city,
+                                final_g.country_code,
+                                if fp2.is_empty() { "—" } else { fp2.as_str() }
+                            );
+                            sh.city = Some(final_g.city.clone());
+                            sh.country_code = (!final_g.country_code.is_empty())
+                                .then_some(final_g.country_code.clone());
+                            if !fp2.is_empty() {
+                                sh.prefs.geo_cache.insert(fp2, final_g);
+                                let dir = sh.dir.clone();
+                                let _ = sh.prefs.save(&dir);
+                            }
                         }
-                        Err(e) => warn!("geo", "город не определён: {e}"),
+                        Err(e) => warn!("geo", "город не определён (повторим позже): {e}"),
                     });
                 }
             }
@@ -713,7 +776,8 @@ fn plan_jobs(m: &Monitor, snap: &Snapshot, shared: &SharedRef, manual: bool) {
         .iter()
         .filter(|r| {
             !r.full
-                && matches!(r.role, Some(Role::Light) | Some(Role::Speed))
+                && (matches!(r.role, Some(Role::Light) | Some(Role::Speed))
+                    || (m.require_world_vpn && r.role == Some(Role::World)))
                 && jobs::network_fail(r.fail)
         })
         .filter_map(|r| url_of(&r.target_id).map(|u| (r.target_id.clone(), r.name.clone(), u)))
@@ -723,7 +787,8 @@ fn plan_jobs(m: &Monitor, snap: &Snapshot, shared: &SharedRef, manual: bool) {
         .filter(|u| u.2 == Role::Light)
         .map(|u| u.3.clone())
         .collect();
-    let plan = jobs::plan(
+    let jitter_s = lock(shared).prefs.slot.map_or(0, |s| s.sec as u64);
+    let plan = jobs::plan_jitter(
         matches!(snap.verdict.badge, Badge::NoInternet),
         matches!(snap.verdict.badge, Badge::NoVpn),
         &m.settings.internet.check_hosts,
@@ -731,6 +796,7 @@ fn plan_jobs(m: &Monitor, snap: &Snapshot, shared: &SharedRef, manual: bool) {
         &failed,
         m.settings.light_ping_sec,
         now,
+        jitter_s,
     );
     let mut sh = lock(shared);
     sh.jobs.clear_background();
@@ -1092,7 +1158,9 @@ fn spawn_updater(
                         .map_or(0, |(_, n)| *n);
                     // во время паузы не обновляемся: сотрудник, скорее всего, на звонке
                     // «Поставить сейчас» из окна — и на паузе, и после неудачных попыток
-                    if update::needs_update(VERSION, &latest) && (force || (tries < 3 && !paused)) {
+                    if update::needs_update_safe(VERSION, &latest, update::MIN_SAFE_VERSION)
+                        && (force || (tries < 3 && !paused))
+                    {
                         match apply_update(&base, &latest, &dir) {
                             Ok(exe) => {
                                 let _ = proxy.send_event(UserEvent::RestartInto(exe));
@@ -1230,7 +1298,7 @@ fn build_ui(settings: &Settings, api_ok: bool) -> Result<Ui, String> {
         .with_menu(Box::new(menu))
         .with_menu_on_left_click(false)
         .with_tooltip("Domini VPN — первая проверка…")
-        .with_icon(make_icon(Badge::Unknown, Color::Red, false))
+        .with_icon(make_icon(Badge::Unknown, Color::Red, false, false))
         .build()
         .map_err(|e| e.to_string())?;
     info!("tray", "иконка в трее создана");
@@ -1257,9 +1325,13 @@ fn build_ui(settings: &Settings, api_ok: bool) -> Result<Ui, String> {
     })
 }
 
-fn make_icon(b: Badge, c: Color, checking: bool) -> Icon {
-    Icon::from_rgba(icon::render(b, c, checking), icon::SIZE, icon::SIZE)
-        .expect("иконка 32×32 RGBA")
+fn make_icon(b: Badge, c: Color, checking: bool, world_warn: bool) -> Icon {
+    Icon::from_rgba(
+        icon::render_full(b, c, checking, world_warn),
+        icon::SIZE,
+        icon::SIZE,
+    )
+    .expect("иконка 32×32 RGBA")
 }
 
 /// Сервисы офиса проверялись без входа AD (проба пишет «нет входа…» в `note`).
@@ -1284,7 +1356,10 @@ fn refresh(u: &mut Ui) {
     } else {
         (badge, color)
     };
-    let _ = u.tray.set_icon(Some(make_icon(badge, color, u.checking)));
+    let world_warn = u.last.as_ref().is_some_and(|s| s.world_warning.is_some());
+    let _ = u
+        .tray
+        .set_icon(Some(make_icon(badge, color, u.checking, world_warn)));
     u.check_now.set_enabled(!u.checking);
 
     let mut ver = format!("Версия {VERSION}");

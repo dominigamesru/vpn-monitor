@@ -1,10 +1,11 @@
 //! Секреты: креды целей на машине сотрудника. Порядок: переменная окружения → `secrets.env` (KEY=VALUE, как `.env`) в
-//! папке установки → логин и пароль AD из Диспетчера учётных данных (v0.3, ADR 0006) для `*_USER` / `*_PASSWORD`
-//! Confluence, Jira и SVN; токен GitLab — `GITLAB_TOKEN`, иначе OAuth-токен, полученный по паролю AD.
-//! Значения никогда не пишутся в лог — только «задано / пусто» и откуда.
+//! папке установки → PAT-токены Confluence/Jira и OAuth-токен GitLab из Диспетчера учётных данных → логин и пароль AD
+//! из Диспетчера учётных данных (v0.3, ADR 0006) для SVN и запасного входа. Значения никогда не пишутся в лог — только
+//! «задано / пусто» и откуда.
 
 use std::collections::HashMap;
 use std::path::Path;
+use zeroize::Zeroize;
 
 /// Ключи, о которых знает приложение (для строки «что задано» в логе).
 pub const KNOWN_KEYS: &[&str] = &[
@@ -24,13 +25,38 @@ pub const KNOWN_KEYS: &[&str] = &[
     "GITLAB_PROBE_URL",
 ];
 
-#[derive(Debug, Default, Clone)]
+#[derive(Default, Clone)]
 pub struct Secrets {
     file: HashMap<String, String>,
     ad: Option<crate::creds::AdCreds>,
     gitlab_oauth: Option<String>,
+    confluence_pat: Option<String>,
+    jira_pat: Option<String>,
     /// Тесты выключают окружение, чтобы не зависеть от переменных машины.
     ignore_env: bool,
+}
+
+impl Drop for Secrets {
+    fn drop(&mut self) {
+        for v in self.file.values_mut() {
+            v.zeroize();
+        }
+        if let Some(t) = &mut self.gitlab_oauth {
+            t.zeroize();
+        }
+        if let Some(t) = &mut self.confluence_pat {
+            t.zeroize();
+        }
+        if let Some(t) = &mut self.jira_pat {
+            t.zeroize();
+        }
+    }
+}
+
+impl std::fmt::Debug for Secrets {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Secrets({})", self.describe())
+    }
 }
 
 impl Secrets {
@@ -40,11 +66,13 @@ impl Secrets {
             .filter(|t| {
                 t.expires_at == 0 || t.expires_at > crate::metrics::now_ms() as u64 / 1000 + 60
             })
-            .map(|t| t.access_token);
+            .map(|t| t.access_token.clone());
         Self {
             file: parse_env(&text),
             ad: crate::creds::load_ad(),
             gitlab_oauth,
+            confluence_pat: crate::creds::load_confluence_pat(),
+            jira_pat: crate::creds::load_jira_pat(),
             ignore_env: false,
         }
     }
@@ -55,6 +83,8 @@ impl Secrets {
             file: parse_env(text),
             ad: None,
             gitlab_oauth: None,
+            confluence_pat: None,
+            jira_pat: None,
             ignore_env: true,
         }
     }
@@ -78,13 +108,24 @@ impl Secrets {
         self.gitlab_oauth.as_deref()
     }
 
-    /// Откуда значение: `окружение`, `secrets.env`, `AD` — для диагностики (без самого значения).
+    fn pat_value(&self, key: &str) -> Option<String> {
+        match key {
+            "CONFLUENCE_TOKEN" => self.confluence_pat.clone(),
+            "JIRA_TOKEN" => self.jira_pat.clone(),
+            _ => None,
+        }
+    }
+
+    /// Откуда значение: `окружение`, `secrets.env`, `PAT (AD)`, `AD` — для диагностики (без самого значения).
     pub fn source(&self, key: &str) -> Option<&'static str> {
         if !self.ignore_env && std::env::var(key).is_ok_and(|v| !v.trim().is_empty()) {
             return Some("окружение");
         }
         if self.file.get(key).is_some_and(|v| !v.is_empty()) {
             return Some("secrets.env");
+        }
+        if self.pat_value(key).is_some() {
+            return Some("PAT");
         }
         self.ad_value(key).map(|_| "AD")
     }
@@ -98,7 +139,7 @@ impl Secrets {
         }
     }
 
-    /// Непустое значение: сначала окружение, потом файл.
+    /// Непустое значение: окружение → файл → PAT из Диспетчера → AD.
     pub fn get(&self, key: &str) -> Option<String> {
         if !self.ignore_env
             && let Ok(v) = std::env::var(key)
@@ -110,6 +151,7 @@ impl Secrets {
             .get(key)
             .filter(|v| !v.is_empty())
             .cloned()
+            .or_else(|| self.pat_value(key))
             .or_else(|| self.ad_value(key))
     }
 
@@ -123,6 +165,22 @@ impl Secrets {
             })
             .collect();
         parts.push(format!("логин AD={}", self.ad_login().unwrap_or("нет")));
+        parts.push(format!(
+            "Confluence PAT={}",
+            if self.confluence_pat.is_some() {
+                "есть"
+            } else {
+                "нет"
+            }
+        ));
+        parts.push(format!(
+            "Jira PAT={}",
+            if self.jira_pat.is_some() {
+                "есть"
+            } else {
+                "нет"
+            }
+        ));
         parts.push(format!(
             "GitLab OAuth={}",
             if self.gitlab_oauth.is_some() {
@@ -188,13 +246,18 @@ mod tests {
         assert_eq!(s.get("GITLAB_TOKEN"), None);
         assert_eq!(s.source("JIRA_PASSWORD"), Some("AD"));
         assert!(!s.describe().contains("adpass"));
+        assert!(!format!("{s:?}").contains("adpass"));
     }
 
     #[test]
-    fn describe_has_no_values() {
-        let s = Secrets::from_text("SVN_PASSWORD=supersecret\n");
+    fn describe_and_debug_have_no_values() {
+        let s = Secrets::from_text("SVN_PASSWORD=supersecret\nCONFLUENCE_TOKEN=tok123\n");
         let d = s.describe();
+        let dbg = format!("{s:?}");
         assert!(!d.contains("supersecret"));
+        assert!(!d.contains("tok123"));
+        assert!(!dbg.contains("supersecret"));
+        assert!(!dbg.contains("tok123"));
         assert!(d.contains("SVN_PASSWORD=задано(secrets.env)"));
     }
 }

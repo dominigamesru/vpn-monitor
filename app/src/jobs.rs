@@ -109,8 +109,20 @@ pub fn watch(id: &str, name: &str, url: &str, now: u64, sec: u32) -> Job {
     }
 }
 
-/// Фоновая джоба после обычной проверки (без уведомления).
+/// Фоновая джоба после обычной проверки (без уведомления). `jitter_s` разводит 150–500 машин при восстановлении после сбоя.
 pub fn background(key: &str, name: &str, probe: Probe, then: Then, period: u64, now: u64) -> Job {
+    background_jitter(key, name, probe, then, period, now, 0)
+}
+
+pub fn background_jitter(
+    key: &str,
+    name: &str,
+    probe: Probe,
+    then: Then,
+    period: u64,
+    now: u64,
+    jitter_s: u64,
+) -> Job {
     Job {
         key: key.into(),
         name: name.into(),
@@ -118,7 +130,7 @@ pub fn background(key: &str, name: &str, probe: Probe, then: Then, period: u64, 
         notify: false,
         then,
         period_s: period.max(30),
-        next_at: now + period.max(30),
+        next_at: now + period.max(30) + jitter_s,
         until: now + BACKGROUND_FOR,
     }
 }
@@ -135,11 +147,35 @@ pub fn plan(
     period: u64,
     now: u64,
 ) -> Vec<Job> {
+    plan_jitter(
+        no_internet,
+        office_silent,
+        hosts,
+        light_urls,
+        failed,
+        period,
+        now,
+        0,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn plan_jitter(
+    no_internet: bool,
+    office_silent: bool,
+    hosts: &[String],
+    light_urls: &[String],
+    failed: &[(String, String, String)],
+    period: u64,
+    now: u64,
+    jitter_s: u64,
+) -> Vec<Job> {
     if period == 0 {
         return vec![];
     }
+    let j = jitter_s % 60;
     if no_internet {
-        return vec![background(
+        return vec![background_jitter(
             "internet",
             "Интернет",
             Probe::Internet {
@@ -148,10 +184,11 @@ pub fn plan(
             Then::Full,
             period,
             now,
+            j,
         )];
     }
     if office_silent {
-        return vec![background(
+        return vec![background_jitter(
             "office",
             "Офис",
             Probe::Ping {
@@ -160,12 +197,13 @@ pub fn plan(
             Then::Full,
             period,
             now,
+            j,
         )];
     }
     failed
         .iter()
         .map(|(id, name, url)| {
-            background(
+            background_jitter(
                 id,
                 name,
                 Probe::Ping {
@@ -174,6 +212,7 @@ pub fn plan(
                 Then::Targets(vec![id.clone()]),
                 period,
                 now,
+                j,
             )
         })
         .collect()

@@ -54,13 +54,58 @@ fn serve(server: Server, port: u16, shared: SharedRef, cmd: Sender<Cmd>, update_
     });
 }
 
+/// Сессионный токен на запуск процесса (защита критичных эндпоинтов локального API).
+fn api_token() -> &'static str {
+    static TOK: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    TOK.get_or_init(|| {
+        use sha2::{Digest, Sha256};
+        let mut h = Sha256::new();
+        let now = std::time::SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        h.update(now.to_le_bytes());
+        h.update(std::process::id().to_le_bytes());
+        let stack_addr = (&now as *const u128) as usize;
+        h.update(stack_addr.to_le_bytes());
+        h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+    })
+}
+
+fn inject_token(html: &str) -> String {
+    let tag = format!("<meta name=\"vpnmon-token\" content=\"{}\">", api_token());
+    if let Some(pos) = html.find("<head>") {
+        let mut out = String::with_capacity(html.len() + tag.len() + 1);
+        out.push_str(&html[..pos + 6]);
+        out.push_str(&tag);
+        out.push_str(&html[pos + 6..]);
+        out
+    } else {
+        format!("{tag}{html}")
+    }
+}
+
+/// Ограничиваем число одновременных потоков локального сервера (защита от DoS).
+const MAX_INFLIGHT: usize = 32;
+
 /// Каждый запрос — в своём потоке: долгий (проверка обновлений, сводка с клиентами VPN) не держит остальные —
 /// иначе окно и меню во время проверки ждали /api/state и стояли пустыми (до 0.7.1). Тест `slow_request_does_not_block`.
 fn serve_each<F: Fn(Request) + Send + Sync + 'static>(server: Server, f: F) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
     let f = std::sync::Arc::new(f);
+    let inflight = std::sync::Arc::new(AtomicUsize::new(0));
     for req in server.incoming_requests() {
+        if inflight.load(Ordering::Relaxed) >= MAX_INFLIGHT {
+            let _ = req.respond(json_resp(&json!({"error": "слишком много запросов"}), 503));
+            continue;
+        }
+        inflight.fetch_add(1, Ordering::Relaxed);
         let f = f.clone();
-        std::thread::spawn(move || f(req));
+        let inf = inflight.clone();
+        std::thread::spawn(move || {
+            f(req);
+            inf.fetch_sub(1, Ordering::Relaxed);
+        });
     }
 }
 
@@ -71,6 +116,10 @@ fn header(req: &Request, name: &'static str) -> Option<String> {
         .map(|h| h.value.as_str().to_string())
 }
 
+fn hdr(name: &'static [u8], val: &'static [u8]) -> Header {
+    Header::from_bytes(name, val).expect("валидный заголовок")
+}
+
 fn ctype(v: &str) -> Header {
     Header::from_bytes(&b"Content-Type"[..], v.as_bytes()).expect("валидный заголовок")
 }
@@ -78,16 +127,29 @@ fn ctype(v: &str) -> Header {
 /// Страницы и библиотеки встроены в exe: кеш WebView2 и браузера не должен показывать прошлую версию после
 /// обновления (папка данных WebView2 одна на все версии).
 fn no_store() -> Header {
-    Header::from_bytes(&b"Cache-Control"[..], &b"no-store"[..]).expect("заголовок")
+    hdr(b"Cache-Control", b"no-store")
+}
+
+fn html_resp(html: String) -> Response<std::io::Cursor<Vec<u8>>> {
+    Response::from_string(html)
+        .with_header(ctype("text/html; charset=utf-8"))
+        .with_header(no_store())
+        .with_header(hdr(b"X-Frame-Options", b"DENY"))
+        .with_header(hdr(b"X-Content-Type-Options", b"nosniff"))
+        .with_header(hdr(b"Referrer-Policy", b"no-referrer"))
+        .with_header(hdr(
+            b"Content-Security-Policy",
+            b"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+        ))
 }
 
 fn json_resp(v: &Value, code: u16) -> Response<std::io::Cursor<Vec<u8>>> {
     Response::from_string(v.to_string())
         .with_status_code(code)
         .with_header(ctype("application/json; charset=utf-8"))
-        .with_header(
-            Header::from_bytes(&b"Cache-Control"[..], &b"no-store"[..]).expect("заголовок"),
-        )
+        .with_header(no_store())
+        .with_header(hdr(b"X-Content-Type-Options", b"nosniff"))
+        .with_header(hdr(b"Referrer-Policy", b"no-referrer"))
 }
 
 fn handle(
@@ -141,6 +203,25 @@ fn handle(
         return req
             .respond(json_resp(
                 &json!({"error": "нужен заголовок X-Domini-VPN-Monitor: 1"}),
+                403,
+            ))
+            .map_err(|e| e.to_string());
+    }
+    // Критичные мутирующие эндпоинты требуют ещё и сессионный токен окна (`X-Domini-Token`)
+    let needs_token = method != Method::Get
+        && matches!(
+            path,
+            "/api/credentials"
+                | "/api/support"
+                | "/api/uninstall"
+                | "/api/open"
+                | "/api/autostart"
+                | "/api/update"
+        );
+    if needs_token && header(&req, "X-Domini-Token").as_deref() != Some(api_token()) {
+        return req
+            .respond(json_resp(
+                &json!({"error": "нужен сессионный токен окна (перезагрузите страницу)"}),
                 403,
             ))
             .map_err(|e| e.to_string());
@@ -221,12 +302,8 @@ fn handle(
         info!("api", "{method} {path}");
     }
     let resp = match (&method, path) {
-        (Method::Get, "/") | (Method::Get, "/index.html") => Response::from_string(PAGE)
-            .with_header(ctype("text/html; charset=utf-8"))
-            .with_header(no_store()),
-        (Method::Get, "/flyout") => Response::from_string(FLYOUT)
-            .with_header(ctype("text/html; charset=utf-8"))
-            .with_header(no_store()),
+        (Method::Get, "/") | (Method::Get, "/index.html") => html_resp(inject_token(PAGE)),
+        (Method::Get, "/flyout") => html_resp(inject_token(FLYOUT)),
         (Method::Get, "/vendor/popper.min.js") => Response::from_string(POPPER)
             .with_header(ctype("text/javascript; charset=utf-8"))
             .with_header(no_store()),
@@ -247,8 +324,16 @@ fn handle(
                     vpn_monitor::score::Badge::Unknown,
                     vpn_monitor::score::Color::Gray,
                 ));
-            let ico =
-                vpn_monitor::icon::to_ico(&vpn_monitor::icon::render(badge, color, sh.checking));
+            let world_warn = sh
+                .snapshot
+                .as_ref()
+                .is_some_and(|s| s.world_warning.is_some());
+            let ico = vpn_monitor::icon::to_ico(&vpn_monitor::icon::render_full(
+                badge,
+                color,
+                sh.checking,
+                world_warn,
+            ));
             Response::from_data(ico)
                 .with_header(ctype("image/x-icon"))
                 .with_header(
@@ -420,6 +505,13 @@ fn handle(
             }
             if let Some(seen) = v["last_seen_version"].as_str() {
                 sh.prefs.last_seen_version = Some(seen.chars().take(20).collect());
+            }
+            if let Some(wrh) = v.get("world_requires_happ") {
+                if wrh.is_null() {
+                    sh.prefs.world_requires_happ = None;
+                } else if let Some(b) = wrh.as_bool() {
+                    sh.prefs.world_requires_happ = Some(b);
+                }
             }
             let dir = sh.dir.clone();
             match sh.prefs.save(&dir) {
@@ -663,7 +755,7 @@ fn summary(shared: &SharedRef) -> String {
     let mut out = vec![format!(
         "Domini VPN Monitor {VERSION} — сводка для поддержки"
     )];
-    let login = vpn_monitor::creds::load_ad().map(|c| c.login);
+    let login = vpn_monitor::creds::load_ad_login();
     out.push(format!(
         "Пользователь: {} (AD); Windows: {}@{}; {}",
         login.as_deref().unwrap_or("вход AD не выполнен"),
@@ -850,12 +942,16 @@ fn summary(shared: &SharedRef) -> String {
 
 /// Кто вошёл — без пароля и токенов.
 fn credentials() -> Value {
-    let ad = vpn_monitor::creds::load_ad();
+    let login = vpn_monitor::creds::load_ad_login();
     let gl = vpn_monitor::creds::load_gitlab();
+    let conf_pat = vpn_monitor::creds::load_confluence_pat().is_some();
+    let jira_pat = vpn_monitor::creds::load_jira_pat().is_some();
     json!({
-        "login": ad.as_ref().map(|c| c.login.clone()),
+        "login": login,
         "store": "Диспетчер учётных данных Windows",
         "gitlab_oauth": gl.is_some(),
+        "confluence_pat": conf_pat,
+        "jira_pat": jira_pat,
     })
 }
 
@@ -870,11 +966,14 @@ fn probe_json(r: &ProbeResult) -> Value {
         "id": r.target_id, "name": r.name,
         "role": r.role.map(|x| format!("{x:?}").to_lowercase()),
         "at": ms(r.at), "full": r.full, "reachable": r.reachable, "ok": r.ok,
-        "ip": r.resolved, "latency": r.latency_ms, "mbps": r.mbps, "http": r.http_status,
+        "ip": r.resolved, "latency": r.latency_ms, "mbps": r.mbps, "upload_mbps": r.upload_mbps,
+        "http": r.http_status,
         "fail": r.fail.map(|f| format!("{f:?}")), "error": r.error, "note": r.note, "auth": r.auth_used,
         "adapter": r.adapter, "via_vpn": r.via_vpn,
         "svn_info_ok": r.svn_info_ok, "svn_info_ms": r.svn_info_ms,
-        "ttfb_ms": r.ttfb_ms, "fake_ip": r.fake_ip,
+        "svn_files_per_sec": r.svn_files_per_sec,
+        "ttfb_ms": r.ttfb_ms, "server_ms": r.server_ms, "fake_ip": r.fake_ip,
+        "physical_bound": r.physical_bound,
     })
 }
 
@@ -901,7 +1000,7 @@ fn os_facts() -> OsFacts {
     let t0 = std::time::Instant::now();
     let f = OsFacts {
         autostart: win::autostart_get().is_some(),
-        login: vpn_monitor::creds::load_ad().map(|c| c.login),
+        login: vpn_monitor::creds::load_ad_login(),
         notify_blocked: win::notifications_blocked(),
         // когда поставлена эта версия: время файла exe (скачан при обновлении)
         updated_ms: std::env::current_exe()
@@ -949,6 +1048,8 @@ fn state(shared: &SharedRef) -> Value {
             "explain": v.explain,
             "parts": v.parts, "baseline": v.baseline,
             "client": sn.client,
+            "world_client": sn.world_client,
+            "world_warning": sn.world_warning,
             "drops_hour": sn.drops_hour,
             "waking": sn.waking, "lite": sn.lite,
             "internet_latency": sn.internet_latency_ms, "overhead": sn.overhead_ms, "share": sn.share,
@@ -1010,6 +1111,11 @@ fn state(shared: &SharedRef) -> Value {
         "paused": sh.prefs.paused(vpn_monitor::metrics::now_ms()),
         "gitlab_oauth_configured": s.gitlab_oauth.is_some(),
         "city": sh.city,
+        "country_code": sh.country_code,
+        "world_requires_happ_effective": sh
+            .prefs
+            .world_requires_happ
+            .unwrap_or_else(|| sh.country_code.as_deref() == Some("RU")),
         "support_url": s.support_url,
         "announce": sh.announce,
         "notify_blocked": os.notify_blocked,
@@ -1225,7 +1331,7 @@ const SUPPORT_ASK: &str = "В чем суть запроса или пробле
 fn support_draft(shared: &SharedRef) -> Value {
     let url = lock(shared).settings.support_url.clone();
     let portal = vpn_monitor::jsm::parse_portal(&url);
-    let login = vpn_monitor::creds::load_ad().map(|c| c.login);
+    let login = vpn_monitor::creds::load_ad_login();
     let text = summary(shared);
     let state = text
         .lines()

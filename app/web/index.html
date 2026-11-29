@@ -327,9 +327,9 @@ pre.log { background: var(--surface-2); border-radius: 10px; padding: 12px; over
           <h2>Учётная запись AD</h2>
           <p class="sub">Один вход для Jira, Confluence, SVN и GitLab. Пароль хранится в Диспетчере учётных данных Windows; приложение только читает.</p>
           <div id="loginState"></div>
-          <form class="login" id="loginForm" autocomplete="on" hidden>
-            <label class="f">Логин<input type="text" id="loginInput" autocomplete="username" placeholder="i.ivanov" required></label>
-            <label class="f">Пароль<input type="password" id="passInput" autocomplete="current-password" required></label>
+          <form class="login" id="loginForm" autocomplete="off" hidden>
+            <label class="f">Логин<input type="text" id="loginInput" autocomplete="off" placeholder="i.ivanov" required></label>
+            <label class="f">Пароль<input type="password" id="passInput" autocomplete="new-password" required></label>
             <button class="btn" type="submit" id="loginBtn">Войти</button>
           </form>
           <div class="diag" id="loginChecks" style="margin-top:10px"></div>
@@ -353,6 +353,9 @@ pre.log { background: var(--surface-2); border-radius: 10px; padding: 12px; over
         <p class="sub" style="margin:8px 0 12px">«Бета» — новые версии раньше, для тех, кто готов сообщать о проблемах.</p>
         <div class="row"><button class="btn ghost" id="updBtn">Проверить обновления</button><span class="st" id="updRes"></span></div>
         <div class="opt" style="margin-top:16px"><div>Запускать при входе в Windows</div><input type="checkbox" id="autostart"></div>
+        <h2 style="margin-top:18px">Доступ в мир (Россия / Happ)</h2>
+        <p class="sub" id="worldPolicySub">Предупреждать, если ChatGPT, Claude или Luma идут напрямую мимо Happ VPN.</p>
+        <div class="choice" id="worldPolicyChoice"></div>
       </div>
     </div>
     <div class="card">
@@ -473,7 +476,48 @@ document.getElementById("themeBtn").addEventListener("click", async () => { if (
   try { await api("/api/prefs", { method: "POST", body: JSON.stringify({ window_theme: next }) }); } catch {} });
 const sv = (tag, attrs = {}) => { const n = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v); return n; };
 const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
-async function api(path, opts = {}) { const init = { ...opts, headers: { ...(opts.headers || {}) } }; if (init.method && init.method !== "GET") { init.headers["X-Domini-VPN-Monitor"] = "1"; init.headers["Content-Type"] = "application/json"; } const r = await fetch(path, init); return (r.headers.get("content-type") || "").includes("json") ? r.json() : r.text(); }
+const API_TOKEN = document.querySelector('meta[name="vpnmon-token"]')?.content || "";
+async function api(path, opts = {}) { const init = { ...opts, headers: { ...(opts.headers || {}) } }; if (init.method && init.method !== "GET") { init.headers["X-Domini-VPN-Monitor"] = "1"; if (API_TOKEN) init.headers["X-Domini-Token"] = API_TOKEN; init.headers["Content-Type"] = "application/json"; } const r = await fetch(path, init); return (r.headers.get("content-type") || "").includes("json") ? r.json() : r.text(); }
+function flagSvg(code) {
+  const cc = (code || "").toUpperCase();
+  if (!/^[A-Z]{2}$/.test(cc)) return null;
+  const s = sv("svg", { viewBox: "0 0 18 12", width: "16", height: "11", style: "border-radius:2px;vertical-align:-1px;box-shadow:0 0 0 1px rgba(128,128,128,.28);flex:none", "aria-label": cc });
+  const r = (x, y, w, h, fill) => sv("rect", { x, y, width: w, height: h, fill });
+  const h3 = (a, b, c) => [r(0, 0, 18, 4, a), r(0, 4, 18, 4, b), r(0, 8, 18, 4, c)];
+  const v3 = (a, b, c) => [r(0, 0, 6, 12, a), r(6, 0, 6, 12, b), r(12, 0, 6, 12, c)];
+  const F = {
+    RU: () => h3("#fff", "#1c57a7", "#d52b1e"),
+    DE: () => h3("#111", "#dd0000", "#ffce00"),
+    NL: () => h3("#ae1c28", "#fff", "#21468b"),
+    RS: () => h3("#c6363c", "#0c4076", "#fff"),
+    AM: () => h3("#d90012", "#0033a0", "#f2a800"),
+    UA: () => [r(0, 0, 18, 6, "#0057b7"), r(0, 6, 18, 6, "#ffd700")],
+    PL: () => [r(0, 0, 18, 6, "#fff"), r(0, 6, 18, 6, "#dc143c")],
+    AT: () => h3("#ed2939", "#fff", "#ed2939"),
+    BG: () => h3("#fff", "#00966e", "#d62612"),
+    EE: () => h3("#0072ce", "#111", "#fff"),
+    LT: () => h3("#fdb913", "#006a44", "#c1272d"),
+    LV: () => [r(0, 0, 18, 12, "#9e3039"), r(0, 4.8, 18, 2.4, "#fff")],
+    FR: () => v3("#002395", "#fff", "#ed2939"),
+    IT: () => v3("#009246", "#fff", "#ce2b37"),
+    PT: () => [r(0, 0, 7, 12, "#006600"), r(7, 0, 11, 12, "#ff0000"), sv("circle", { cx: 7, cy: 6, r: 2.2, fill: "#ffcc00" })],
+    GE: () => [r(0, 0, 18, 12, "#fff"), r(7.5, 0, 3, 12, "#ff0000"), r(0, 4.5, 18, 3, "#ff0000")],
+    KZ: () => [r(0, 0, 18, 12, "#00afca"), sv("circle", { cx: 9, cy: 6, r: 2.4, fill: "#fec50c" })],
+    BY: () => [r(0, 0, 18, 8, "#c8313e"), r(0, 8, 18, 4, "#4aa657"), r(0, 0, 2.5, 12, "#fff")],
+    TR: () => [r(0, 0, 18, 12, "#e30a17"), sv("circle", { cx: 7.5, cy: 6, r: 2.6, fill: "#fff" }), sv("circle", { cx: 8.4, cy: 6, r: 2, fill: "#e30a17" })],
+    ES: () => [r(0, 0, 18, 3, "#aa151b"), r(0, 3, 18, 6, "#f1bf00"), r(0, 9, 18, 3, "#aa151b")],
+    FI: () => [r(0, 0, 18, 12, "#fff"), r(5, 0, 3, 12, "#003580"), r(0, 4.5, 18, 3, "#003580")],
+    CY: () => [r(0, 0, 18, 12, "#fff"), sv("ellipse", { cx: 9, cy: 6, rx: 4, ry: 2.3, fill: "#d57800" })],
+    US: () => [r(0, 0, 18, 12, "#b22234"), r(0, 2, 18, 1.5, "#fff"), r(0, 5, 18, 1.5, "#fff"), r(0, 8, 18, 1.5, "#fff"), r(0, 0, 8, 6.5, "#3c3b6e")],
+    GB: () => [r(0, 0, 18, 12, "#012169"), r(7.5, 0, 3, 12, "#fff"), r(0, 4.5, 18, 3, "#fff"), r(8.2, 0, 1.6, 12, "#c8102e"), r(0, 5.2, 18, 1.6, "#c8102e")],
+    IL: () => [r(0, 0, 18, 12, "#fff"), r(0, 1.5, 18, 1.6, "#0038b8"), r(0, 8.9, 18, 1.6, "#0038b8")],
+    AE: () => [r(0, 0, 18, 4, "#00732f"), r(0, 4, 18, 4, "#fff"), r(0, 8, 18, 4, "#111"), r(0, 0, 4.5, 12, "#ff0000")],
+    ME: () => [r(0, 0, 18, 12, "#c40308"), r(0.8, 0.8, 16.4, 10.4, "none"), sv("rect", { x: 0.8, y: 0.8, width: 16.4, height: 10.4, fill: "none", stroke: "#d4af37", "stroke-width": 1.2 })],
+  };
+  if (F[cc]) s.append(...F[cc]());
+  else { s.append(r(0, 0, 18, 12, "#4b5a6e")); const t = sv("text", { x: 9, y: 9, "text-anchor": "middle", fill: "#fff", "font-size": 7, "font-weight": 700 }); t.textContent = cc; s.append(t); }
+  return s;
+}
 const pad = (n) => String(n).padStart(2, "0");
 const hhmm = (t) => { const d = new Date(t); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 const dayLabel = (t) => new Date(t).toLocaleDateString("ru-RU", { weekday: "short", day: "numeric", month: "short" });
@@ -520,9 +564,10 @@ function verdict() {
   else if (r.cause === "vpn" && r.why === "stall") { title = `${clientName()} включён, но не пропускает трафик`; sub = "Офис не отвечает через туннель. Обычно проходит за минуту; если нет — переподключите VPN или выберите другой сервер."; }
   else if (r.cause === "vpn" && r.why === "lat") { title = "VPN медленный"; sub = `Задержка до офиса ${msf(r.vpn.value)} (норма до ${msf(th.vpn_good_ms)}). Переподключите ${clientName()}.`; }
   else if (r.cause === "vpn" && r.why === "speed") { title = "SVN качает медленно"; sub = `${mbps(r.svn.value)} при интернете ${mbps(r.inet.value)} — скорость режет VPN. Переподключите ${clientName()}.`; }
+  else if (r.cause === "office" && r.why === "svn_slow") { title = "Сервер SVN отвечает медленно"; sub = `SVN ${mbps(r.svn.value)} при быстром туннеле VPN — проблема на стороне сервера SVN.`; }
   else if (r.cause === "office" && r.why === "auth") { title = "Пароль AD не подошёл"; sub = `${list(r.auth_failed)} не приняли вход. Войдите заново.`; }
   else if (r.cause === "office") { const bad = r.services.filter((x) => x.st !== "good").map((x) => x.name); title = `${list(bad)} ${bad.length > 1 ? "не отвечают" : "не отвечает"}`; sub = "Остальное работает."; }
-  else { title = "Можно работать"; sub = r.svn.value != null ? `SVN ${mbps(r.svn.value)} · VPN ${msf(r.vpn.value)}` : `VPN ${msf(r.vpn.value)}`; if (worldDown.length) sub = `Офис работает, ${list(worldDown)} — ${worldDown.length > 1 ? "не открываются" : "не открывается"}`; }
+  else { title = "Можно работать"; sub = r.svn.value != null ? `SVN ${mbps(r.svn.value)} · VPN ${msf(r.vpn.value)}` : `VPN ${msf(r.vpn.value)}`; if (sn.world_warning) sub = `Офис работает, но ${sn.world_warning}`; else if (worldDown.length) sub = `Офис работает, ${list(worldDown)} — ${worldDown.length > 1 ? "не открываются" : "не открывается"}`; }
   if (down.length && r.cause !== "office" && r.why !== "off" && r.why !== "stall") sub += ` ${list(down)} ${down.length > 1 ? "не отвечают" : "не отвечает"}.`;
   return { st, idx, title, sub };
 }
@@ -531,7 +576,8 @@ function verdict() {
 function renderHeader() {
   const v = verdict();
   const mini = $("#mini"); mini.className = `mini ${v.st}`; mini.textContent = v.idx; mini.setAttribute("aria-label", `${v.title}. ${v.sub}`);
-  $("#ver").textContent = `версия ${S.version}`;
+  const verEl = $("#ver");
+  verEl.replaceChildren(...[flagSvg(S.country_code), S.city ? document.createTextNode(` ${S.city} · `) : null, document.createTextNode(`версия ${S.version}`)].filter(Boolean));
   const needLogin = !S?.login && (S?.snapshot?.targets || []).some((t) => /^нет входа/.test(t.note || ""));
   document.title = needLogin && !S?.paused ? "⚠️ Требуется вход — Domini VPN Monitor" : /^\d+$/.test(v.idx) ? `Domini VPN Monitor — ${v.idx}/99` : "Domini VPN Monitor";
 }
@@ -554,9 +600,11 @@ function renderNow() {
   const hop = (name, st, sub, val, small, extra, tf, cause, tag) => { const row = el("div", { class: `hop ${st}${cause ? " fault" : ""}` }, el("span", { class: "node", "aria-hidden": "true" }), el("div", { class: "t" }, el("b", {}, name, cause ? el("span", { class: `tag ${st}`, text: " причина" }) : tag ? el("span", { class: "tag idle", text: ` ${tag}` }) : null), sub ? el("div", { text: sub }) : null, extra), el("div", { class: "v" }, val, small ? el("small", { text: small }) : null)); if (tf) tip(row, tf); return row; };
   const raw = (m, f) => m?.raw?.length ? `проверки: ${m.raw.map(f).join(" · ")} → медиана ${f(m.value)}` : "";
   const wl = worldLink(r, world);
+  const ul = sn.internet?.upload_mbps;
+  const inetVal = r ? (ul != null ? `↓ ${num(r.inet.value, r.inet.value < 10 ? 1 : 0)} / ↑ ${num(ul, ul < 10 ? 1 : 0)} Мбит/с` : mbps(r.inet.value)) : "—";
   $("#route").replaceChildren(
-    hop("Интернет", P(r?.st_inet), r && r.st_inet_lat !== "good" ? `задержка ${msf(r.inet_ms.value)} — медленно` : "без VPN", r ? mbps(r.inet.value) : "—", r ? `задержка ${msf(r.inet_ms.value)}` : "", null,
-      () => el("div", { class: "tip" }, el("span", { class: "big", text: `Интернет без VPN: ${mbps(r?.inet.value)}` }), el("span", { class: "mut", text: `Для SVN нужно от ${mbps(th.inet_good_mbps)}; задержка больше ${msf(th.inet_lat_warn_ms)} — уже медленно.` }), el("span", { class: "mut", text: raw(r?.inet, (x) => num(x, 1)) })), r?.cause === "inet"),
+    hop("Интернет", P(r?.st_inet), r && r.st_inet_lat !== "good" ? `задержка ${msf(r.inet_ms.value)} — медленно` : sn.internet?.physical_bound ? "напрямую (физ. интерфейс)" : "без VPN", inetVal, r ? `задержка ${msf(r.inet_ms.value)}` : "", null,
+      () => el("div", { class: "tip" }, el("span", { class: "big", text: `Интернет без VPN: ${inetVal}` }), el("span", { class: "mut", text: `Для SVN нужно от ${mbps(th.inet_good_mbps)}; задержка больше ${msf(th.inet_lat_warn_ms)} — уже медленно.` }), el("span", { class: "mut", text: raw(r?.inet, (x) => num(x, 1)) })), r?.cause === "inet"),
     hop("VPN", P(r?.st_vpn), clientFull(), r?.vpn.value == null ? "нет" : msf(r.vpn.value), r?.vpn.value == null ? (r?.why === "stall" ? "не пропускает" : "не подключён") : `норма до ${msf(th.vpn_good_ms)}`, null,
       () => el("div", { class: "tip" }, el("span", { class: "big", text: r?.vpn.value == null ? "VPN не подключён" : `VPN: средняя задержка ${msf(r.vpn.value)}` }), el("span", { class: "mut", text: raw(r?.vpn, msf) }), sn.client?.adapter ? el("span", { class: "mut", text: `Адаптер: ${sn.client.adapter}` }) : null), r?.cause === "vpn", r?.because_vpn),
     hop("Офис", P(r?.st_office), "", r?.svn.value == null ? "" : mbps(r.svn.value), r?.svn.value == null ? "" : `SVN · норма от ${num(th.svn_good_mbps)}`, chips(officeT(), false), null, r?.cause === "office", r?.because_office),
@@ -794,7 +842,7 @@ function renderConn() {
   if (S.login && !editing) { form.hidden = true;
     const ch = el("button", { class: "btn ghost", type: "button", text: "Сменить" }), out = el("button", { class: "btn ghost", type: "button", text: "Выйти" });
     ch.addEventListener("click", () => { editing = true; $("#loginInput").value = S.login; renderConn(); $("#passInput").focus(); });
-    out.addEventListener("click", async () => { out.disabled = true; await api("/api/credentials", { method: "DELETE" }); S.login = null; editing = false; $("#loginInput").value = ""; $("#passInput").value = ""; renderConn(); poll(true); });
+    out.addEventListener("click", async () => { out.disabled = true; await api("/api/credentials", { method: "DELETE" }); try { localStorage.removeItem("vpnmon.state"); } catch {} S.login = null; editing = false; $("#loginInput").value = ""; $("#passInput").value = ""; renderConn(); poll(true); });
     host.append(el("div", { class: "row" }, badge("good", `Вошли как ${S.login}`), ch, out));
   } else { form.hidden = false; if (!S.login) host.append(el("p", { class: "sub", text: "Вход не выполнен." })); }
   // справа — по каждому сервису: каким входом проверяем и когда последний раз ответил (история за 7 дней)
@@ -828,6 +876,13 @@ function renderConn() {
   $("#notifyOpts").replaceChildren(...nopts.map(([k, n]) => { const c = el("input", { type: "checkbox", id: `n-${k}` }); c.checked = !!S.prefs.notify[k]; c.addEventListener("change", () => api("/api/prefs", { method: "POST", body: JSON.stringify({ notify: { [k]: c.checked } }) })); return el("label", { class: "opt", for: `n-${k}` }, el("div", { text: n }), c); }));
   $("#notifyOpts").append(el("small", { class: "st", text: "Не чаще 4 уведомлений в час; во время паузы — никаких." }));
   $("#autostart").checked = S.autostart;
+  const wp = S.prefs?.world_requires_happ;
+  const wpOpts = [[null, `Авто (${S.country_code === "RU" ? "РФ · вкл" : S.country_code || "выкл"})`], [true, "Да, я в России"], [false, "Нет"]];
+  $("#worldPolicyChoice").replaceChildren(...wpOpts.map(([val, label]) => {
+    const b = el("button", { type: "button", "aria-pressed": String((wp ?? null) === val), text: label });
+    b.addEventListener("click", async () => { await api("/api/prefs", { method: "POST", body: JSON.stringify({ world_requires_happ: val }) }); poll(true); });
+    return b;
+  }));
   const OK = { thresholds: "пороги", targets: "сервисы", support_url: "адрес поддержки", internet: "проверка интернета", vpn_clients: "клиенты VPN" };
   const off = S.office?.keys?.length ? ` Удалённые настройки офиса: ${S.office.keys.map((k) => OK[k] || k).join(", ")}${S.office.at_ms ? ` — применены в ${hhmm(S.office.at_ms)}` : ""}.` : "";
   $("#updSub").textContent = `Версия ${S.version}${S.prefs.channel === "beta" ? ", канал «Бета»" : ""}. Новые версии ставятся сами.${off}`;
@@ -836,8 +891,9 @@ const RES = { ok: ["good", "вход принят"], denied: ["bad", "не пр�
 $("#loginForm").addEventListener("submit", async (e) => { e.preventDefault(); const btn = $("#loginBtn"), box = $("#loginChecks"); btn.disabled = true; btn.textContent = "Проверяю…"; box.replaceChildren();
   try { const r = await api("/api/credentials", { method: "POST", body: JSON.stringify({ login: $("#loginInput").value, password: $("#passInput").value }) });
     for (const c of r.checks || []) { const [st, l] = RES[c.result] || ["idle", c.result]; box.append(el("div", { class: "row" }, badge(st, `${c.service}: ${l}`), el("span", { class: "st", text: c.detail }))); }
-    box.append(el("p", { class: "sub", style: "margin:6px 0 0", text: r.message || "" })); if (r.saved) { $("#passInput").value = ""; editing = false; }
+    box.append(el("p", { class: "sub", style: "margin:6px 0 0", text: r.message || "" })); if (r.saved) { editing = false; }
   } catch { box.append(el("p", { class: "sub", text: "Приложение не ответило." })); }
+  finally { $("#passInput").value = ""; }
   btn.disabled = false; btn.textContent = "Войти"; poll(true); });
 const DSTEP = { ok: "good", warn: "warn", fail: "bad", skip: "idle" };
 async function pollDiag() { const r = await api("/api/diagnostics"); const b = $("#diagBtn"); b.disabled = r.running; b.textContent = r.running ? "Проверяю…" : "Проверить подключение";
@@ -934,7 +990,7 @@ async function loadLog() { if (!$("#logBox").open) return; const lg = $("#log");
 $("#logRefresh").addEventListener("click", async () => { const b = $("#logRefresh"); b.disabled = true; b.classList.add("busy"); await loadLog(); b.disabled = false; b.classList.remove("busy"); });
 $("#logCopy").addEventListener("click", async () => { try { await navigator.clipboard.writeText($("#log").textContent); $("#logCopy").textContent = "Скопировано"; } catch {} setTimeout(() => { $("#logCopy").textContent = "Скопировать"; }, 2000); });
 $("#unBtn").addEventListener("click", () => { $("#unYes").hidden = false; $("#unBtn").textContent = "Отмена"; $("#unBtn").onclick = () => location.reload(); });
-$("#unYes").addEventListener("click", async () => { await api("/api/uninstall", { method: "POST", body: "{}" }); document.body.replaceChildren(el("main", {}, el("div", { class: "card" }, el("h2", { text: "VPN Monitor удалён с этого компьютера" }), el("p", { class: "sub", text: "Окно можно закрыть." })))); });
+$("#unYes").addEventListener("click", async () => { await api("/api/uninstall", { method: "POST", body: "{}" }); try { localStorage.removeItem("vpnmon.state"); } catch {} document.body.replaceChildren(el("main", {}, el("div", { class: "card" }, el("h2", { text: "VPN Monitor удалён с этого компьютера" }), el("p", { class: "sub", text: "Окно можно закрыть." })))); });
 
 // ---------- что нового ----------
 async function news() { if (!S || S.prefs.last_seen_version === S.version) return; const md = await api("/api/changes"); const sec = (md.split(/^## /m).find((s) => s.startsWith(S.version)) || "").split(/^### /m)[0].split("\n").slice(1).reduce((a, l) => { if (l.startsWith("- ")) a.push(l.slice(2)); else if (/^\s+\S/.test(l) && a.length) a[a.length - 1] += " " + l.trim(); return a; }, []).map((l) => l.replace(/\*\*/g, ""));
@@ -988,9 +1044,12 @@ const TABS = ["now", "history", "settings", "agent", "release-notes", "welcome"]
 function renderWelcome() { if (!$("section[data-tab=welcome]") || $("section[data-tab=welcome]").hidden) return;
   const sn = S?.snapshot, r = sn?.route, svc = r?.services || [];
   const officeOk = svc.length ? svc.every((x) => x.st === "good") : false;
+  const isRu = S?.world_requires_happ_effective;
+  const locText = S?.city ? `Определили: ${S.city}${S.country_code ? " (" + S.country_code + ")" : ""} — ${isRu ? "мир только через Happ" : "прямой доступ в мир"}` : "Выберите, работаете ли вы из России (контроль Happ для ChatGPT/Claude/Luma)";
   const steps = [[!!S?.login, "Учётная запись AD", S?.login ? `${S.login} — Jira, Confluence и SVN приняли вход` : "Войдите — без этого Jira, Confluence и SVN не проверить", S?.login ? null : ["Войти", "#settings"]],
     [!!sn?.client, "VPN найден", sn?.client ? `${sn.client.name}${sn.client.profile ? ", " + sn.client.profile : ""}` : "Включите клиент VPN — приложение найдёт его само", null],
-    [officeOk, "Офис отвечает", officeOk ? "Confluence, Jira и SVN отвечают" : S?.checking ? "Проверяю Confluence, Jira, SVN…" : "Ждём, когда офис ответит через VPN", null]];
+    [officeOk, "Офис отвечает", officeOk ? "Confluence, Jira и SVN отвечают" : S?.checking ? "Проверяю Confluence, Jira, SVN…" : "Ждём, когда офис ответит через VPN", null],
+    [S?.prefs?.world_requires_happ != null || !!S?.country_code, "Регион и доступ в мир (Happ)", locText, ["Изменить", "#settings"]]];
   const firstOpen = steps.findIndex((x) => !x[0]);
   $("#wSteps").replaceChildren(...steps.map(([ok, t, d, act], i) => el("li", {}, el("span", { class: `mark ${ok ? "ok" : i === firstOpen ? "cur" : "wait"}`, text: ok ? "✓" : String(i + 1) }), el("div", {}, el("b", { text: t }), el("small", { text: d })), act ? el("a", { class: "btn ghost sm", href: act[1], text: act[0] }) : el("span"))));
   $("#wDone").textContent = firstOpen < 0 ? "Всё готово" : "Готово"; }

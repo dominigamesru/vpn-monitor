@@ -1,0 +1,387 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Иконки в трее — варианты для Domini VPN Monitor</title>
+<style>
+:root {
+  --page: #eef1f5; --bg: #ffffff; --bg-2: #f3f5f8; --ink: #15202e; --muted: #5a6b80; --line: #e2e7ee;
+  --accent: #2f5bea; --accent-ink: #ffffff;
+  --good: #1f9d55; --warn: #c98a00; --bad: #d6453d; --idle: #8b9bb0;
+  --font: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --page: #0d131b; --bg: #161f2a; --bg-2: #1f2935; --ink: #e6edf5; --muted: #8d9db2; --line: #263342;
+  --accent: #6f93ff; --accent-ink: #0d131b;
+  --good: #3cc274; --warn: #e8b23a; --bad: #f0675e; --idle: #7d8ca0;
+  color-scheme: dark;
+}}
+:root[data-theme="dark"] {
+  --page: #0d131b; --bg: #161f2a; --bg-2: #1f2935; --ink: #e6edf5; --muted: #8d9db2; --line: #263342;
+  --accent: #6f93ff; --accent-ink: #0d131b;
+  --good: #3cc274; --warn: #e8b23a; --bad: #f0675e; --idle: #7d8ca0;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 14px/1.45 var(--font); font-feature-settings: "tnum" 1; }
+.wrap { max-width: 1220px; margin: 0 auto; padding: 24px 20px 48px; display: grid; gap: 20px; }
+header { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start; justify-content: space-between; }
+h1 { margin: 0; font-size: 20px; }
+.lead { margin: 4px 0 0; color: var(--muted); max-width: 78ch; }
+.bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.btn { font: inherit; font-size: 13px; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); cursor: pointer; }
+.btn[aria-pressed="true"] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.cards { display: grid; gap: 16px; }
+.card { background: var(--bg); border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px; display: grid; gap: 14px; }
+.card.rec { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.card-hd { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; justify-content: space-between; }
+.card-hd h2 { margin: 0; font-size: 16px; display: flex; gap: 8px; align-items: center; }
+.pill { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: var(--accent); color: var(--accent-ink); }
+.why { margin: 0; color: var(--muted); font-size: 13px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(122px, 1fr)); gap: 10px; }
+.cell { background: var(--bg-2); border: 1px solid var(--line); border-radius: 10px; padding: 10px 8px; display: grid; justify-items: center; gap: 8px; text-align: center; }
+.cell .lbl { font-size: 11.5px; color: var(--muted); line-height: 1.25; }
+.zoom { width: 64px; height: 64px; image-rendering: pixelated; border-radius: 8px; background: repeating-conic-gradient(#80808022 0% 25%, transparent 0% 50%) 50% / 12px 12px; }
+.taskbars { display: grid; grid-template-columns: repeat(auto-fit, minmax(310px, 1fr)); gap: 12px; }
+.tb-box { display: grid; gap: 6px; }
+.tb-lbl { font-size: 11.5px; color: var(--muted); }
+.tb { display: flex; align-items: center; justify-content: flex-end; gap: 10px; padding: 8px 14px; border-radius: 10px; font-size: 12px; }
+.tb.dark { background: #1c1f24; color: #e8eaed; border: 1px solid #2d323a; }
+.tb.light { background: #e9eef5; color: #19222d; border: 1px solid #cfd8e4; }
+.tb .icons { display: flex; align-items: center; gap: 8px; }
+.tb canvas.s16 { width: 16px; height: 16px; display: block; }
+.tb canvas.s24 { width: 24px; height: 24px; display: block; }
+.tb .sys { opacity: 0.72; font-size: 12px; letter-spacing: 0.2px; display: flex; align-items: center; gap: 8px; }
+.tb .clock { text-align: right; line-height: 1.15; font-size: 11px; }
+.pros { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12.5px; color: var(--muted); }
+.pros b { color: var(--ink); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Иконка в трее — сравнение вариантов (32×32 → 16×16 / 24×24)</h1>
+      <p class="lead">Отодвиньтесь от монитора на метр и посмотрите на полоски панели задач Windows 11 (тёмная и светлая, масштаб 100% — 16×16 px и 150% — 24×24 px). Все иконки нарисованы на том же холсте 32×32 RGBA, что и в <code>app/src/icon.rs</code>.</p>
+    </div>
+    <div class="bar">
+      <button class="btn" id="btnCheck" aria-pressed="false">Идёт проверка (индикатор)</button>
+      <button class="btn" id="btnSize" aria-pressed="false">Масштаб 150% (24×24)</button>
+      <button class="btn" id="btnTheme" aria-pressed="false">Тёмная тема страницы</button>
+    </div>
+  </header>
+
+  <div class="cards" id="cards"></div>
+</div>
+
+<script>
+const STATES = [
+  { id: 'ok',    label: 'Норма (92)',      badge: 'score', n: 92, color: 'green' },
+  { id: 'warn',  label: 'Медленно (61)',   badge: 'score', n: 61, color: 'yellow' },
+  { id: 'bad',   label: 'Плохо (28)',      badge: 'score', n: 28, color: 'red' },
+  { id: 'novpn', label: 'VPN выключен',    badge: 'novpn', color: 'red' },
+  { id: 'wifi',  label: 'Слабый интернет', badge: 'wifi',  color: 'yellow' },
+  { id: 'world', label: 'Мир без Happ',    badge: 'world', n: 88, color: 'yellow' },
+  { id: 'noinet',label: 'Нет интернета',   badge: 'noinet',color: 'gray' },
+  { id: 'pause', label: 'Пауза',           badge: 'pause', color: 'gray' },
+];
+
+const COLORS = {
+  green:  [0x1f, 0xa8, 0x4a, 255],
+  yellow: [0xd9, 0x8a, 0x00, 255],
+  yellowBright: [0xf2, 0xb0, 0x1e, 255],
+  red:    [0xd9, 0x2d, 0x2d, 255],
+  gray:   [0x66, 0x6e, 0x7a, 255],
+  dark:   [0x18, 0x20, 0x2b, 255],
+  white:  [0xff, 0xff, 0xff, 255],
+  ink:    [0x12, 0x16, 0x1c, 255],
+  blue:   [0x2f, 0x7c, 0xf6, 255],
+  navy:   [0x1d, 0x2b, 0x4f, 255],
+};
+
+// 3x5 шрифт (текущий)
+const G3 = {
+  '0':[7,5,5,5,7],'1':[2,6,2,2,7],'2':[7,1,7,4,7],'3':[7,1,7,1,7],'4':[5,5,7,1,1],
+  '5':[7,4,7,1,7],'6':[7,4,7,5,7],'7':[7,1,2,2,2],'8':[7,5,7,5,7],'9':[7,5,7,1,7],
+  '!':[2,2,2,0,2],'D':[6,5,5,5,6],'x':[5,5,2,5,5],'|':[5,5,5,5,5]
+};
+
+// 4x7 крупный плотный шрифт для 2 цифр на 32x32 (каждая цифра 12x21 при масштабе 3, или 10x17)
+const G5 = {
+  '0':['0110','1001','1001','1001','1001','1001','0110'],
+  '1':['0010','0110','1010','0010','0010','0010','1111'],
+  '2':['0110','1001','0001','0010','0100','1000','1111'],
+  '3':['1110','0001','0001','0110','0001','0001','1110'],
+  '4':['1001','1001','1001','1111','0001','0001','0001'],
+  '5':['1111','1000','1110','0001','0001','1001','0110'],
+  '6':['0110','1000','1110','1001','1001','1001','0110'],
+  '7':['1111','0001','0010','0010','0100','0100','0100'],
+  '8':['0110','1001','1001','0110','1001','1001','0110'],
+  '9':['0110','1001','1001','0111','0001','0001','0110'],
+  '!':['0110','0110','0110','0110','0110','0000','0110'],
+  'x':['1001','1001','0110','0110','0110','1001','1001'],
+  '|':['1001','1001','1001','1001','1001','1001','1001'],
+};
+
+class Px {
+  constructor() { this.d = new Uint8ClampedArray(32*32*4); }
+  blend(x, y, c, a=1) {
+    if (x<0||y<0||x>=32||y>=32||a<=0) return;
+    const i = (y*32+x)*4;
+    const sa = Math.min(1, Math.max(0, a)) * (c[3]/255);
+    const da = this.d[i+3]/255;
+    const oa = sa + da*(1-sa);
+    if (oa > 0) {
+      for (let k=0;k<3;k++) this.d[i+k] = Math.round((c[k]*sa + this.d[i+k]*da*(1-sa))/oa);
+    }
+    this.d[i+3] = Math.round(oa*255);
+  }
+  rect(x0,y0,w,h,c) { for(let y=y0;y<y0+h;y++) for(let x=x0;x<x0+w;x++) this.blend(x,y,c,1); }
+  rr(x0,y0,w,h,r,c) {
+    for(let y=0;y<32;y++) for(let x=0;x<32;x++) {
+      const px=x+0.5, py=y+0.5;
+      const cx=Math.max(x0+r, Math.min(x0+w-r, px));
+      const cy=Math.max(y0+r, Math.min(y0+h-r, py));
+      const dist=Math.hypot(px-cx, py-cy);
+      this.blend(x,y,c, r - dist + 0.5);
+    }
+  }
+  ring(cx,cy,r,w,fromDeg,toDeg,c) {
+    for(let y=0;y<32;y++) for(let x=0;x<32;x++) {
+      const dx=x+0.5-cx, dy=y+0.5-cy;
+      const dist=Math.hypot(dx,dy);
+      let ang=(Math.atan2(dy,dx)*180/Math.PI+360)%360;
+      const inArc = fromDeg <= toDeg ? (ang>=fromDeg && ang<=toDeg) : (ang>=fromDeg || ang<=toDeg);
+      if (inArc) this.blend(x,y,c, w/2 - Math.abs(dist-r) + 0.5);
+    }
+  }
+  g3(ch,x0,y0,s,c) {
+    const rows = G3[ch]||[0,0,0,0,0];
+    rows.forEach((row,ry)=>{ for(let rx=0;rx<3;rx++) if(row&(4>>rx)) this.rect(x0+rx*s,y0+ry*s,s,s,c); });
+  }
+  g5(ch,x0,y0,sx,sy,c) {
+    const rows = G5[ch]; if(!rows) return;
+    rows.forEach((row,ry)=>{ for(let rx=0;rx<4;rx++) if(row[rx]==='1') this.rect(x0+rx*sx,y0+ry*sy,sx,sy,c); });
+  }
+  wifi(cx,cy,scale,c) {
+    this.rr(cx-2*scale, cy-2*scale, 4*scale, 4*scale, 2*scale, c);
+    this.ring(cx, cy, 5.5*scale, 2.3*scale, 220, 320, c);
+    this.ring(cx, cy, 9.5*scale, 2.3*scale, 222, 318, c);
+  }
+  toCanvas(cv) {
+    const off = document.createElement('canvas'); off.width=32; off.height=32;
+    off.getContext('2d').putImageData(new ImageData(this.d, 32, 32), 0, 0);
+    const ctx = cv.getContext('2d');
+    ctx.clearRect(0,0,cv.width,cv.height);
+    ctx.imageSmoothingEnabled = cv.width < 32;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(off, 0, 0, cv.width, cv.height);
+  }
+}
+
+function drawSymbolBig(p, st, y0, colText, sx=3, sy=3) {
+  if (st.badge === 'score' || st.badge === 'world') {
+    const s = String(st.n).padStart(2, '0');
+    const w = 4*sx*2 + 2;
+    const x0 = Math.floor((32 - w)/2);
+    p.g5(s[0], x0, y0, sx, sy, colText);
+    p.g5(s[1], x0 + 4*sx + 2, y0, sx, sy, colText);
+  } else if (st.badge === 'wifi') {
+    p.wifi(16, y0 + 16, 1.05, colText);
+  } else {
+    const ch = st.badge==='novpn'?'!':st.badge==='pause'?'|':'x';
+    p.g5(ch, Math.floor((32-4*sx)/2), y0, sx, sy, colText);
+  }
+}
+
+function drawCheckingDot(p) {
+  p.rr(22, 1, 9, 9, 4.5, COLORS.dark);
+  p.rr(23.5, 2.5, 6, 6, 3, COLORS.blue);
+}
+
+const VARIANTS = [
+  {
+    id: 'current',
+    title: 'Сейчас: логотип + мелкая плашка',
+    why: 'Логотип занимает 21×21 px, а цифрам остаётся плашка 18×17 (на 16×16 трее цифры сжимаются до 3×5 px и сливаются).',
+    pros: ['<b>Плюс:</b> узнаваемый бренд', '<b>Минус:</b> издалека цифры нечитаемы, цветное пятно слишком маленькое'],
+    render(st, checking) {
+      const p = new Px();
+      p.rr(0, 11, 21, 21, 5, COLORS.navy);
+      p.g3('D', 6, 16, 2, COLORS.white);
+      const col = st.badge==='noinet'||st.badge==='pause' ? COLORS.gray : COLORS[st.color];
+      p.rr(13, 1, 18, 17, 4, col);
+      if (st.badge==='score'||st.badge==='world') {
+        const s = String(st.n).padStart(2,'0');
+        p.g3(s[0], 15, 4, 2, COLORS.white);
+        p.g3(s[1], 23, 4, 2, COLORS.white);
+      } else if (st.badge==='wifi') {
+        p.wifi(22, 15, 0.72, COLORS.white);
+      } else {
+        const ch = st.badge==='novpn'?'!':st.badge==='pause'?'|':'x';
+        p.g3(ch, 19, 4, 2, COLORS.white);
+      }
+      if (checking) p.rr(1, 1, 8, 8, 4, COLORS.blue);
+      return p;
+    }
+  },
+  {
+    id: 'varA',
+    title: 'Вариант A: Крупная цифра + цветная полоса снизу (на тёмной подложке)',
+    why: 'Ровно идея «убрать собачку, большая цифра и подчеркнуть цветом». Тёмная подложка гарантирует контраст и на светлой, и на тёмной панели Windows 11.',
+    pros: ['<b>Плюс:</b> крупные цифры 12×20 px, работает на любой теме Windows', '<b>Минус:</b> полоса снизу (5 px → 2.5 px в трее) с 2 метров заметна хуже сплошной заливки'],
+    render(st, checking) {
+      const p = new Px();
+      const col = st.badge==='noinet'||st.badge==='pause' ? COLORS.gray : (st.color==='yellow' ? COLORS.yellowBright : COLORS[st.color]);
+      p.rr(1, 1, 30, 30, 6, COLORS.dark);
+      // нижняя цветная полоса 6 px
+      p.rr(3, 24, 26, 5, 2.5, col);
+      drawSymbolBig(p, st, 4, COLORS.white, 3, 2);
+      if (st.badge==='world') { // оранжевый маркер мира в углу
+        p.rr(23, 2, 7, 7, 3.5, COLORS.yellowBright);
+      }
+      if (checking) drawCheckingDot(p);
+      return p;
+    }
+  },
+  {
+    id: 'varB',
+    rec: true,
+    title: 'Вариант B: Сплошная цветная плитка (Светофор)',
+    why: 'Вся иконка 30×30 окрашена в цвет статуса + максимально крупные цифры. Видно боковым зрением и с другого конца комнаты.',
+    pros: ['<b>Плюс:</b> максимальная читаемость издалека (в 4× больше цветная площадь) + крупные цифры', '<b>Минус:</b> яркий зелёный квадрат постоянно висит в трее'],
+    render(st, checking) {
+      const p = new Px();
+      const col = st.badge==='noinet'||st.badge==='pause' ? COLORS.gray : COLORS[st.color];
+      p.rr(1, 1, 30, 30, 7, col);
+      const txt = st.color==='yellow' ? COLORS.white : COLORS.white;
+      drawSymbolBig(p, st, 6, txt, 3, 3);
+      if (st.badge==='world') {
+        p.rr(1, 1, 30, 30, 7, COLORS.green);
+        p.rr(1, 22, 30, 9, 4, COLORS.yellow);
+        drawSymbolBig(p, st, 3, COLORS.white, 3, 2);
+      }
+      if (checking) drawCheckingDot(p);
+      return p;
+    }
+  },
+  {
+    id: 'varC',
+    rec: true,
+    title: 'Вариант C: Спокойная в норме, светофор при проблеме (Гибрид A + B)',
+    why: 'Когда всё хорошо (зелёный) — сдержанная тёмная иконка с зелёной полосой снизу (не мельтешит в трее). Как только жёлтый или красный — заливается цветом целиком и мгновенно бросается в глаза!',
+    pros: ['<b>Плюс:</b> не отвлекает, пока всё ок; при проблеме «загорается» как светофор; отличная читаемость цифр на любой теме Windows', '<b>Плюс:</b> при отвале Мира/Happ — зелёная основа + яркая янтарная нижняя треть'],
+    render(st, checking) {
+      const p = new Px();
+      if (st.badge==='score' && st.color==='green') {
+        p.rr(1, 1, 30, 30, 6, COLORS.dark);
+        p.rr(3, 24, 26, 5, 2.5, COLORS.green);
+        drawSymbolBig(p, st, 4, COLORS.white, 3, 2);
+      } else if (st.badge==='world') {
+        p.rr(1, 1, 30, 30, 6, COLORS.dark);
+        p.rr(3, 23, 26, 6, 3, COLORS.yellowBright);
+        drawSymbolBig(p, st, 4, COLORS.white, 3, 2);
+      } else {
+        const col = st.badge==='noinet'||st.badge==='pause' ? COLORS.gray : COLORS[st.color];
+        p.rr(1, 1, 30, 30, 7, col);
+        drawSymbolBig(p, st, 6, COLORS.white, 3, 3);
+      }
+      if (checking) drawCheckingDot(p);
+      return p;
+    }
+  },
+  {
+    id: 'varD',
+    title: 'Вариант D: Кольцо-спидометр + цифра',
+    why: 'Цветная дуга показывает оценку визуально (как заряд батареи), внутри — цифра.',
+    pros: ['<b>Плюс:</b> красиво на 150–200% DPI (24–32 px)', '<b>Минус:</b> на 100% DPI (16×16) кольцо съедает место, цифры мельче (2×2 вместо 3×3)'],
+    render(st, checking) {
+      const p = new Px();
+      p.rr(1, 1, 30, 30, 15, COLORS.dark);
+      const col = st.badge==='noinet'||st.badge==='pause' ? COLORS.gray : (st.color==='yellow'?COLORS.yellowBright:COLORS[st.color]);
+      const frac = st.n ? st.n/100 : 1;
+      const toDeg = (270 + frac*359) % 360;
+      p.ring(16, 16, 13, 3.2, 0, 359.9, [0x32,0x3c,0x4a,255]);
+      if (frac >= 0.99) p.ring(16, 16, 13, 3.2, 0, 359.9, col);
+      else p.ring(16, 16, 13, 3.2, 270, toDeg, col);
+      if (st.badge==='score'||st.badge==='world') {
+        const s = String(st.n).padStart(2,'0');
+        p.g5(s[0], 7, 9, 2, 2, COLORS.white);
+        p.g5(s[1], 17, 9, 2, 2, COLORS.white);
+      } else if (st.badge==='wifi') {
+        p.wifi(16, 21, 0.72, col);
+      } else {
+        const ch = st.badge==='novpn'?'!':st.badge==='pause'?'|':'x';
+        p.g5(ch, 12, 9, 2, 2, col);
+      }
+      if (checking) drawCheckingDot(p);
+      return p;
+    }
+  }
+];
+
+let checking = false, big = false;
+function renderAll() {
+  const host = document.getElementById('cards');
+  host.replaceChildren();
+  for (const v of VARIANTS) {
+    const card = document.createElement('section');
+    card.className = 'card' + (v.rec ? ' rec' : '');
+    const hd = document.createElement('div'); hd.className = 'card-hd';
+    const h2 = document.createElement('h2'); h2.textContent = v.title;
+    if (v.rec) { const pill = document.createElement('span'); pill.className = 'pill'; pill.textContent = 'Рекомендуем'; h2.appendChild(pill); }
+    hd.appendChild(h2); card.appendChild(hd);
+    const why = document.createElement('p'); why.className = 'why'; why.textContent = v.why; card.appendChild(why);
+
+    // 4x zoom grid
+    const grid = document.createElement('div'); grid.className = 'grid';
+    const rendered = STATES.map(st => ({ st, px: v.render(st, checking) }));
+    for (const {st, px} of rendered) {
+      const cell = document.createElement('div'); cell.className = 'cell';
+      const cv = document.createElement('canvas'); cv.width=32; cv.height=32; cv.className='zoom';
+      px.toCanvas(cv);
+      const lbl = document.createElement('div'); lbl.className='lbl'; lbl.textContent = st.label;
+      cell.append(cv, lbl); grid.appendChild(cell);
+    }
+    card.appendChild(grid);
+
+    // Realistic Windows 11 dark + light taskbars
+    const tbs = document.createElement('div'); tbs.className = 'taskbars';
+    for (const mode of ['dark', 'light']) {
+      const box = document.createElement('div'); box.className = 'tb-box';
+      const tl = document.createElement('div'); tl.className = 'tb-lbl';
+      tl.textContent = (mode==='dark'?'Тёмная панель задач Windows 11':'Светлая панель задач Windows 11') + (big?' (24×24 · 150% DPI)':' (16×16 · 100% DPI)');
+      const tb = document.createElement('div'); tb.className = 'tb ' + mode;
+      const icons = document.createElement('div'); icons.className = 'icons';
+      for (const {px} of rendered) {
+        const cv = document.createElement('canvas');
+        const sz = big ? 24 : 16;
+        cv.width = sz; cv.height = sz; cv.className = big ? 's24' : 's16';
+        px.toCanvas(cv);
+        icons.appendChild(cv);
+      }
+      const sys = document.createElement('div'); sys.className = 'sys';
+      sys.innerHTML = '<span>ENG</span><span>📶</span><span>🔊</span><span class="clock">14:32<br>29.11</span>';
+      tb.append(icons, sys); box.append(tl, tb); tbs.appendChild(box);
+    }
+    card.appendChild(tbs);
+
+    const pros = document.createElement('div'); pros.className = 'pros';
+    for (const pr of v.pros) { const sp = document.createElement('span'); sp.innerHTML = pr; pros.appendChild(sp); }
+    card.appendChild(pros);
+    host.appendChild(card);
+  }
+}
+
+document.getElementById('btnCheck').onclick = e => { checking = !checking; e.target.setAttribute('aria-pressed', checking); renderAll(); };
+document.getElementById('btnSize').onclick = e => { big = !big; e.target.setAttribute('aria-pressed', big); renderAll(); };
+document.getElementById('btnTheme').onclick = e => {
+  const dark = document.documentElement.getAttribute('data-theme') !== 'dark';
+  document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+  e.target.setAttribute('aria-pressed', dark);
+};
+renderAll();
+</script>
+</body>
+</html>

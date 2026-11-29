@@ -56,12 +56,57 @@ pub fn parse_version(s: &str) -> Result<String, String> {
     }
 }
 
+/// Минимальная безопасная версия: защита от тихого отката на старую версию без исправлений безопасности.
+pub const MIN_SAFE_VERSION: &str = "0.10.0";
+
+fn semver_tuple(v: &str) -> Option<(u64, u64, u64, bool)> {
+    let v = v.trim().trim_start_matches('v');
+    let (core, pre) = v.split_once('-').unwrap_or((v, ""));
+    let mut it = core.split('.');
+    let a = it.next()?.parse().ok()?;
+    let b = it.next()?.parse().ok()?;
+    let c = it.next()?.parse().ok()?;
+    if it.next().is_some() {
+        return None;
+    }
+    Some((a, b, c, pre.is_empty()))
+}
+
+/// `v >= min` по semver (релиз старше пререлиза с тем же X.Y.Z).
+pub fn version_at_least(v: &str, min: &str) -> bool {
+    match (semver_tuple(v), semver_tuple(min)) {
+        (Some(a), Some(b)) => a >= b,
+        _ => false,
+    }
+}
+
+/// Разрешённый адрес для скачивания обновлений: только HTTPS (или локальный loopback для E2E upgrade_test.py).
+fn check_release_url(url: &str) -> Result<(), String> {
+    if url.starts_with("https://")
+        || url.starts_with("http://127.0.0.1:")
+        || url.starts_with("http://localhost:")
+    {
+        Ok(())
+    } else {
+        Err(format!(
+            "обновление разрешено только по HTTPS: {}",
+            crate::net::sanitize_url(url)
+        ))
+    }
+}
+
+/// Нужно ли ставить `latest` вместо `current` (новее или откат, но не ниже `min`).
+pub fn needs_update_safe(current: &str, latest: &str, min: &str) -> bool {
+    needs_update(current, latest) && version_at_least(latest, min)
+}
+
 /// Нужно ли ставить `latest` вместо `current` (новее или откат).
 pub fn needs_update(current: &str, latest: &str) -> bool {
     current.trim_start_matches('v') != latest.trim_start_matches('v')
 }
 
 fn get_text(url: &str) -> Result<String, String> {
+    check_release_url(url)?;
     let agent = crate::net::agent(Duration::from_secs(30));
     let mut resp = agent
         .get(url)
@@ -148,6 +193,7 @@ pub fn download_exe(
     asset: &str,
     dest: &Path,
 ) -> Result<u64, String> {
+    check_release_url(base)?;
     let agent = crate::net::agent(Duration::from_secs(600));
     let names = exe_names(ver, asset);
     let mut url = asset_url(base, ver, &names[0]);

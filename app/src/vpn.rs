@@ -691,7 +691,15 @@ mod platform {
         if pids.is_empty() {
             return None;
         }
-        super::pick_server(&crate::diag::win::tcp_connections(), &pids)
+        if let Some(tcp) = super::pick_server(&crate::diag::win::tcp_connections(), &pids) {
+            return Some(tcp);
+        }
+        // UDP-туннели (OpenVPN UDP/1194, Happ Hysteria2 / WireGuard) не видны в TCP-таблице
+        let udp = crate::diag::win::udp_pids();
+        if let Some((_, port)) = udp.iter().find(|(p, port)| pids.contains(p) && *port > 0) {
+            return Some(format!("UDP:{port}"));
+        }
+        None
     }
 }
 

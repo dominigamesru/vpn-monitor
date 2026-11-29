@@ -40,6 +40,9 @@ pub struct Settings {
     /// Офис снова ответил — полная проверка сразу.
     #[serde(default = "d_light_ping")]
     pub light_ping_sec: u64,
+    /// Аварийный режим (через `office.json`): отключить скачивание больших файлов у всех клиентов при инциденте.
+    #[serde(default)]
+    pub disable_downloads: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -274,6 +277,12 @@ pub struct Internet {
     pub check_hosts: Vec<String>,
     pub name: String,
     pub url: String,
+    /// Адрес для замера отдачи (Upload) интернета; по умолчанию Cloudflare Speed API (`https://speed.cloudflare.com/__up`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upload_url: Option<String>,
+    /// Дополнительные/предпочтительные адреса для многопоточного замера скачивания (Download).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub download_urls: Vec<String>,
     pub max_seconds: u64,
     pub timeout_sec: u64,
 }

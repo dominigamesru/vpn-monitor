@@ -80,6 +80,12 @@ pub struct Prefs {
     /// 0.9.8: свой сдвиг расписания проверок (минута часа и секунда) — выбирается случайно один раз.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slot: Option<crate::schedule::Slot>,
+    /// Режим «Мир только через Happ» (для сотрудников в РФ): `None` — автоопределение по стране (`RU`), `Some(bool)` — выбор сотрудника.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub world_requires_happ: Option<bool>,
+    /// Кеш геолокации (город/страна), привязанный к отпечатку сети (`wifi:SSID|BSSID` или `cable:GW|MAC`), чтобы город не скакал.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub geo_cache: std::collections::BTreeMap<String, crate::net::GeoInfo>,
 }
 
 impl Default for Prefs {
@@ -96,6 +102,8 @@ impl Default for Prefs {
             onboarded: false,
             forgot_nets: Default::default(),
             slot: None,
+            world_requires_happ: None,
+            geo_cache: Default::default(),
         }
     }
 }

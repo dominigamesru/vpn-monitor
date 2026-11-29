@@ -160,7 +160,9 @@ pub fn handle(req: &Value, data: &dyn Data) -> Option<Value> {
                         .chars()
                         .take(300)
                         .collect();
-                    let link = args["link"].as_str().filter(|l| l.starts_with("https://"));
+                    let link = args["link"]
+                        .as_str()
+                        .filter(|l| crate::net::is_trusted_notify_link(l));
                     ok(&id, text(data.notify(&title, &body, link)))
                 }
                 _ => err(&id, -32602, &format!("неизвестный инструмент: {name}")),
@@ -189,7 +191,7 @@ pub fn origin_allowed(origin: Option<&str>) -> bool {
         None => true,
         Some(o) => {
             let o = o.trim_end_matches('/');
-            o.starts_with("http://127.0.0.1:") || o.starts_with("http://localhost:") || o == "null"
+            o.starts_with("http://127.0.0.1:") || o.starts_with("http://localhost:")
         }
     }
 }

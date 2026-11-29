@@ -12,7 +12,13 @@ fn now_s() -> u64 {
 
 fn token_request(cfg: &GitlabOauth, form: &[(&str, &str)]) -> Result<GitlabToken, String> {
     let url = format!("{}/oauth/token", cfg.url.trim_end_matches('/'));
-    let agent = crate::net::agent(Duration::from_secs(20));
+    if !url.starts_with("https://") || !crate::net::is_corporate_url(&url) {
+        return Err(format!(
+            "GitLab OAuth: разрешён только HTTPS на корпоративном домене ({})",
+            crate::net::sanitize_url(&url)
+        ));
+    }
+    let agent = crate::net::agent_no_redirect(Duration::from_secs(20));
     let mut resp = agent
         .post(&url)
         .send_form(form.iter().copied())
@@ -81,7 +87,7 @@ pub fn ensure_fresh(cfg: Option<&GitlabOauth>) {
     if fresh {
         return;
     }
-    if let Some(rt) = tok.and_then(|t| t.refresh_token) {
+    if let Some(rt) = tok.and_then(|t| t.refresh_token.clone()) {
         match token_request(
             cfg,
             &[

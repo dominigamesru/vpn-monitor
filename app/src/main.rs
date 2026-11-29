@@ -55,6 +55,17 @@ fn main() {
         log_start("check", &dir, &src);
         let mut m = Monitor::new(settings, secrets_path(&dir));
         let snap = m.run_check(true);
+        match vpn_monitor::net::geo_direct() {
+            Ok(g) => info!(
+                "geo",
+                "местоположение (физ. канал): {}, {} (IP={}, ASN={})",
+                g.city,
+                g.country_code,
+                g.ip,
+                g.asn
+            ),
+            Err(e) => vpn_monitor::warn!("geo", "город не определён: {e}"),
+        }
         println!();
         println!(
             "Итог: {} {:?} — {}",
@@ -131,7 +142,11 @@ pub fn log_start(mode: &str, dir: &std::path::Path, settings_src: &str) {
         "http_proxy",
     ]
     .iter()
-    .filter_map(|k| std::env::var(k).ok().map(|v| format!("{k}={v}")))
+    .filter_map(|k| {
+        std::env::var(k)
+            .ok()
+            .map(|v| format!("{k}={}", vpn_monitor::net::sanitize_url(&v)))
+    })
     .collect();
     info!(
         "start",

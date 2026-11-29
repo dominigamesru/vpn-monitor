@@ -1,5 +1,6 @@
 //! Вход логином AD (v0.3, ADR 0006): проверить логин и пароль на Jira, Confluence и SVN, при успехе — сохранить в
-//! Диспетчер учётных данных и получить токен GitLab. Пароль не пишется ни в лог, ни в ответы API.
+//! Диспетчер учётных данных и, где поддерживается, обменять пароль AD на узкоскоупные токены (Confluence PAT, Jira PAT,
+//! GitLab OAuth). HTTP к SVN разрешён ТОЛЬКО при подтверждённом маршруте через VPN. Пароль не пишется ни в лог, ни в API.
 
 use crate::creds::{self, AdCreds};
 use crate::probe::base64;
@@ -7,6 +8,7 @@ use crate::settings::{AuthKind, Settings};
 use crate::{info, warn};
 use serde::Serialize;
 use std::time::Duration;
+use zeroize::Zeroize;
 
 #[derive(Debug, Serialize)]
 pub struct ServiceCheck {
@@ -30,15 +32,26 @@ fn origin(url: &str) -> Option<String> {
 }
 
 fn check(
+    settings: &Settings,
     service: &str,
     url: &str,
     user: &str,
     pass: &str,
     user_field: Option<&str>,
 ) -> ServiceCheck {
-    let agent = crate::net::agent(Duration::from_secs(15));
-    let auth = format!("Basic {}", base64(format!("{user}:{pass}").as_bytes()));
+    if let Err(why) = crate::net::check_credential_transport(url, settings) {
+        return ServiceCheck {
+            service: service.into(),
+            result: "unreachable",
+            detail: why,
+        };
+    }
+    let agent = crate::net::agent_no_redirect(Duration::from_secs(15));
+    let mut raw_creds = format!("{user}:{pass}");
+    let mut auth = format!("Basic {}", base64(raw_creds.as_bytes()));
+    raw_creds.zeroize();
     let r = agent.get(url).header("Authorization", auth.as_str()).call();
+    auth.zeroize();
     let (result, detail) = match r {
         Err(e) => ("unreachable", format!("не ответил: {e}")),
         Ok(mut resp) => {
@@ -72,6 +85,7 @@ fn check(
                     name.map(|n| format!("вошли как «{n}»"))
                         .unwrap_or_else(|| "вход принят".into()),
                 ),
+                301 | 302 | 303 | 307 | 308 => ("denied", "перенаправил на страницу входа".into()),
                 401 | 403 => ("denied", format!("логин или пароль не подошли (HTTP {st})")),
                 _ => ("unreachable", format!("HTTP {st}")),
             }
@@ -84,7 +98,60 @@ fn check(
     }
 }
 
-/// Проверяет логин и пароль на всех сервисах; хоть один принял — сохраняет.
+/// Одноразовый обмен пароля AD на Personal Access Token Atlassian Data Center (`POST /rest/pat/latest/tokens`).
+/// Срок жизни токена — 90 дней; при успехе приложение ходит в Confluence/Jira по Bearer-токену, не передавая пароль AD.
+fn exchange_atlassian_pat(
+    settings: &Settings,
+    service: &str,
+    base_origin: &str,
+    user: &str,
+    pass: &str,
+) -> Result<String, String> {
+    let url = format!(
+        "{}/rest/pat/latest/tokens",
+        base_origin.trim_end_matches('/')
+    );
+    if !url.starts_with("https://") {
+        return Err("PAT возможен только по HTTPS".into());
+    }
+    crate::net::check_credential_transport(&url, settings)?;
+    let host = std::env::var("COMPUTERNAME")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "PC".into());
+    let stamp = crate::metrics::now_ms() / 1000 % 100_000;
+    let payload = serde_json::json!({
+        "name": format!("Domini VPN Monitor ({host}-{stamp})"),
+        "expirationDuration": 90
+    })
+    .to_string();
+    let agent = crate::net::agent_no_redirect(Duration::from_secs(15));
+    let mut raw_creds = format!("{user}:{pass}");
+    let mut auth = format!("Basic {}", base64(raw_creds.as_bytes()));
+    raw_creds.zeroize();
+    let r = agent
+        .post(&url)
+        .header("Authorization", auth.as_str())
+        .header("Content-Type", "application/json")
+        .header("X-Atlassian-Token", "no-check")
+        .send(payload.as_bytes());
+    auth.zeroize();
+    let mut resp = r.map_err(|e| format!("{service} PAT: {e}"))?;
+    let st = resp.status().as_u16();
+    let body = resp.body_mut().read_to_string().unwrap_or_default();
+    if st != 200 && st != 201 {
+        return Err(format!("HTTP {st}"));
+    }
+    let v: serde_json::Value =
+        serde_json::from_str(&body).map_err(|e| format!("ответ не JSON: {e}"))?;
+    v["rawToken"]
+        .as_str()
+        .filter(|t| !t.is_empty())
+        .map(str::to_string)
+        .ok_or_else(|| "в ответе нет rawToken".into())
+}
+
+/// Проверяет логин и пароль на всех сервисах; хоть один принял — сохраняет и пробует обменять на PAT/OAuth токены.
 pub fn login(settings: &Settings, user: &str, password: &str) -> LoginResult {
     let user = user.trim();
     let url_of = |kind: AuthKind| {
@@ -94,15 +161,17 @@ pub fn login(settings: &Settings, user: &str, password: &str) -> LoginResult {
             .find(|t| t.kind() == kind)
             .map(|t| t.url.clone())
     };
+    let jira_origin = url_of(AuthKind::Jira).as_deref().and_then(origin);
+    let conf_origin = url_of(AuthKind::Confluence).as_deref().and_then(origin);
     let mut jobs: Vec<(String, String, Option<&str>)> = vec![];
-    if let Some(o) = url_of(AuthKind::Jira).as_deref().and_then(origin) {
+    if let Some(o) = &jira_origin {
         jobs.push((
             "Jira".into(),
             format!("{o}/rest/api/2/myself"),
             Some("name"),
         ));
     }
-    if let Some(o) = url_of(AuthKind::Confluence).as_deref().and_then(origin) {
+    if let Some(o) = &conf_origin {
         jobs.push((
             "Confluence".into(),
             format!("{o}/rest/api/user/current"),
@@ -115,7 +184,7 @@ pub fn login(settings: &Settings, user: &str, password: &str) -> LoginResult {
     let checks: Vec<ServiceCheck> = std::thread::scope(|sc| {
         let hs: Vec<_> = jobs
             .iter()
-            .map(|(s, u, f)| sc.spawn(move || check(s, u, user, password, *f)))
+            .map(|(s, u, f)| sc.spawn(move || check(settings, s, u, user, password, *f)))
             .collect();
         hs.into_iter().filter_map(|h| h.join().ok()).collect()
     });
@@ -157,6 +226,50 @@ pub fn login(settings: &Settings, user: &str, password: &str) -> LoginResult {
     );
     let mut message =
         "Вход сохранён в Диспетчере учётных данных Windows. Проверки идут с ним.".to_string();
+    let mut pats = vec![];
+    if let Some(o) = &conf_origin
+        && checks
+            .iter()
+            .any(|c| c.service == "Confluence" && c.result == "ok")
+        && creds::load_confluence_pat().is_none()
+    {
+        match exchange_atlassian_pat(settings, "Confluence", o, user, password) {
+            Ok(mut tok) => {
+                if creds::save_confluence_pat(&tok).is_ok() {
+                    info!("login", "Confluence: получен PAT-токен на 90 дней");
+                    pats.push("Confluence");
+                }
+                tok.zeroize();
+            }
+            Err(e) => info!(
+                "login",
+                "Confluence PAT недоступен ({e}) — работаем через AD по HTTPS"
+            ),
+        }
+    }
+    if let Some(o) = &jira_origin
+        && checks
+            .iter()
+            .any(|c| c.service == "Jira" && c.result == "ok")
+        && creds::load_jira_pat().is_none()
+    {
+        match exchange_atlassian_pat(settings, "Jira", o, user, password) {
+            Ok(mut tok) => {
+                if creds::save_jira_pat(&tok).is_ok() {
+                    info!("login", "Jira: получен PAT-токен на 90 дней");
+                    pats.push("Jira");
+                }
+                tok.zeroize();
+            }
+            Err(e) => info!(
+                "login",
+                "Jira PAT недоступен ({e}) — работаем через AD по HTTPS"
+            ),
+        }
+    }
+    if !pats.is_empty() {
+        message += &format!(" Получены PAT-токены: {}.", pats.join(", "));
+    }
     if let Some(cfg) = &settings.gitlab_oauth {
         match crate::gitlab::login(cfg, user, password) {
             Ok(()) => message += " GitLab: получен токен только на чтение.",

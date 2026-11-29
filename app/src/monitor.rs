@@ -6,7 +6,7 @@ use crate::secrets::Secrets;
 use crate::settings::{Role, Settings};
 use crate::{info, warn};
 use std::collections::{HashMap, VecDeque};
-use std::net::{TcpStream, ToSocketAddrs};
+use std::net::ToSocketAddrs;
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -21,6 +21,10 @@ pub struct Snapshot {
     pub internet_fresh: bool,
     /// Клиент и профиль VPN, через который идут цели светофора (v0.4).
     pub client: Option<crate::vpn::Client>,
+    /// Клиент VPN, через который идут сервисы мира (если отличается или два VPN одновременно — OpenVPN + Happ).
+    pub world_client: Option<crate::vpn::Client>,
+    /// Предупреждение по «Миру» (в РФ: мир идёт напрямую мимо Happ или Happ не пропускает мир).
+    pub world_warning: Option<String>,
     /// После сна: провалы первых 2 минут не считаются (сеть поднимается), v0.5.
     pub waking: bool,
     /// Проверка без скачивания и почему («экономия заряда», «лимитная сеть»), v0.5.
@@ -74,6 +78,12 @@ pub struct Monitor {
     drops: VecDeque<Instant>,
     /// 0.9.11: какие баблы висят (ключ → текст) — в лог «повесил / снял и почему».
     bubbles: HashMap<&'static str, String>,
+    /// Режим «Мир только через Happ» (РФ — авто или выбор сотрудника в настройках).
+    pub require_world_vpn: bool,
+    /// Джиттер повтора (секунда из `slot`) — разводит 150+ машин при сетевых сбоях.
+    pub retry_jitter_sec: u64,
+    /// Отпечаток прошлой сети — при смене сети интернет перемеривается сразу.
+    last_net_fp: String,
 }
 
 /// Сколько последних проверок сглаживает оценку.
@@ -125,6 +135,9 @@ impl Monitor {
             grace_until: None,
             drops: VecDeque::new(),
             bubbles: HashMap::new(),
+            require_world_vpn: false,
+            retry_jitter_sec: 0,
+            last_net_fp: String::new(),
         }
     }
 
@@ -142,20 +155,38 @@ impl Monitor {
         crate::probe::set_min_probe_kbps(self.settings.thresholds.min_probe_kbps);
         let secrets = Secrets::load(&self.secrets_path);
         let s = &self.settings;
+        let check_started = Instant::now();
+        let net_now = crate::netctx::current();
+        let net_changed = !net_now.fingerprint.is_empty()
+            && !self.last_net_fp.is_empty()
+            && net_now.fingerprint != self.last_net_fp;
+        if !net_now.fingerprint.is_empty() {
+            self.last_net_fp = net_now.fingerprint.clone();
+        }
+        let lite = if s.disable_downloads {
+            Some("скачивания отключены админами (режим обслуживания)")
+        } else {
+            crate::diag::lite_reason()
+        };
         let full_due = only.is_none()
+            && lite.is_none()
             && self
                 .last_full
                 .is_none_or(|t| t.elapsed() >= Duration::from_secs(s.full_probe_interval_min * 60));
-        let lite = crate::diag::lite_reason();
         let waking = self.grace_until.is_some_and(|g| Instant::now() < g);
+        // Граничная поправка 30 с — убирает гонку, из-за которой 15-минутный интервал пропускал каждую вторую проверку
+        let inet_interval = Duration::from_secs((s.internet_interval_min * 60).saturating_sub(30));
         let internet_due = lite.is_none()
             && only.is_none()
-            && self
-                .last_internet_at
-                .is_none_or(|t| t.elapsed() >= Duration::from_secs(s.internet_interval_min * 60));
+            && (manual
+                || net_changed
+                || self
+                    .last_internet_at
+                    .is_none_or(|t| t.elapsed() >= inet_interval));
+        let require_world_vpn = self.require_world_vpn;
         info!(
             "check",
-            "проверка #{} ({}), полная проба: {}, интернет: {}",
+            "проверка #{} ({}), полная проба: {}, интернет: {}{}",
             self.check_no,
             match only {
                 Some(o) => format!("только {}", o.join(", ")),
@@ -163,11 +194,17 @@ impl Monitor {
                 None => "по расписанию".into(),
             },
             if full_due { "да" } else { "нет" },
-            if internet_due { "да" } else { "нет" }
+            if internet_due { "да" } else { "нет" },
+            if net_changed {
+                " (смена сети)"
+            } else {
+                ""
+            }
         );
 
         let t0 = Instant::now();
-        let (results, internet, online_hint) = std::thread::scope(|sc| {
+        // 1. Сначала пробы офиса/мира + проверка связности (интернет-спидтест идёт ПОСЛЕ, чтобы не делить канал с SVN!)
+        let (results, online_hint) = std::thread::scope(|sc| {
             let handles: Vec<_> = s
                 .targets
                 .iter()
@@ -179,30 +216,16 @@ impl Monitor {
                 .map(|t| {
                     let secrets = &secrets;
                     sc.spawn(move || {
-                        // ход проверки (0.9.5): меню моргает узлом и пишет шаг в полосу микроуведомлений
-                        let step = |full: bool| {
-                            let key = format!("{}{}", t.id, if full { ":full" } else { "" });
-                            crate::progress::probe_started(&key, Some(t.role), &t.name, full);
-                            let r = probe::probe_target(t, secrets, full);
-                            crate::progress::probe_done(&key, &r);
-                            r
-                        };
-                        let mut out = vec![step(false)];
-                        if full_due && t.full_url.is_some() {
-                            out.push(step(true));
-                        }
-                        out
+                        // Без двойного скачивания SVN: если пора full — качаем один Range 2 МБ вместо 965 КБ + 2.6 МБ!
+                        let do_full = full_due && t.full_url.is_some();
+                        let key = format!("{}{}", t.id, if do_full { ":full" } else { "" });
+                        crate::progress::probe_started(&key, Some(t.role), &t.name, do_full);
+                        let r = probe::probe_target_with(t, secrets, do_full, s, require_world_vpn);
+                        crate::progress::probe_done(&key, &r);
+                        vec![r]
                     })
                 })
                 .collect();
-            let inet = internet_due.then(|| {
-                sc.spawn(|| {
-                    crate::progress::probe_started("internet", None, "скорость без VPN", false);
-                    let r = probe::probe_internet(&s.internet);
-                    crate::progress::probe_done("internet", &r);
-                    r
-                })
-            });
             let conn = sc.spawn(|| {
                 crate::progress::start("conn", "inet", "Проверяю: есть ли интернет…".into());
                 let c = connectivity(&s.internet.check_hosts);
@@ -221,15 +244,12 @@ impl Monitor {
                 .into_iter()
                 .flat_map(|h| h.join().unwrap_or_default())
                 .collect();
-            let internet = inet.and_then(|h| h.join().ok());
             let online_hint = conn.join().unwrap_or(Some(0.0));
-            (results, internet, online_hint)
+            (results, online_hint)
         });
 
         let mut results = results;
-        // 0.9.9: любой провал по сети (DNS, соединение, таймаут) — повтор через 3 с; прошёл — берём повтор, в метриках
-        // провала нет, только строка в логе (заказчик 03.11: «меньше ложных срабатываний»). Офис молчал целиком, а повтор
-        // прошёл — короткий обрыв туннеля (0.9.7).
+        // 0.9.9: провал по сети — повтор с джиттером (3..6 с); во время пробуждения после сна ретраи не шлём
         let light_ids: Vec<&str> = s
             .targets
             .iter()
@@ -250,20 +270,21 @@ impl Monitor {
             .filter(|t| {
                 results
                     .iter()
-                    .any(|r| r.target_id == t.id && !r.full && crate::jobs::network_fail(r.fail))
+                    .any(|r| r.target_id == t.id && crate::jobs::network_fail(r.fail))
             })
             .collect();
-        if !retry.is_empty() && online_hint.is_some() && lite.is_none() {
+        if !retry.is_empty() && online_hint.is_some() && lite.is_none() && !waking {
+            let delay_s = 3 + (self.retry_jitter_sec % 4);
             info!(
                 "check",
-                "не ответили по сети: {} — повтор через 3 с",
+                "не ответили по сети: {} — повтор через {delay_s} с",
                 retry
                     .iter()
                     .map(|t| t.name.as_str())
                     .collect::<Vec<_>>()
                     .join(", ")
             );
-            std::thread::sleep(Duration::from_secs(3));
+            std::thread::sleep(Duration::from_secs(delay_s));
             let again: Vec<ProbeResult> = std::thread::scope(|sc| {
                 let hs: Vec<_> = retry
                     .iter()
@@ -272,7 +293,8 @@ impl Monitor {
                         sc.spawn(move || {
                             let key = format!("{}:again", t.id);
                             crate::progress::probe_started(&key, Some(t.role), &t.name, false);
-                            let r = probe::probe_target(t, secrets, false);
+                            let r =
+                                probe::probe_target_with(t, secrets, false, s, require_world_vpn);
                             crate::progress::probe_done(&key, &r);
                             r
                         })
@@ -285,10 +307,7 @@ impl Monitor {
                 if a.reachable {
                     info!("check", "повтор: {} ответил — провал не считаю", a.name);
                     light_back |= light_ids.contains(&a.target_id.as_str());
-                    if let Some(x) = results
-                        .iter_mut()
-                        .find(|r| r.target_id == a.target_id && !r.full)
-                    {
+                    if let Some(x) = results.iter_mut().find(|r| r.target_id == a.target_id) {
                         *x = a;
                     }
                 } else {
@@ -304,9 +323,36 @@ impl Monitor {
                 );
             }
         }
-        let mut internet = internet;
-        for r in results.iter_mut().chain(internet.iter_mut()) {
+
+        // 2. Последовательный замер скорости интернета (DL + UL строго мимо VPN, не мешает SVN!).
+        // Также запускаем немедленно, если SVN вдруг просел ниже порога, а свежий замер интернета старше 10 мин.
+        let svn_dropped = results.iter().any(|r| {
+            r.role == Some(Role::Speed)
+                && r.target_id == "svn"
+                && r.mbps.is_some_and(|m| m < s.thresholds.svn_good_mbps)
+        });
+        let need_inet_now = internet_due
+            || (lite.is_none()
+                && only.is_none()
+                && svn_dropped
+                && self
+                    .last_internet_at
+                    .is_none_or(|t| t.elapsed() >= Duration::from_secs(10 * 60)));
+        let mut internet = if need_inet_now && online_hint.is_some() {
+            crate::progress::probe_started("internet", None, "скорость без VPN (DL/UL)", false);
+            let r = probe::probe_internet_v2(&s.internet, true);
+            crate::progress::probe_done("internet", &r);
+            Some(r)
+        } else {
+            None
+        };
+        for r in results.iter_mut() {
             annotate_route(r, &self.settings);
+        }
+        if let Some(i) = &mut internet
+            && !i.physical_bound
+        {
+            annotate_route(i, &self.settings);
         }
         crate::progress::start(
             "vpn",
@@ -355,16 +401,23 @@ impl Monitor {
             }
         }
 
-        // полная проба считается сделанной, только если все большие файлы скачались; иначе — повтор в следующую
-        // проверку (например, VPN включили сразу после неудачной пробы)
-        if full_due && results.iter().filter(|r| r.full).all(|r| r.ok) {
-            self.last_full = Some(Instant::now());
+        // Кулдаун полной пробы ставим всегда, чтобы при аварии SVN 150+ клиентов не долбили 2 МБ каждые 10 минут
+        if full_due {
+            self.last_full = Some(check_started);
         }
         let internet_fresh = internet.is_some();
         let internet_reachable = internet.as_ref().is_some_and(|i| i.reachable);
         if let Some(i) = internet {
-            self.last_internet_at = Some(Instant::now());
-            self.last_internet = Some(i);
+            self.last_internet_at = Some(check_started);
+            // Не портим замер «интернета» если без IP_UNICAST_IF трафик случайно ушёл через VPN
+            if i.physical_bound || i.via_vpn != Some(true) {
+                self.last_internet = Some(i);
+            } else {
+                warn!(
+                    "check",
+                    "интернет пошёл через VPN (без физ. привязки) — скорость канала не обновляю"
+                );
+            }
         }
         let now = SystemTime::now();
         let light_results: Vec<&ProbeResult> = results
@@ -402,12 +455,15 @@ impl Monitor {
             let reachable = light_results.iter().any(|r| r.reachable);
             self.history.push_check(now, reachable);
             if reachable {
-                // худшая задержка среди целей светофора в этой проверке
-                if let Some(l) = light_results
-                    .iter()
-                    .filter_map(|r| r.latency_ms)
-                    .reduce(f64::max)
-                {
+                // Для Happ fake-ip TCP latency = 1-15 мс до локального TUN — берём реальную серверную/TTFB задержку!
+                let eff_lat = |r: &&ProbeResult| -> Option<f64> {
+                    if r.fake_ip {
+                        r.server_ms.or(r.ttfb_ms)
+                    } else {
+                        r.latency_ms
+                    }
+                };
+                if let Some(l) = light_results.iter().filter_map(eff_lat).reduce(f64::max) {
                     push_capped(&mut self.latencies, l, SMOOTH_CHECKS);
                 }
             } else {
@@ -460,7 +516,13 @@ impl Monitor {
             let office_ms: Vec<f64> = light_results
                 .iter()
                 .filter(|r| r.reachable && r.via_vpn != Some(false))
-                .filter_map(|r| r.latency_ms)
+                .filter_map(|r| {
+                    if r.fake_ip {
+                        r.server_ms.or(r.ttfb_ms)
+                    } else {
+                        r.latency_ms
+                    }
+                })
                 .collect();
             if let Some(m) = crate::route::median(&office_ms) {
                 push_capped(&mut self.r_vpn, m, crate::route::LAST);
@@ -552,7 +614,7 @@ impl Monitor {
             verdict.explain = "проверяю после сна — сеть ещё поднимается".into();
         }
         // v0.9: сеть и звонок — до маршрута: слабый Wi‑Fi уточняет причину «интернет»
-        let net = crate::netctx::current();
+        let net = net_now;
         let call = if online {
             light.first().and_then(|r| {
                 self.settings
@@ -561,6 +623,38 @@ impl Monitor {
                     .find(|t| t.id == r.target_id)
                     .and_then(|t| call_pings(&t.url))
             })
+        } else {
+            None
+        };
+        let world_client = detect_world_client(&targets, &self.settings);
+        let world_warning = if require_world_vpn && online {
+            let worlds: Vec<&ProbeResult> = targets
+                .iter()
+                .filter(|r| r.role == Some(Role::World))
+                .collect();
+            let direct: Vec<&str> = worlds
+                .iter()
+                .filter(|r| r.via_vpn == Some(false))
+                .map(|r| r.name.as_str())
+                .collect();
+            let down: Vec<&str> = worlds
+                .iter()
+                .filter(|r| !r.ok)
+                .map(|r| r.name.as_str())
+                .collect();
+            if !direct.is_empty() {
+                Some(format!(
+                    "{} идут напрямую без Happ — включите VPN в мир",
+                    direct.join(", ")
+                ))
+            } else if !down.is_empty() {
+                Some(format!(
+                    "{} не отвечают через VPN — проверьте сервер Happ",
+                    down.join(", ")
+                ))
+            } else {
+                None
+            }
         } else {
             None
         };
@@ -577,10 +671,27 @@ impl Monitor {
                     } else {
                         crate::route::Svc::Down
                     };
-                    (r.name.clone(), st, r.role == Some(Role::Speed))
+                    (
+                        r.name.clone(),
+                        st,
+                        r.role == Some(Role::Speed) && r.target_id == "svn",
+                    )
                 })
                 .collect();
-            let vpn_up = light.iter().any(|r| r.reachable);
+            // VPN поднят, если отвечает ХОТЬ ОДИН офисный сервис (не только Atlassian!)
+            let vpn_up = targets.iter().any(|r| {
+                matches!(r.role, Some(Role::Light) | Some(Role::Speed))
+                    && r.reachable
+                    && r.via_vpn != Some(false)
+            }) || light.iter().any(|r| r.reachable);
+            // Кросс-проверка SVN vs GitLab: только если GitLab идёт ЧЕРЕЗ ТОТ ЖЕ VPN (а не напрямую мимо OpenVPN!)
+            let gitlab_fast = targets.iter().any(|r| {
+                r.target_id == "gitlab"
+                    && r.ok
+                    && r.via_vpn == Some(true)
+                    && r.mbps
+                        .is_some_and(|m| m >= self.settings.thresholds.svn_good_mbps)
+            });
             let (inet, inet_ms, vpn, svn) = (
                 Vec::from(self.r_inet.clone()),
                 Vec::from(self.r_inet_ms.clone()),
@@ -595,17 +706,26 @@ impl Monitor {
                     svn_mbps: &svn,
                     vpn_up,
                     office: &office,
+                    svn_server_suspect: gitlab_fast,
                 },
                 &self.settings.thresholds,
             )
         });
+        let any_vpn_adapter_up = client.is_some()
+            || crate::diag::adapters().iter().any(|a| {
+                a.up && a.vpn_like
+                    && !crate::diag::ignored(
+                        &a.name,
+                        &a.description,
+                        &self.settings.ignore_adapters,
+                    )
+            });
         let route = route.map(|mut r| {
             if r.cause == Some("inet") && crate::netctx::weak_wifi(&net, r.inet.value) {
                 r.why = Some("wifi");
             }
-            // 0.9.7: клиент VPN найден по маршруту до офиса (туннель поднят), а офис молчит — не «выключен», а «не
-            // пропускает трафик»
-            if r.cause == Some("vpn") && r.why == Some("off") && client.is_some() {
+            // 0.9.7+: клиент VPN найден (или туннельный адаптер поднят даже при провале DNS), а офис молчит → «stall»
+            if r.cause == Some("vpn") && r.why == Some("off") && any_vpn_adapter_up {
                 r.why = Some("stall");
                 r.because_office = Some("из‑за VPN");
             }
@@ -683,6 +803,8 @@ impl Monitor {
             internet: self.last_internet.clone(),
             internet_fresh,
             client,
+            world_client,
+            world_warning,
             waking: skip_history,
             lite: lite.map(str::to_string),
             internet_latency_ms: internet_latency,
@@ -771,7 +893,7 @@ fn call_pings(url: &str) -> Option<crate::netctx::Call> {
         return None;
     }
     let mut pings = vec![];
-    for i in 0..8 {
+    for i in 0..5 {
         if i > 0 {
             std::thread::sleep(Duration::from_millis(120));
         }
@@ -806,7 +928,7 @@ fn captive_portal() -> bool {
     }
 }
 
-/// Есть ли интернет и какая до него задержка: лучшее время TCP до проверочных адресов, `None` — ни один не ответил.
+/// Есть ли интернет и какая до него задержка: TCP через физический интерфейс (мимо VPN!), `None` — ни один не ответил.
 fn connectivity(hosts: &[String]) -> Option<f64> {
     if hosts.is_empty() {
         return Some(0.0);
@@ -816,9 +938,9 @@ fn connectivity(hosts: &[String]) -> Option<f64> {
             .iter()
             .map(|h| {
                 sc.spawn(move || {
-                    let a = h.to_socket_addrs().ok()?.next()?;
+                    let a = h.to_socket_addrs().ok()?.find(|x| x.is_ipv4())?;
                     let t = Instant::now();
-                    TcpStream::connect_timeout(&a, Duration::from_secs(3)).ok()?;
+                    crate::net::connect_physical_tcp(a, Duration::from_secs(3)).ok()?;
                     Some(t.elapsed().as_secs_f64() * 1000.0)
                 })
             })
@@ -841,7 +963,6 @@ fn annotate_route(r: &mut ProbeResult, s: &Settings) {
     if let Some(route) = crate::vpn::route(&ip, &s.vpn_clients, &s.ignore_adapters) {
         r.adapter = Some(route.adapter);
         r.adapter_desc = Some(route.description);
-        // «Без ВПН» имеет смысл для целей офиса; интернет всегда мимо VPN
         r.via_vpn = Some(route.via_vpn);
     }
 }
@@ -851,6 +972,20 @@ fn detect_client(results: &[ProbeResult], s: &Settings) -> Option<crate::vpn::Cl
     let r = results
         .iter()
         .find(|r| r.role == Some(Role::Light) && r.via_vpn == Some(true))?;
+    let procs = crate::vpn::processes();
+    crate::vpn::detect(
+        r.adapter.as_deref()?,
+        r.adapter_desc.as_deref().unwrap_or(""),
+        &s.vpn_clients,
+        &procs,
+    )
+}
+
+/// Клиент VPN для «Мира» (например, Happ при одновременном OpenVPN для офиса).
+fn detect_world_client(results: &[ProbeResult], s: &Settings) -> Option<crate::vpn::Client> {
+    let r = results
+        .iter()
+        .find(|r| r.role == Some(Role::World) && r.via_vpn == Some(true))?;
     let procs = crate::vpn::processes();
     crate::vpn::detect(
         r.adapter.as_deref()?,

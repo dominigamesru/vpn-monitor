@@ -125,6 +125,29 @@ pub fn explain(status: u16, body: &str) -> String {
     }
 }
 
+/// Проверка формата ключа заявки Jira (`IT-1234`, защита от path traversal).
+fn valid_issue_key(key: &str) -> bool {
+    let Some((proj, num)) = key.split_once('-') else {
+        return false;
+    };
+    !proj.is_empty()
+        && proj.len() <= 20
+        && proj
+            .chars()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+        && !num.is_empty()
+        && num.len() <= 12
+        && num.chars().all(|c| c.is_ascii_digit())
+}
+
+fn jsm_auth(login: &str, password: &str) -> String {
+    if let Some(pat) = crate::creds::load_jira_pat() {
+        format!("Bearer {pat}")
+    } else {
+        auth(login, password)
+    }
+}
+
 /// Создать заявку и приложить файлы. Вложение, которое не легло, не отменяет заявку — попадает в `attach_failed`.
 pub fn create(
     p: &Portal,
@@ -135,8 +158,8 @@ pub fn create(
     priority: Option<&str>,
     files: &[(String, Vec<u8>)],
 ) -> Result<Created, String> {
-    let agent = crate::net::agent(Duration::from_secs(30));
-    let auth = auth(login, password);
+    let agent = crate::net::agent_no_redirect(Duration::from_secs(30));
+    let auth = jsm_auth(login, password);
     let url = format!("{}/rest/servicedeskapi/request", p.base);
     let send = |pr: Option<&str>| {
         post(
@@ -159,8 +182,8 @@ pub fn create(
     }
     let v: Value = serde_json::from_str(&text).map_err(|e| format!("ответ Jira не JSON: {e}"))?;
     let key = v["issueKey"].as_str().unwrap_or_default().to_string();
-    if key.is_empty() {
-        return Err("Jira не вернула номер заявки".into());
+    if !valid_issue_key(&key) {
+        return Err("Jira вернула некорректный номер заявки".into());
     }
     let web = v["_links"]["web"]
         .as_str()
@@ -259,14 +282,17 @@ pub fn fetch_status(
     password: &str,
     key: &str,
 ) -> Result<(String, String, i64), String> {
+    if !valid_issue_key(key) {
+        return Err("некорректный ключ заявки".into());
+    }
     let req = ureq::http::Request::builder()
         .method("GET")
         .uri(format!("{}/rest/servicedeskapi/request/{key}", p.base))
-        .header("Authorization", auth(login, password))
+        .header("Authorization", jsm_auth(login, password))
         .header("Accept", "application/json")
         .body(())
         .map_err(|e| e.to_string())?;
-    let mut resp = crate::net::agent(Duration::from_secs(20))
+    let mut resp = crate::net::agent_no_redirect(Duration::from_secs(20))
         .run(req)
         .map_err(|e| e.to_string())?;
     let st = resp.status().as_u16();

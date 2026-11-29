@@ -61,6 +61,14 @@ pub struct ProbeResult {
     pub ttfb_ms: Option<f64>,
     /// 0.9.7: DNS вернул подставной адрес туннеля (Happ, fake-ip): TCP «до цели» — это TCP до своего туннеля.
     pub fake_ip: bool,
+    /// Скорость отдачи (Upload), Мбит/с — для замера интернета.
+    pub upload_mbps: Option<f64>,
+    /// Чистое время ответа сервера по прогретому keep-alive соединению (без DNS/TCP/TLS), мс — отзывчивость Jira/Confluence.
+    pub server_ms: Option<f64>,
+    /// Оценка «мелких файлов/с» к SVN по серии keep-alive `PROPFIND Depth: 0`.
+    pub svn_files_per_sec: Option<f64>,
+    /// Замер интернета шёл строго мимо VPN через физический интерфейс (`IP_UNICAST_IF`).
+    pub physical_bound: bool,
 }
 
 /// Минимальная скорость пробы, КБ/с (задаёт проверка из настроек; биты f64).
@@ -105,6 +113,10 @@ impl ProbeResult {
             svn_info_ok: None,
             ttfb_ms: None,
             fake_ip: false,
+            upload_mbps: None,
+            server_ms: None,
+            svn_files_per_sec: None,
+            physical_bound: false,
         }
     }
 
@@ -156,6 +168,9 @@ impl ProbeResult {
         if let Some(ms) = self.ttfb_ms {
             s += &format!(" ответ={ms:.0}мс");
         }
+        if let Some(ms) = self.server_ms {
+            s += &format!(" сервер={ms:.0}мс");
+        }
         if let Some(c) = self.http_status {
             s += &format!(" http={c} auth={}", self.auth_used);
         }
@@ -165,12 +180,18 @@ impl ProbeResult {
         if let Some(m) = self.mbps {
             s += &format!(" скорость={m:.2}Мбит/с");
         }
+        if let Some(u) = self.upload_mbps {
+            s += &format!(" отдача={u:.2}Мбит/с");
+        }
         if let Some(ok) = self.svn_info_ok {
             s += &format!(
-                " svn info={}{}",
+                " svn info={}{}{}",
                 if ok { "ok" } else { "нет ответа SVN" },
                 self.svn_info_ms
                     .map(|m| format!(" за {m:.0}мс"))
+                    .unwrap_or_default(),
+                self.svn_files_per_sec
+                    .map(|f| format!(" ({f:.1} оп/с)"))
                     .unwrap_or_default()
             );
         }
@@ -253,11 +274,9 @@ pub fn auth(kind: AuthKind, secrets: &Secrets) -> Auth {
         AuthKind::Gitlab => {
             if let Some(t) = secrets.get("GITLAB_TOKEN") {
                 Auth {
-                    headers: vec![("PRIVATE-TOKEN".into(), t)],
-                    label: format!(
-                        "PRIVATE-TOKEN ({})",
-                        secrets.source("GITLAB_TOKEN").unwrap_or("?")
-                    ),
+                    // Bearer-заголовок автоматически срезается ureq при редиректах (в отличие от PRIVATE-TOKEN)
+                    headers: vec![("Authorization".into(), format!("Bearer {t}"))],
+                    label: format!("Bearer ({})", secrets.source("GITLAB_TOKEN").unwrap_or("?")),
                     missing: None,
                 }
             } else if let Some(t) = secrets.gitlab_oauth() {
@@ -291,8 +310,50 @@ pub fn target_url(t: &Target, secrets: &Secrets, full: bool) -> Option<String> {
 /// Длительность потока полной пробы, с (R3.2: 10–20 с).
 pub const FULL_PROBE_SECS: u64 = 15;
 
-/// Проба цели. `full` — полная проба большим файлом (если у цели есть `full_url`).
+/// Единая логика оценки ответа мирового сервиса (общая для `probe.rs` и `diag.rs`).
+/// В режиме `require_vpn` (сотрудник в РФ) прямой трафик мимо VPN (`via_vpn == Some(false)`) считается предупреждением,
+/// даже если Cloudflare вернул 403 challenge.
+pub fn world_is_ok(
+    status: u16,
+    final_uri: &str,
+    cf_challenge: bool,
+    via_vpn: Option<bool>,
+    require_vpn: bool,
+) -> Result<(), String> {
+    let region = final_uri.contains("unavailable") || final_uri.contains("unsupported");
+    if require_vpn && via_vpn == Some(false) {
+        return Err("идёт напрямую мимо Happ — включите VPN в мир".into());
+    }
+    if (status < 400 && !region) || (status == 403 && cf_challenge) {
+        Ok(())
+    } else if region || status == 451 || status == 403 {
+        Err(format!(
+            "закрыт для вашей страны (HTTP {status}) — нужен VPN в мир"
+        ))
+    } else {
+        Err(format!("отвечает ошибкой HTTP {status}"))
+    }
+}
+
+/// Проба цели с учётом настроек безопасности (pre-flight проверка VPN для HTTP SVN) и политики мира.
 pub fn probe_target(t: &Target, secrets: &Secrets, full: bool) -> ProbeResult {
+    probe_target_with(
+        t,
+        secrets,
+        full,
+        &crate::settings::Settings::embedded(),
+        false,
+    )
+}
+
+/// Проба цели с полным контекстом настроек.
+pub fn probe_target_with(
+    t: &Target,
+    secrets: &Secrets,
+    full: bool,
+    settings: &crate::settings::Settings,
+    require_world_vpn: bool,
+) -> ProbeResult {
     let url = match target_url(t, secrets, full) {
         Some(u) => u,
         None => {
@@ -301,14 +362,39 @@ pub fn probe_target(t: &Target, secrets: &Secrets, full: bool) -> ProbeResult {
         }
     };
     let (a, url) = auth_for_url(t.kind(), secrets, url);
-    let (headers, note) = (a.headers, a.missing);
+    let (mut headers, note) = (a.headers, a.missing);
+
+    // Защита пароля AD: никогда не слать секреты по открытому HTTP мимо VPN или на чужие домены!
+    if !headers.is_empty()
+        && let Err(why) = crate::net::check_credential_transport(&url, settings)
+    {
+        let host = host_port(&url)
+            .map(|(h, _)| h)
+            .unwrap_or_else(|_| "?".into());
+        let mut r =
+            ProbeResult::new(&t.id, &t.name, Some(t.role), &host, full).failed(Fail::Connect, why);
+        r.auth_used = a.label;
+        return r;
+    }
+
+    // Экономия трафика на SVN и GitLab: Range + клиентский лимит байт (если сервер игнорирует Range и шлёт 200)
+    let max_bytes = if t.kind() == AuthKind::Svn {
+        let cap = if full { 2 * 1024 * 1024 } else { 512 * 1024 };
+        headers.push(("Range".into(), format!("bytes=0-{}", cap - 1)));
+        Some(cap)
+    } else if t.role == Role::Speed && t.id == "gitlab" {
+        headers.push(("Range".into(), "bytes=0-131071".into()));
+        Some(128 * 1024)
+    } else {
+        None
+    };
+
     let mut r = probe_url(
         &t.id,
         &t.name,
         Some(t.role),
         &url,
         &headers,
-        // полная проба (R3.2): качаем поток FULL_PROBE_SECS и обрываем — таймаут должен быть больше
         if full {
             Duration::from_secs(t.timeout_sec.max(FULL_PROBE_SECS + 20))
         } else {
@@ -319,31 +405,50 @@ pub fn probe_target(t: &Target, secrets: &Secrets, full: bool) -> ProbeResult {
         } else {
             full.then(|| Duration::from_secs(FULL_PROBE_SECS))
         },
+        max_bytes,
         full,
+        t.role == Role::Light,
     );
     r.auth_used = a.label.clone();
-    if t.kind() == AuthKind::Svn && r.reachable && !full {
-        let (ok, ms) = svn_info(&url, &headers, Duration::from_secs(t.timeout_sec));
+    // 3× keep-alive PROPFIND для реального RTT метаданных SVN и оценки «мелких файлов/с»
+    if t.kind() == AuthKind::Svn && r.reachable {
+        let auth_only: Vec<(String, String)> = headers
+            .iter()
+            .filter(|(k, _)| !k.eq_ignore_ascii_case("Range"))
+            .cloned()
+            .collect();
+        let (ok, ms, fps) = svn_info(&url, &auth_only, Duration::from_secs(t.timeout_sec));
         r.svn_info_ok = Some(ok);
         r.svn_info_ms = ms;
+        r.svn_files_per_sec = fps;
     }
     if t.role == Role::World && r.reachable {
-        // мировой сервис: важно «доступен ли», а не скорость; Cloudflare-проверка для ботов — значит, доступен;
-        // отказ 403/451 или страница «недоступно в регионе» — закрыт для страны
-        let region = r.final_uri.contains("unavailable") || r.final_uri.contains("unsupported");
-        let st = r.http_status.unwrap_or(0);
-        if (st < 400 && !region) || (st == 403 && r.cf_challenge) {
-            r.ok = true;
-            r.fail = None;
-            r.error = None;
-        } else {
-            r.ok = false;
-            r.fail = Some(Fail::Http);
-            r.error = Some(if region || st == 451 || st == 403 {
-                format!("закрыт для вашей страны (HTTP {st}) — нужен VPN в мир")
-            } else {
-                format!("отвечает ошибкой HTTP {st}")
+        // Определяем маршрут заранее, чтобы оценить политику «Мир через Happ»
+        let via_vpn = r
+            .resolved
+            .as_deref()
+            .and_then(|x| x.parse::<std::net::IpAddr>().ok())
+            .and_then(|ip| {
+                crate::vpn::route(&ip, &settings.vpn_clients, &settings.ignore_adapters)
+                    .map(|rt| rt.via_vpn)
             });
+        match world_is_ok(
+            r.http_status.unwrap_or(0),
+            &r.final_uri,
+            r.cf_challenge,
+            via_vpn,
+            require_world_vpn,
+        ) {
+            Ok(()) => {
+                r.ok = true;
+                r.fail = None;
+                r.error = None;
+            }
+            Err(msg) => {
+                r.ok = false;
+                r.fail = Some(Fail::Http);
+                r.error = Some(msg);
+            }
         }
     }
     if r.fail == Some(Fail::Auth) && t.kind() == AuthKind::Jira && note.is_some() {
@@ -352,17 +457,14 @@ pub fn probe_target(t: &Target, secrets: &Secrets, full: bool) -> ProbeResult {
     }
     if r.fail == Some(Fail::Http) && r.http_status == Some(404) && t.kind() == AuthKind::Gitlab {
         r.error = Some(format!(
-            "HTTP 404 — пробного файла нет по адресу или у GITLAB_TOKEN нет доступа к проекту (GitLab отвечает 404 и \
-             при нехватке прав); адрес: {url}"
+            "HTTP 404 — пробного файла нет по адресу или у GITLAB_TOKEN нет доступа к проекту; адрес: {}",
+            crate::net::sanitize_url(&url)
         ));
     }
     if let Some(n) = note {
         r.note = Some(n);
-        if r.ok {
-            // скачали без авторизации — вероятно, страница входа; не считаем полноценным успехом для скорости
-            if t.role == Role::Speed {
-                r.ok = false;
-            }
+        if r.ok && t.role == Role::Speed {
+            r.ok = false;
         }
     }
     if t.kind() == AuthKind::Confluence
@@ -378,19 +480,31 @@ pub fn probe_target(t: &Target, secrets: &Secrets, full: bool) -> ProbeResult {
     r.into()
 }
 
-/// Креды и адрес для цели. 0.9.5: веб-страница Confluence логин AD (Basic) не принимает — уводит на вход, хотя REST
-/// его принимает (проверка входа ходит в `/rest/api/user/current`). С Basic качаем ту же страницу через REST, подпись
-/// входа — «… · REST» (видно в логе и окне); токен (Bearer) — как раньше, веб-страница.
+/// Креды и адрес для цели. Для Confluence (и Basic AD, и PAT) ходим в лёгкий `/rest/api/user/current` (~200 байт
+/// вместо рендера полной страницы `body.storage`), если адрес — обычная страница Confluence.
 pub fn auth_for_url(kind: AuthKind, secrets: &Secrets, url: String) -> (Auth, String) {
     let mut a = auth(kind, secrets);
     if kind == AuthKind::Confluence
-        && a.label.starts_with("Basic")
-        && let Some(rest) = confluence_rest_url(&url)
+        && !a.headers.is_empty()
+        && let Some(light) = confluence_user_url(&url)
     {
-        a.label += " · REST";
-        return (a, rest);
+        if !a.label.contains("REST") {
+            a.label += " · REST";
+        }
+        return (a, light);
     }
     (a, url)
+}
+
+fn confluence_user_url(url: &str) -> Option<String> {
+    let (scheme, rest) = url.split_once("://")?;
+    let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
+    let path_full = format!("/{path}");
+    let ctx = ["/spaces/", "/pages/viewpage.action", "/display/"]
+        .iter()
+        .find_map(|m| path_full.find(m))
+        .map(|i| &path_full[..i])?;
+    Some(format!("{scheme}://{host}{ctx}/rest/api/user/current"))
 }
 
 /// Скорость передачи, Мбит/с (0.9.7): по времени тела ответа, без ожидания первого байта — иначе файл 1 МБ при
@@ -461,43 +575,254 @@ pub fn light_ping_why(url: &str, timeout: Duration) -> Result<f64, String> {
     Ok(ms(t.elapsed()))
 }
 
-/// `svn info` по HTTP: PROPFIND Depth 0 с тем же входом. Ответ 207 Multi-Status — SVN отвечает как SVN.
-fn svn_info(url: &str, headers: &[(String, String)], timeout: Duration) -> (bool, Option<f64>) {
+/// `svn info` по HTTP: 3× PROPFIND Depth 0 по одному keep-alive соединению.
+/// 1-й прогревает TCP, медиана 2-го и 3-го даёт честный RTT метаданных SVN и скорость мелких операций (файлов/с).
+fn svn_info(
+    url: &str,
+    headers: &[(String, String)],
+    timeout: Duration,
+) -> (bool, Option<f64>, Option<f64>) {
     const BODY: &str = r#"<?xml version="1.0" encoding="utf-8"?><propfind xmlns="DAV:"><prop><resourcetype/><getlastmodified/></prop></propfind>"#;
-    let mut b = ureq::http::Request::builder()
-        .method("PROPFIND")
-        .uri(url)
-        .header("Depth", "0")
-        .header("Content-Type", "text/xml; charset=utf-8");
-    for (k, v) in headers {
-        b = b.header(k.as_str(), v.as_str());
-    }
-    let Ok(req) = b.body(BODY) else {
-        return (false, None);
-    };
-    let t = Instant::now();
-    match crate::net::agent(timeout).run(req) {
-        Ok(resp) => {
-            let st = resp.status().as_u16();
-            (st == 207, Some(ms(t.elapsed())))
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(timeout))
+        .timeout_connect(Some(timeout.min(Duration::from_secs(10))))
+        .http_status_as_error(false)
+        .max_redirects(0)
+        .allow_non_standard_methods(true)
+        .user_agent(crate::net::USER_AGENT)
+        .build()
+        .into();
+    let mut samples = Vec::with_capacity(3);
+    for _ in 0..3 {
+        let mut b = ureq::http::Request::builder()
+            .method("PROPFIND")
+            .uri(url)
+            .header("Depth", "0")
+            .header("Content-Type", "text/xml; charset=utf-8");
+        for (k, v) in headers {
+            b = b.header(k.as_str(), v.as_str());
         }
-        Err(_) => (false, None),
+        let Ok(req) = b.body(BODY) else {
+            return (false, None, None);
+        };
+        let t = Instant::now();
+        match agent.run(req) {
+            Ok(mut resp) => {
+                let st = resp.status().as_u16();
+                let _ = resp.body_mut().read_to_string(); // дочитываем для переиспользования keep-alive сокета
+                if st != 207 {
+                    return (false, Some(ms(t.elapsed())), None);
+                }
+                samples.push(ms(t.elapsed()));
+            }
+            Err(_) => return (false, None, None),
+        }
     }
+    // Берём прогретые 2-й и 3-й запросы (без TCP handshake), если оба прошли
+    let warm = if samples.len() >= 3 {
+        (samples[1] + samples[2]) / 2.0
+    } else {
+        samples[0]
+    };
+    let fps = (warm > 0.5).then(|| (1000.0 / warm * 10.0).round() / 10.0);
+    (true, Some(warm), fps)
 }
 
-/// Проба интернета: качаем до `max_seconds`, потом обрываем.
+/// 75-й перцентиль срезов скорости (методика Ookla/Cloudflare: устойчива к разовым микропросадкам и TCP slow-start).
+pub fn p75_mbps(samples: &mut [f64]) -> Option<f64> {
+    if samples.is_empty() {
+        return None;
+    }
+    samples.sort_by(|a, b| a.total_cmp(b));
+    let idx = ((samples.len() as f64 * 0.75).ceil() as usize)
+        .saturating_sub(1)
+        .min(samples.len() - 1);
+    Some(samples[idx])
+}
+
+/// Проба интернета v2 (строго мимо VPN через физический интерфейс `IP_UNICAST_IF`):
+/// 4 параллельных потока Download (отбрасываем первые 500 мс TCP slow-start, P75 по 250-мс срезам) + 2 потока Upload.
 pub fn probe_internet(i: &Internet) -> ProbeResult {
-    probe_url(
-        "internet",
-        &i.name,
-        None,
-        &i.url,
-        &[],
-        Duration::from_secs(i.timeout_sec),
-        Some(Duration::from_secs(i.max_seconds)),
-        false,
-    )
-    .into()
+    probe_internet_v2(i, true)
+}
+
+pub fn probe_internet_v2(i: &Internet, measure_upload: bool) -> ProbeResult {
+    let mut r = ProbeResult::new("internet", &i.name, None, "speed.cloudflare.com", false);
+    let (agent, bound) = crate::net::agent_physical(Duration::from_secs(i.timeout_sec.max(12)));
+    r.physical_bound = bound;
+    if bound {
+        r.via_vpn = Some(false);
+    }
+
+    // Порядок адресов Download: пользовательские из настроек → Cloudflare Speed API → резервный `i.url` (OVH)
+    let mut dl_urls: Vec<String> = i.download_urls.clone();
+    if dl_urls.is_empty() {
+        dl_urls.push("https://speed.cloudflare.com/__down?bytes=4000000".into());
+    }
+    if !i.url.is_empty() && !dl_urls.iter().any(|u| u == &i.url) {
+        dl_urls.push(i.url.clone());
+    }
+
+    let max_dl = Duration::from_secs(i.max_seconds.clamp(3, 6));
+    let mut dl_ok = false;
+    for url in &dl_urls {
+        let host = host_port(url)
+            .map(|(h, _)| h)
+            .unwrap_or_else(|_| "internet".into());
+        let streams = if url.contains("cloudflare.com") { 4 } else { 2 };
+        let t_all = Instant::now();
+        let total_bytes = std::sync::atomic::AtomicU64::new(0);
+        let ok_streams = std::sync::atomic::AtomicUsize::new(0);
+        let first_ttfb = std::sync::Mutex::new(None::<f64>);
+
+        // 250-мс сэмплеры скорости для P75 (как у Ookla/Cloudflare)
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        let slices: Vec<f64> = std::thread::scope(|sc| {
+            let sampler = sc.spawn(|| {
+                let mut out = vec![];
+                let mut prev = 0u64;
+                let mut prev_t = Instant::now();
+                let start = Instant::now();
+                while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    std::thread::sleep(Duration::from_millis(250));
+                    let cur = total_bytes.load(std::sync::atomic::Ordering::Relaxed);
+                    let dt = prev_t.elapsed().as_secs_f64();
+                    prev_t = Instant::now();
+                    let delta = cur.saturating_sub(prev);
+                    prev = cur;
+                    // Отбрасываем первые 500 мс (TCP slow-start)
+                    if start.elapsed() >= Duration::from_millis(500) && dt > 0.05 && delta > 0 {
+                        out.push(delta as f64 * 8.0 / dt / 1_000_000.0);
+                    }
+                }
+                out
+            });
+
+            let hs: Vec<_> = (0..streams)
+                .map(|_| {
+                    let agent = agent.clone();
+                    let total_bytes = &total_bytes;
+                    let ok_streams = &ok_streams;
+                    let first_ttfb = &first_ttfb;
+                    sc.spawn(move || {
+                        let t_req = Instant::now();
+                        let Ok(mut resp) = agent.get(url).call() else {
+                            return;
+                        };
+                        if !(200..300).contains(&resp.status().as_u16()) {
+                            return;
+                        }
+                        if let Ok(mut g) = first_ttfb.lock()
+                            && g.is_none()
+                        {
+                            *g = Some(ms(t_req.elapsed()));
+                        }
+                        ok_streams.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let mut buf = vec![0u8; 64 * 1024];
+                        let mut reader = resp.body_mut().as_reader();
+                        let t_body = Instant::now();
+                        while t_body.elapsed() < max_dl {
+                            match reader.read(&mut buf) {
+                                Ok(0) | Err(_) => break,
+                                Ok(n) => {
+                                    total_bytes
+                                        .fetch_add(n as u64, std::sync::atomic::Ordering::Relaxed);
+                                }
+                            }
+                        }
+                    })
+                })
+                .collect();
+            for h in hs {
+                let _ = h.join();
+            }
+            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            sampler.join().unwrap_or_default()
+        });
+
+        let bytes = total_bytes.load(std::sync::atomic::Ordering::Relaxed);
+        let secs = t_all.elapsed().as_secs_f64();
+        if ok_streams.load(std::sync::atomic::Ordering::Relaxed) > 0 && bytes >= 64 * 1024 {
+            r.host = host;
+            r.reachable = true;
+            r.ok = true;
+            r.http_status = Some(200);
+            r.bytes = bytes;
+            r.secs = secs;
+            r.ttfb_ms = first_ttfb.lock().ok().and_then(|g| *g);
+            let mut sl = slices;
+            r.mbps = p75_mbps(&mut sl).or_else(|| Some(bytes as f64 * 8.0 / secs.max(0.1) / 1e6));
+            dl_ok = true;
+            break;
+        }
+    }
+
+    if !dl_ok {
+        return r.failed(
+            Fail::Connect,
+            "не удалось замерить скорость скачивания интернета",
+        );
+    }
+
+    // Замер Upload (2 параллельных потока POST по 512 КБ несжимаемых псевдослучайных байт)
+    if measure_upload {
+        let up_url = i
+            .upload_url
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .unwrap_or("https://speed.cloudflare.com/__up");
+        // Детерминированный несжимаемый буфер 512 КБ (быстрый xorshift64, чтобы gzip/прокси не искажали скорость)
+        let mut payload = vec![0u8; 512 * 1024];
+        let mut x: u64 = 0x9e37_79b9_7f4a_7c15;
+        for chunk in payload.as_chunks_mut::<8>().0 {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            *chunk = x.to_le_bytes();
+        }
+        let max_up = Duration::from_millis(3500);
+        let sent = std::sync::atomic::AtomicU64::new(0);
+        let t_up = Instant::now();
+        std::thread::scope(|sc| {
+            let hs: Vec<_> = (0..2)
+                .map(|_| {
+                    let agent = agent.clone();
+                    let payload = &payload;
+                    let sent = &sent;
+                    sc.spawn(move || {
+                        let start = Instant::now();
+                        for _ in 0..4 {
+                            if start.elapsed() >= max_up {
+                                break;
+                            }
+                            if let Ok(resp) = agent
+                                .post(up_url)
+                                .header("Content-Type", "application/octet-stream")
+                                .send(payload.as_slice())
+                                && (200..300).contains(&resp.status().as_u16())
+                            {
+                                sent.fetch_add(
+                                    payload.len() as u64,
+                                    std::sync::atomic::Ordering::Relaxed,
+                                );
+                            } else {
+                                break;
+                            }
+                        }
+                    })
+                })
+                .collect();
+            for h in hs {
+                let _ = h.join();
+            }
+        });
+        let up_bytes = sent.load(std::sync::atomic::Ordering::Relaxed);
+        let up_secs = t_up.elapsed().as_secs_f64();
+        if up_bytes >= 256 * 1024 && up_secs > 0.1 {
+            r.upload_mbps = Some(up_bytes as f64 * 8.0 / up_secs / 1_000_000.0);
+        }
+    }
+    r
 }
 
 /// Внутренний результат с признаком «похоже на страницу входа».
@@ -534,7 +859,9 @@ fn probe_url(
     headers: &[(String, String)],
     timeout: Duration,
     max_body_time: Option<Duration>,
+    max_bytes: Option<u64>,
     full: bool,
+    measure_keepalive: bool,
 ) -> Raw {
     let (host, port) = match host_port(url) {
         Ok(hp) => hp,
@@ -607,7 +934,11 @@ fn probe_url(
     }
 
     // HTTP GET и скорость
-    let agent = crate::net::agent(timeout);
+    let agent = if !headers.is_empty() {
+        crate::net::agent_no_redirect(timeout)
+    } else {
+        crate::net::agent(timeout)
+    };
     let mut req = agent.get(url);
     for (k, v) in headers {
         req = req.header(k.as_str(), v.as_str());
@@ -616,10 +947,14 @@ fn probe_url(
     let mut resp = match req.call() {
         Ok(resp) => resp,
         Err(e) => {
-            let fail = if matches!(e, ureq::Error::Timeout(_)) {
-                Fail::Timeout
-            } else {
-                Fail::Http
+            // Обрыв/сброс TLS/IO на живом туннеле Happ — это сетевой провал (должен уйти в повтор и микроджобы!)
+            let fail = match e {
+                ureq::Error::Timeout(_) => Fail::Timeout,
+                ureq::Error::Io(_) | ureq::Error::ConnectionFailed | ureq::Error::Tls(_) => {
+                    Fail::Connect
+                }
+                ureq::Error::HostNotFound => Fail::Dns,
+                _ => Fail::Http,
             };
             return Raw {
                 r: r.failed(fail, format!("HTTP: {e}")),
@@ -635,7 +970,7 @@ fn probe_url(
     let status = resp.status().as_u16();
     r.http_status = Some(status);
     r.reachable = true;
-    let final_uri = ureq::ResponseExt::get_uri(&resp).to_string();
+    let final_uri = crate::net::sanitize_url(&ureq::ResponseExt::get_uri(&resp).to_string());
     let looks_like_login = final_uri.contains("login.action") || final_uri.contains("/login");
     let cf_challenge = resp
         .headers()
@@ -643,7 +978,7 @@ fn probe_url(
         .and_then(|v| v.to_str().ok())
         == Some("challenge");
 
-    // бюджет на скачивание: размер / минимальная скорость (1 МБ при 50 КБ/с — 20 с), не меньше 3 с
+    // бюджет на скачивание: от начала тела ответа (`t_body`), а не от начала TLS handshake
     let kbps = min_probe_kbps();
     let budget = resp
         .headers()
@@ -660,10 +995,13 @@ fn probe_url(
             Ok(0) => break,
             Ok(n) => {
                 r.bytes += n as u64;
-                if max_body_time.is_some_and(|max| t2.elapsed() >= max) {
+                if max_bytes.is_some_and(|cap| r.bytes >= cap) {
                     break;
                 }
-                if budget.is_some_and(|b| t2.elapsed() > b) {
+                if max_body_time.is_some_and(|max| t_body.elapsed() >= max) {
+                    break;
+                }
+                if budget.is_some_and(|b| t_body.elapsed() > b) {
                     slow = true;
                     break;
                 }
@@ -674,13 +1012,26 @@ fn probe_url(
             }
         }
     }
+    let body_secs = t_body.elapsed().as_secs_f64();
     r.secs = t2.elapsed().as_secs_f64();
     if (r.bytes >= 64 * 1024 || slow) && r.secs > 0.0 {
-        r.mbps = Some(transfer_mbps(
-            r.bytes,
-            r.secs,
-            t_body.elapsed().as_secs_f64(),
-        ));
+        r.mbps = Some(transfer_mbps(r.bytes, r.secs, body_secs));
+    }
+    // 2-й лёгкий запрос по уже открытому keep-alive соединению (Jira / Confluence) — чистая отзывчивость сервера + RTT
+    if measure_keepalive && (200..300).contains(&status) && read_err.is_none() && !looks_like_login
+    {
+        drop(resp);
+        let mut req2 = agent.get(url);
+        for (k, v) in headers {
+            req2 = req2.header(k.as_str(), v.as_str());
+        }
+        let tk = Instant::now();
+        if let Ok(mut r2) = req2.call()
+            && (200..300).contains(&r2.status().as_u16())
+        {
+            let _ = r2.body_mut().read_to_string();
+            r.server_ms = Some(ms(tk.elapsed()));
+        }
     }
     if slow && (200..300).contains(&status) {
         let got = fmt_bytes(r.bytes);
@@ -892,6 +1243,8 @@ mod tests {
             &[],
             Duration::from_secs(20),
             None,
+            None,
+            false,
             false,
         );
         set_min_probe_kbps(50.0);
@@ -915,10 +1268,25 @@ mod tests {
             &[],
             Duration::from_secs(3),
             None,
+            None,
+            false,
             false,
         );
         assert!(!r.reachable);
         assert_eq!(r.fail, Some(Fail::Dns));
+    }
+
+    #[test]
+    fn world_policy_and_p75() {
+        assert!(world_is_ok(200, "https://chatgpt.com/", false, Some(true), true).is_ok());
+        assert!(world_is_ok(403, "https://claude.ai/", true, Some(true), true).is_ok());
+        // В РФ (require_vpn=true) прямой трафик мимо Happ — предупреждение даже при 200 / CF 403!
+        assert!(world_is_ok(200, "https://chatgpt.com/", false, Some(false), true).is_err());
+        assert!(world_is_ok(403, "https://claude.ai/", true, Some(false), true).is_err());
+        // Вне РФ (require_vpn=false) прямой доступ OK
+        assert!(world_is_ok(200, "https://chatgpt.com/", false, Some(false), false).is_ok());
+        let mut s = [10.0, 45.0, 50.0, 52.0, 55.0, 12.0, 53.0, 51.0];
+        assert_eq!(p75_mbps(&mut s), Some(52.0));
     }
 }
 

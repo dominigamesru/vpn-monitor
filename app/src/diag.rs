@@ -132,6 +132,11 @@ pub fn vpn_like(name: &str, desc: &str) -> bool {
     VPN_WORDS.iter().any(|w| s.contains(w))
 }
 
+pub fn ignored(name: &str, desc: &str, ignore: &[String]) -> bool {
+    let s = format!("{name} {desc}").to_lowercase();
+    ignore.iter().any(|w| s.contains(&w.to_lowercase()))
+}
+
 /// Полная диагностика. Долгая (до ~30 с при недоступных целях) — звать из фонового потока.
 pub fn run(settings: &Settings, secrets: &Secrets) -> Report {
     let t0 = Instant::now();
@@ -140,25 +145,30 @@ pub fn run(settings: &Settings, secrets: &Secrets) -> Report {
     std::thread::scope(|sc| {
         let mut hs = Vec::new();
         for t in &settings.targets {
-            for full in [false, true] {
-                if full && t.full_url.is_none() {
-                    continue;
-                }
-                let Some(url) = target_url(t, secrets, full) else {
-                    continue;
-                };
-                let name = if full {
-                    format!("{} (большой файл)", t.name)
-                } else {
-                    t.name.clone()
-                };
-                let (id, auth) = (t.id.clone(), t.kind());
-                let world = t.role == crate::settings::Role::World;
-                let adapters = &adapters;
-                hs.push(
-                    sc.spawn(move || diag_url(&id, &name, &url, auth, secrets, adapters, world)),
-                );
+            if !t.enabled {
+                continue;
             }
+            // В диагностике проверяем лёгкий адрес (без скачивания мегабайт и без параллельного full_url)
+            let Some(url) = target_url(t, secrets, false) else {
+                continue;
+            };
+            let (id, name, auth) = (t.id.clone(), t.name.clone(), t.kind());
+            let world = t.role == crate::settings::Role::World;
+            let light_range = t.role == crate::settings::Role::Speed;
+            let adapters = &adapters;
+            hs.push(sc.spawn(move || {
+                diag_url(
+                    &id,
+                    &name,
+                    &url,
+                    auth,
+                    secrets,
+                    adapters,
+                    world,
+                    light_range,
+                    settings,
+                )
+            }));
         }
         let i = &settings.internet;
         let adapters = &adapters;
@@ -171,6 +181,8 @@ pub fn run(settings: &Settings, secrets: &Secrets) -> Report {
                 secrets,
                 adapters,
                 false,
+                true,
+                settings,
             )
         }));
         for h in hs {
@@ -197,11 +209,23 @@ pub fn run(settings: &Settings, secrets: &Secrets) -> Report {
                     let t = settings.targets.iter().find(|t| t.id == id);
                     let auth = t.map_or(AuthKind::None, |t| t.kind());
                     let world = t.is_some_and(|t| t.role == crate::settings::Role::World);
+                    let light_range = id == "internet"
+                        || t.is_some_and(|t| t.role == crate::settings::Role::Speed);
                     let adapters = &adapters;
                     sc.spawn(move || {
                         (
                             i,
-                            diag_url(&id, &name, &url, auth, secrets, adapters, world),
+                            diag_url(
+                                &id,
+                                &name,
+                                &url,
+                                auth,
+                                secrets,
+                                adapters,
+                                world,
+                                light_range,
+                                settings,
+                            ),
                         )
                     })
                 })
@@ -228,7 +252,11 @@ pub fn run(settings: &Settings, secrets: &Secrets) -> Report {
         "http_proxy",
     ]
     .iter()
-    .filter_map(|k| std::env::var(k).ok().map(|v| format!("{k}={v}")))
+    .filter_map(|k| {
+        std::env::var(k)
+            .ok()
+            .map(|v| format!("{k}={}", net::sanitize_url(&v)))
+    })
     .collect::<Vec<_>>()
     .join(" ");
     Report {
@@ -250,6 +278,7 @@ pub fn run(settings: &Settings, secrets: &Secrets) -> Report {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn diag_url(
     id: &str,
     name: &str,
@@ -258,6 +287,8 @@ fn diag_url(
     secrets: &Secrets,
     adapters: &[Adapter],
     world: bool,
+    light_range: bool,
+    settings: &Settings,
 ) -> TargetDiag {
     let (a, url) = crate::probe::auth_for_url(auth, secrets, url.to_string());
     let url = url.as_str();
@@ -265,7 +296,7 @@ fn diag_url(
     let mut d = TargetDiag {
         id: id.into(),
         name: name.into(),
-        url: url.into(),
+        url: net::sanitize_url(url),
         auth: auth_name.clone(),
         steps: vec![],
         verdict: "fail",
@@ -331,9 +362,23 @@ fn diag_url(
     let addr = *addrs.iter().find(|a| a.is_ipv4()).unwrap_or(&addrs[0]);
 
     // Маршрут
-    match route_adapter(&addr.ip(), adapters) {
-        Some(a) => d.steps.push(step("Маршрут", "ok", route_line(&a))),
+    let route_info = route_adapter(&addr.ip(), adapters);
+    match &route_info {
+        Some(a) => d.steps.push(step("Маршрут", "ok", route_line(a))),
         None => d.steps.push(step("Маршрут", "skip", "не определён")),
+    }
+    let via_vpn = route_info
+        .as_ref()
+        .map(|a| a.vpn_like && !ignored(&a.name, &a.description, &settings.ignore_adapters));
+
+    // Защита пароля AD: не отправлять креды по открытому HTTP мимо VPN и на сторонние домены
+    if !headers.is_empty()
+        && let Err(why) = net::check_credential_transport(url, settings)
+    {
+        d.steps.push(step("Защита", "fail", why.clone()));
+        d.network_fail = true;
+        d.hint = why;
+        return d;
     }
 
     // TCP
@@ -363,9 +408,16 @@ fn diag_url(
         }
     }
 
-    // HTTP
-    let agent = net::agent(Duration::from_secs(20));
+    // HTTP (для тяжёлых файлов — Range: bytes=0-0, чтобы диагностика не качала мегабайты)
+    let agent = if !headers.is_empty() {
+        net::agent_no_redirect(Duration::from_secs(20))
+    } else {
+        net::agent(Duration::from_secs(20))
+    };
     let mut req = agent.get(url);
+    if light_range {
+        req = req.header("Range", "bytes=0-0");
+    }
     for (k, v) in &headers {
         req = req.header(k.as_str(), v.as_str());
     }
@@ -374,7 +426,7 @@ fn diag_url(
         Ok(resp) => {
             let ms = t.elapsed().as_millis();
             let status = resp.status().as_u16();
-            let final_uri = ureq::ResponseExt::get_uri(&resp).to_string();
+            let final_uri = net::sanitize_url(&ureq::ResponseExt::get_uri(&resp).to_string());
             let h = |n: &str| {
                 resp.headers()
                     .get(n)
@@ -382,8 +434,9 @@ fn diag_url(
                     .map(str::to_string)
             };
             let who = h("X-AUSERNAME").filter(|u| u != "anonymous");
+            let cf_challenge = h("cf-mitigated").as_deref() == Some("challenge");
             let mut info = format!("HTTP {status} за {ms} мс");
-            if final_uri != url {
+            if final_uri != net::sanitize_url(url) {
                 info += &format!(", перенаправило на {final_uri}");
             }
             if let Some(ct) = h("Content-Type") {
@@ -396,14 +449,15 @@ fn diag_url(
                 info += &format!(", вход: {reason}");
             }
             let login_page = final_uri.contains("login.action") || final_uri.contains("/login");
-            // мир (ChatGPT, Claude, Luma): важно «доступен ли» — главная страница скачалась; 403 — проверка
-            // Cloudflare для ботов (браузер откроет), закрыт для страны — 451 или страница «недоступно в регионе»
-            let region = final_uri.contains("unavailable") || final_uri.contains("unsupported");
+            // Единая логика с probe.rs (одна функция для проверки и диагностики)
+            let world_res =
+                crate::probe::world_is_ok(status, &final_uri, cf_challenge, via_vpn, false);
             let ok = if world {
-                (status < 400 || status == 403) && !region
+                world_res.is_ok()
             } else {
                 (200..300).contains(&status) && !login_page
             };
+            let region = final_uri.contains("unavailable") || final_uri.contains("unsupported");
             d.steps
                 .push(step("HTTP", if ok { "ok" } else { "fail" }, info));
             if let Some(u) = &who {
@@ -518,13 +572,45 @@ pub fn adapters() -> Vec<Adapter> {
 }
 
 #[cfg(windows)]
-fn route_adapter(ip: &IpAddr, _adapters: &[Adapter]) -> Option<Adapter> {
-    let IpAddr::V4(v4) = ip else { return None };
-    let idx = win::best_interface(*v4)?;
+pub fn route_for_ip(ip: std::net::Ipv4Addr) -> Option<Adapter> {
+    let idx = win::best_interface(ip)?;
     win::adapters()
         .into_iter()
         .find(|(i, _)| *i == idx)
         .map(|(_, a)| a)
+}
+
+#[cfg(not(windows))]
+pub fn route_for_ip(_ip: std::net::Ipv4Addr) -> Option<Adapter> {
+    None
+}
+
+/// Индекс активного физического (не-VPN) интерфейса с маршрутом по умолчанию — для `IP_UNICAST_IF`.
+#[cfg(windows)]
+pub fn physical_if_index() -> Option<u32> {
+    win::physical_default().map(|(idx, _, _)| idx)
+}
+
+#[cfg(not(windows))]
+pub fn physical_if_index() -> Option<u32> {
+    None
+}
+
+/// Активный физический интерфейс с маршрутом по умолчанию: `(if_index, gateway_ip, Adapter)`.
+#[cfg(windows)]
+pub fn physical_gateway() -> Option<(u32, String, Adapter)> {
+    win::physical_default()
+}
+
+#[cfg(not(windows))]
+pub fn physical_gateway() -> Option<(u32, String, Adapter)> {
+    None
+}
+
+#[cfg(windows)]
+fn route_adapter(ip: &IpAddr, _adapters: &[Adapter]) -> Option<Adapter> {
+    let IpAddr::V4(v4) = ip else { return None };
+    route_for_ip(*v4)
 }
 
 #[cfg(windows)]
@@ -539,10 +625,10 @@ fn system_proxy() -> String {
     let pac: String = k.get_value("AutoConfigURL").unwrap_or_default();
     let mut parts = vec![];
     if enabled == 1 && !server.is_empty() {
-        parts.push(format!("прокси {server}"));
+        parts.push(format!("прокси {}", net::sanitize_url(&server)));
     }
     if !pac.is_empty() {
-        parts.push(format!("PAC {pac}"));
+        parts.push(format!("PAC {}", net::sanitize_url(&pac)));
     }
     if parts.is_empty() {
         "нет".into()
@@ -586,8 +672,8 @@ pub(crate) mod win {
     use super::{Adapter, vpn_like};
     use std::net::Ipv4Addr;
     use windows_sys::Win32::NetworkManagement::IpHelper::{
-        GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER, GAA_FLAG_SKIP_MULTICAST,
-        GetAdaptersAddresses, GetBestInterface, IP_ADAPTER_ADDRESSES_LH,
+        GAA_FLAG_INCLUDE_GATEWAYS, GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER,
+        GAA_FLAG_SKIP_MULTICAST, GetAdaptersAddresses, GetBestInterface, IP_ADAPTER_ADDRESSES_LH,
     };
     use windows_sys::Win32::Networking::WinSock::{AF_INET, AF_UNSPEC, SOCKADDR_IN};
 
@@ -606,9 +692,20 @@ pub(crate) mod win {
 
     /// (индекс интерфейса, адаптер).
     pub fn adapters() -> Vec<(u32, Adapter)> {
+        adapters_with_gw()
+            .into_iter()
+            .map(|(i, a, _)| (i, a))
+            .collect()
+    }
+
+    /// (индекс интерфейса, адаптер, IPv4 шлюз по умолчанию).
+    fn adapters_with_gw() -> Vec<(u32, Adapter, Option<String>)> {
         let mut size: u32 = 32 * 1024;
         let mut buf: Vec<u64> = Vec::new();
-        let flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
+        let flags = GAA_FLAG_INCLUDE_GATEWAYS
+            | GAA_FLAG_SKIP_ANYCAST
+            | GAA_FLAG_SKIP_MULTICAST
+            | GAA_FLAG_SKIP_DNS_SERVER;
         for _ in 0..3 {
             buf = vec![0u64; (size as usize).div_ceil(8)];
             let r = unsafe {
@@ -646,6 +743,21 @@ pub(crate) mod win {
                     }
                     u = (*u).Next;
                 }
+                let mut gw = None;
+                let mut g = a.FirstGatewayAddress;
+                while !g.is_null() {
+                    let sa = (*g).Address.lpSockaddr;
+                    if !sa.is_null() && (*sa).sa_family == AF_INET {
+                        let sin = &*(sa as *const SOCKADDR_IN);
+                        let b = sin.sin_addr.S_un.S_addr.to_ne_bytes();
+                        let ip = Ipv4Addr::new(b[0], b[1], b[2], b[3]);
+                        if !ip.is_unspecified() {
+                            gw = Some(ip.to_string());
+                            break;
+                        }
+                    }
+                    g = (*g).Next;
+                }
                 let up = a.OperStatus == 1; // IfOperStatusUp
                 // туннель по типу интерфейса — VPN, как бы его ни назвали (OpenVPN DCO берёт имя профиля)
                 let vpn = vpn_like(&name, &description) || a.IfType == 131;
@@ -659,11 +771,88 @@ pub(crate) mod win {
                         vpn_like: vpn,
                         kind: crate::diag::kind_of(a.IfType).to_string(),
                     },
+                    gw,
                 ));
                 p = a.Next;
             }
         }
         out
+    }
+
+    /// Физический (не-VPN) интерфейс с IPv4-шлюзом: кабель приоритетнее Wi‑Fi, виртуальные/туннели исключены.
+    pub fn physical_default() -> Option<(u32, String, Adapter)> {
+        let mut cands: Vec<(u8, u32, String, Adapter)> = adapters_with_gw()
+            .into_iter()
+            .filter_map(|(idx, a, gw)| {
+                let gw = gw?;
+                if !a.up || a.vpn_like || a.ipv4.is_empty() {
+                    return None;
+                }
+                let low = format!("{} {}", a.name, a.description).to_lowercase();
+                if low.contains("hyper-v")
+                    || low.contains("vethernet")
+                    || low.contains("wsl")
+                    || low.contains("vmware")
+                    || low.contains("virtualbox")
+                    || low.contains("loopback")
+                {
+                    return None;
+                }
+                let prio = if a.kind.starts_with("кабель") {
+                    0
+                } else if a.kind == "Wi‑Fi" {
+                    1
+                } else {
+                    2
+                };
+                Some((prio, idx, gw, a))
+            })
+            .collect();
+        cands.sort_by_key(|(p, _, _, _)| *p);
+        cands.into_iter().next().map(|(_, idx, gw, a)| (idx, gw, a))
+    }
+
+    /// Активные UDP-сокеты IPv4 по PID (OpenVPN UDP/1194, Happ Hysteria2/WireGuard).
+    pub fn udp_pids() -> Vec<(u32, u16)> {
+        use windows_sys::Win32::NetworkManagement::IpHelper::{
+            GetExtendedUdpTable, MIB_UDPROW_OWNER_PID, UDP_TABLE_OWNER_PID,
+        };
+        let mut size: u32 = 0;
+        unsafe {
+            GetExtendedUdpTable(
+                std::ptr::null_mut(),
+                &mut size,
+                0,
+                AF_INET as u32,
+                UDP_TABLE_OWNER_PID,
+                0,
+            );
+        }
+        if size == 0 {
+            return vec![];
+        }
+        let mut buf = vec![0u32; (size as usize + 4096) / 4];
+        let mut size = (buf.len() * 4) as u32;
+        let rc = unsafe {
+            GetExtendedUdpTable(
+                buf.as_mut_ptr().cast(),
+                &mut size,
+                0,
+                AF_INET as u32,
+                UDP_TABLE_OWNER_PID,
+                0,
+            )
+        };
+        if rc != 0 {
+            return vec![];
+        }
+        let n = buf[0] as usize;
+        let rows = unsafe {
+            std::slice::from_raw_parts(buf.as_ptr().add(1).cast::<MIB_UDPROW_OWNER_PID>(), n)
+        };
+        rows.iter()
+            .map(|r| (r.dwOwningPid, u16::from_be((r.dwLocalPort & 0xffff) as u16)))
+            .collect()
     }
 
     /// Процессы: (pid, pid родителя, имя exe в нижнем регистре) — для поиска сервера VPN (0.9.6).
@@ -816,9 +1005,9 @@ pub(crate) mod win {
             || cost.OverDataLimit().unwrap_or(false)
     }
 
-    /// Подключённый Wi‑Fi (v0.9): (SSID, качество сигнала 0–100, канал, скорость приёма Мбит/с). WlanAPI — без прав
+    /// Подключённый Wi‑Fi (v0.9): (SSID, BSSID, качество сигнала 0–100, канал, скорость приёма Мбит/с). WlanAPI — без прав
     /// администратора; Wi‑Fi нет или служба WLAN выключена — `None`.
-    pub fn wifi() -> Option<(String, u32, u32, f64)> {
+    pub fn wifi() -> Option<(String, String, u32, u32, f64)> {
         use windows_sys::Win32::Foundation::HANDLE;
         use windows_sys::Win32::NetworkManagement::WiFi::{
             WLAN_CONNECTION_ATTRIBUTES, WLAN_INTERFACE_INFO, WLAN_INTERFACE_INFO_LIST,
@@ -860,6 +1049,11 @@ pub(crate) mod win {
                     let a = &c.wlanAssociationAttributes;
                     let len = (a.dot11Ssid.uSSIDLength as usize).min(32);
                     let ssid = String::from_utf8_lossy(&a.dot11Ssid.ucSSID[..len]).into_owned();
+                    let b = a.dot11Bssid;
+                    let bssid = format!(
+                        "{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}",
+                        b[0], b[1], b[2], b[3], b[4], b[5]
+                    );
                     let (signal, rx) = (a.wlanSignalQuality, a.ulRxRate as f64 / 1000.0);
                     WlanFreeMemory(data);
                     let (mut size2, mut data2, mut kind2) = (0u32, std::ptr::null_mut(), 0i32);
@@ -878,7 +1072,7 @@ pub(crate) mod win {
                         channel = *(data2 as *const u32);
                         WlanFreeMemory(data2);
                     }
-                    out = Some((ssid, signal, channel, rx));
+                    out = Some((ssid, bssid, signal, channel, rx));
                     break;
                 }
                 WlanFreeMemory(list as *const _);
@@ -931,6 +1125,7 @@ mod tests {
     #[test]
     fn diag_reports_dns_failure_with_hint() {
         let s = Secrets::default();
+        let cfg = Settings::embedded();
         let d = diag_url(
             "x",
             "X",
@@ -939,6 +1134,8 @@ mod tests {
             &s,
             &[],
             false,
+            false,
+            &cfg,
         );
         assert_eq!(d.verdict, "fail");
         assert_eq!(d.steps.last().unwrap().name, "DNS");

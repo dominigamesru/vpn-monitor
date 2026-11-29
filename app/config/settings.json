@@ -5,8 +5,8 @@
   "check_interval_green_sec": 900,
   "check_interval_alert_sec": 600,
   "full_probe_interval_min": 30,
-  "internet_interval_min": 15,
-  "update_interval_min": 5,
+  "internet_interval_min": 60,
+  "update_interval_min": 15,
   "light_ping_sec": 120,
   "support_url": "https://jira.corp.dominigames.com/servicedesk/customer/portal/1/create/23",
   "thresholds": {
@@ -114,7 +114,12 @@
     ],
     "name": "Интернет",
     "url": "https://proof.ovh.net/files/10Mb.dat",
-    "max_seconds": 8,
+    "upload_url": "https://speed.cloudflare.com/__up",
+    "download_urls": [
+      "https://speed.cloudflare.com/__down?bytes=4000000",
+      "https://proof.ovh.net/files/10Mb.dat"
+    ],
+    "max_seconds": 5,
     "timeout_sec": 20
   },
   "vpn_clients": [

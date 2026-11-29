@@ -216,11 +216,54 @@ const hasTippy = typeof window.tippy === "function";
 if (!hasTippy) report("Tippy.js не загрузился — подсказки выключены");
 toApp("ready"); // сразу, без requestAnimationFrame: в скрытом окне он не срабатывает
 
+const API_TOKEN = document.querySelector('meta[name="vpnmon-token"]')?.content || "";
 const api = async (path, opts = {}) => {
   const init = { ...opts, headers: { ...(opts.headers || {}) } };
-  if (init.method && init.method !== "GET") { init.headers["X-Domini-VPN-Monitor"] = "1"; init.headers["Content-Type"] = "application/json"; }
+  if (init.method && init.method !== "GET") { init.headers["X-Domini-VPN-Monitor"] = "1"; if (API_TOKEN) init.headers["X-Domini-Token"] = API_TOKEN; init.headers["Content-Type"] = "application/json"; }
   const r = await fetch(path, init); return (r.headers.get("content-type") || "").includes("json") ? r.json() : r.text();
 };
+function flagSvg(code) {
+  const cc = (code || "").toUpperCase();
+  if (!/^[A-Z]{2}$/.test(cc)) return null;
+  const ns = "http://www.w3.org/2000/svg";
+  const el = (t, a) => { const n = document.createElementNS(ns, t); for (const [k, v] of Object.entries(a)) n.setAttribute(k, v); return n; };
+  const s = el("svg", { viewBox: "0 0 18 12", width: "14", height: "10", style: "border-radius:2px;vertical-align:-1px;box-shadow:0 0 0 1px rgba(128,128,128,.28);flex:none", "aria-label": cc });
+  const r = (x, y, w, h, fill) => el("rect", { x, y, width: w, height: h, fill });
+  const h3 = (a, b, c) => [r(0, 0, 18, 4, a), r(0, 4, 18, 4, b), r(0, 8, 18, 4, c)];
+  const v3 = (a, b, c) => [r(0, 0, 6, 12, a), r(6, 0, 6, 12, b), r(12, 0, 6, 12, c)];
+  const F = {
+    RU: () => h3("#fff", "#1c57a7", "#d52b1e"),
+    DE: () => h3("#111", "#dd0000", "#ffce00"),
+    NL: () => h3("#ae1c28", "#fff", "#21468b"),
+    RS: () => h3("#c6363c", "#0c4076", "#fff"),
+    AM: () => h3("#d90012", "#0033a0", "#f2a800"),
+    UA: () => [r(0, 0, 18, 6, "#0057b7"), r(0, 6, 18, 6, "#ffd700")],
+    PL: () => [r(0, 0, 18, 6, "#fff"), r(0, 6, 18, 6, "#dc143c")],
+    AT: () => h3("#ed2939", "#fff", "#ed2939"),
+    BG: () => h3("#fff", "#00966e", "#d62612"),
+    EE: () => h3("#0072ce", "#111", "#fff"),
+    LT: () => h3("#fdb913", "#006a44", "#c1272d"),
+    LV: () => [r(0, 0, 18, 12, "#9e3039"), r(0, 4.8, 18, 2.4, "#fff")],
+    FR: () => v3("#002395", "#fff", "#ed2939"),
+    IT: () => v3("#009246", "#fff", "#ce2b37"),
+    PT: () => [r(0, 0, 7, 12, "#006600"), r(7, 0, 11, 12, "#ff0000"), el("circle", { cx: 7, cy: 6, r: 2.2, fill: "#ffcc00" })],
+    GE: () => [r(0, 0, 18, 12, "#fff"), r(7.5, 0, 3, 12, "#ff0000"), r(0, 4.5, 18, 3, "#ff0000")],
+    KZ: () => [r(0, 0, 18, 12, "#00afca"), el("circle", { cx: 9, cy: 6, r: 2.4, fill: "#fec50c" })],
+    BY: () => [r(0, 0, 18, 8, "#c8313e"), r(0, 8, 18, 4, "#4aa657"), r(0, 0, 2.5, 12, "#fff")],
+    TR: () => [r(0, 0, 18, 12, "#e30a17"), el("circle", { cx: 7.5, cy: 6, r: 2.6, fill: "#fff" }), el("circle", { cx: 8.4, cy: 6, r: 2, fill: "#e30a17" })],
+    ES: () => [r(0, 0, 18, 3, "#aa151b"), r(0, 3, 18, 6, "#f1bf00"), r(0, 9, 18, 3, "#aa151b")],
+    FI: () => [r(0, 0, 18, 12, "#fff"), r(5, 0, 3, 12, "#003580"), r(0, 4.5, 18, 3, "#003580")],
+    CY: () => [r(0, 0, 18, 12, "#fff"), el("ellipse", { cx: 9, cy: 6, rx: 4, ry: 2.3, fill: "#d57800" })],
+    US: () => [r(0, 0, 18, 12, "#b22234"), r(0, 2, 18, 1.5, "#fff"), r(0, 5, 18, 1.5, "#fff"), r(0, 8, 18, 1.5, "#fff"), r(0, 0, 8, 6.5, "#3c3b6e")],
+    GB: () => [r(0, 0, 18, 12, "#012169"), r(7.5, 0, 3, 12, "#fff"), r(0, 4.5, 18, 3, "#fff"), r(8.2, 0, 1.6, 12, "#c8102e"), r(0, 5.2, 18, 1.6, "#c8102e")],
+    IL: () => [r(0, 0, 18, 12, "#fff"), r(0, 1.5, 18, 1.6, "#0038b8"), r(0, 8.9, 18, 1.6, "#0038b8")],
+    AE: () => [r(0, 0, 18, 4, "#00732f"), r(0, 4, 18, 4, "#fff"), r(0, 8, 18, 4, "#111"), r(0, 0, 4.5, 12, "#ff0000")],
+    ME: () => [r(0, 0, 18, 12, "#c40308"), el("rect", { x: 0.8, y: 0.8, width: 16.4, height: 10.4, fill: "none", stroke: "#d4af37", "stroke-width": 1.2 })],
+  };
+  if (F[cc]) s.append(...F[cc]());
+  else { s.append(r(0, 0, 18, 12, "#4b5a6e")); const t = el("text", { x: 9, y: 9, "text-anchor": "middle", fill: "#fff", "font-size": 7, "font-weight": 700 }); t.textContent = cc; s.append(t); }
+  return s;
+}
 const num = (x, d = 0) => x == null || Number.isNaN(x) ? "—" : Number(x).toLocaleString("ru-RU", { minimumFractionDigits: d, maximumFractionDigits: d });
 const mbps = (x) => x == null ? "—" : `${num(x, x < 10 ? 1 : 0)} Мбит/с`;
 const ms = (x) => x == null ? "—" : x >= 1000 ? `${num(x / 1000, 1)} с` : `${num(x)} мс`;
@@ -310,9 +353,10 @@ function verdict() {
   else if (r.cause === "vpn" && r.why === "stall") { title = `${clientName()} включён, но не пропускает трафик`; sub = "Офис не отвечает через туннель. Обычно проходит за минуту; если нет — переподключите VPN или выберите другой сервер."; }
   else if (r.cause === "vpn" && r.why === "lat") { title = "VPN медленный"; sub = `Задержка до офиса ${ms(r.vpn.value)} (норма до ${ms(th.vpn_good_ms)}). Переподключите ${clientName()}.`; }
   else if (r.cause === "vpn" && r.why === "speed") { title = "SVN качает медленно"; sub = `${mbps(r.svn.value)} при интернете ${mbps(r.inet.value)} — скорость режет VPN. Переподключите ${clientName()}.`; }
+  else if (r.cause === "office" && r.why === "svn_slow") { title = "Сервер SVN отвечает медленно"; sub = `SVN ${mbps(r.svn.value)} при быстром туннеле VPN — проблема на стороне сервера SVN.`; }
   else if (r.cause === "office" && r.why === "auth") { title = "Пароль AD не подошёл"; sub = `${list(r.auth_failed)} не приняли вход. Войдите заново.`; }
   else if (r.cause === "office") { const bad = r.services.filter((x) => x.st !== "good").map((x) => x.name); title = `${list(bad)} ${bad.length > 1 ? "не отвечают" : "не отвечает"}`; sub = "Остальное работает."; }
-  else { title = "Можно работать"; sub = r.svn.value != null ? `SVN ${mbps(r.svn.value)} · VPN ${ms(r.vpn.value)}` : `VPN ${ms(r.vpn.value)}`; if (worldDown.length) sub = `Офис работает, ${list(worldDown)} — ${worldDown.length > 1 ? "не открываются" : "не открывается"}`; }
+  else { title = "Можно работать"; sub = r.svn.value != null ? `SVN ${mbps(r.svn.value)} · VPN ${ms(r.vpn.value)}` : `VPN ${ms(r.vpn.value)}`; if (sn.world_warning) sub = `Офис работает, но ${sn.world_warning}`; else if (worldDown.length) sub = `Офис работает, ${list(worldDown)} — ${worldDown.length > 1 ? "не открываются" : "не открывается"}`; }
   if (down.length && r.cause !== "office" && r.why !== "off" && r.why !== "stall") sub += ` ${list(down)} ${down.length > 1 ? "не отвечают" : "не отвечает"}.`;
   return { st, idx, title, sub };
 }
@@ -323,7 +367,7 @@ function svcChip(t) {
   return tip(h("span", {}, h("span", { class: `dot d-${st}` }), t.name), () => {
     const s2 = svcOf(t.name);
     return tipBox(h("div", { class: "row" }, h("span", { class: `dot d-${st}` }), h("span", { class: "big", text: `${t.name} — ${s2 ? s2.what : t.ok ? "отвечает" : "не отвечает"}` })),
-      kv([["задержка", t.reachable ? ms(t.latency) : "—"], t.mbps != null && t.role === "speed" ? ["скорость", mbps(t.mbps)] : null, t.role === "speed" ? ["комфортно", `от ${mbps(TH().svn_good_mbps)}`] : null, t.svn_info_ok != null ? ["svn info", t.svn_info_ok ? `отвечает${t.svn_info_ms != null ? " за " + ms(t.svn_info_ms) : ""}` : "не отвечает как SVN"] : null,
+      kv([["задержка", t.reachable ? ms(t.server_ms ?? t.latency) : "—"], t.server_ms != null ? ["ответ сервера", ms(t.server_ms)] : null, t.mbps != null && t.role === "speed" ? ["скорость", mbps(t.mbps)] : null, t.role === "speed" ? ["комфортно", `от ${mbps(TH().svn_good_mbps)}`] : null, t.svn_info_ok != null ? ["svn info", t.svn_info_ok ? `отвечает${t.svn_info_ms != null ? " за " + ms(t.svn_info_ms) : ""}${t.svn_files_per_sec != null ? " · " + num(t.svn_files_per_sec, 1) + " оп/с" : ""}` : "не отвечает как SVN"] : null,
         ["вход", t.auth || "—"], ["маршрут", t.via_vpn == null ? "—" : t.via_vpn ? `через VPN${t.adapter ? " (" + t.adapter + ")" : ""}` : `напрямую${t.adapter ? " (" + t.adapter + ")" : ""}`]]),
       t.error && !t.ok ? h("span", { class: "tm", text: t.error }) : null);
   });
@@ -343,8 +387,9 @@ const worldT = () => (S?.snapshot?.targets || []).filter((t) => t.role === "worl
 
 function tipInet() {
   const r = R(); if (!r) return null; const th = TH();
+  const ul = S?.snapshot?.internet?.upload_mbps;
   return tipBox(h("div", { class: "big", text: `Интернет без VPN: ${mbps(r.inet.value)}` }),
-    kv([["задержка до интернета", ms(r.inet_ms.value)], ["для SVN нужно", `от ${mbps(th.inet_good_mbps)}`]]), raw3(r.inet, (x) => num(x, 1)),
+    kv([ul != null ? ["отдача (Upload)", mbps(ul)] : null, ["задержка до интернета", ms(r.inet_ms.value)], ["для SVN нужно", `от ${mbps(th.inet_good_mbps)}`]]), raw3(r.inet, (x) => num(x, 1)),
     r.st_inet_lat !== "good" ? h("span", { text: "Задержка больше секунды — всё, что идёт через интернет, будет медленным." }) : null,
     r.st_inet_speed !== "good" ? h("span", { text: `Медленнее ${mbps(th.inet_good_mbps)} — SVN быстрее не станет, даже с идеальным VPN.` }) : null);
 }
@@ -449,9 +494,11 @@ function viewRoute() {
     return tip(n, tipFn);
   };
   const latBad = r && r.st_inet_lat !== "good";
+  const ul = S?.snapshot?.internet?.upload_mbps;
+  const inetVal = r ? (ul != null ? `↓${num(r.inet.value, r.inet.value < 10 ? 1 : 0)} ↑${num(ul, ul < 10 ? 1 : 0)} Мбит/с` : mbps(r.inet.value)) : "—";
   const wl = worldLink(r, worldT());
   return [...annBlocks(), verdictBlock(), ...notes(), h("div", { class: "route" },
-    hop("inet", P(r?.st_inet), "Интернет", h("div", { class: "ds", text: latBad ? `задержка ${ms(r.inet_ms.value)}` : "без VPN" }), r ? mbps(r.inet.value) : "—", r ? (latBad ? "медленно отвечает" : `задержка ${ms(r.inet_ms.value)}`) : "", tipInet),
+    hop("inet", P(r?.st_inet), "Интернет", h("div", { class: "ds", text: latBad ? `задержка ${ms(r.inet_ms.value)}` : S?.snapshot?.internet?.physical_bound ? "напрямую (физ. канал)" : "без VPN" }), inetVal, r ? (latBad ? "медленно отвечает" : `задержка ${ms(r.inet_ms.value)}`) : "", tipInet),
     hop("vpn", P(r?.st_vpn), "VPN", h("div", { class: "ds", text: clientFull(), title: clientFull() }), r?.vpn.value == null ? "нет" : ms(r.vpn.value), r?.vpn.value == null ? (r?.why === "stall" ? "не пропускает" : "не подключён") : B()?.latency_ms != null ? `обычно ${ms(B().latency_ms)}` : `норма до ${ms(TH().vpn_good_ms)}`, tipVpn, r?.because_vpn),
     hop("office", P(r?.st_office), "Офис", h("div", { class: "svc" }, ...office().map(svcChip)), r?.svn.value == null ? "—" : mbps(r.svn.value), r?.svn.value == null ? "" : B()?.speed_mbps != null ? `SVN · обычно ${num(B().speed_mbps, 1)}` : `SVN · комфортно от ${num(TH().svn_good_mbps)}`, tipSvn, r?.because_office),
     wl ? hop("world", P(wl.st), "Мир", h("div", { class: "svc" }, ...worldT().map(worldChip)), "", wl.direct ? "напрямую, без VPN" : "через VPN", null, wl.because) : null)];
@@ -504,6 +551,7 @@ function plural(n, one, few, many) { const m10 = n % 10, m100 = n % 100; return 
 function notes() {
   const out = [], sn = S?.snapshot;
   if (!S?.login && (sn?.targets || []).some((t) => t.note)) out.push(h("div", { class: "note" }, "Войдите с учётной записью AD, чтобы проверять Jira, Confluence и SVN", h("button", { type: "button", text: "Войти", onclick: () => toApp("open:settings") })));
+  if (!S?.paused && sn?.world_warning) out.push(h("div", { class: "note advice", text: `Мир: ${sn.world_warning}` }));
   if (sn?.lite) out.push(h("div", { class: "note", text: `${sn.lite[0].toUpperCase()}${sn.lite.slice(1)} — проверяю без скачивания` }));
   // совет по известной причине (v0.7) — что сделать самому до обращения в поддержку
   if (!S?.paused && outage()) out.push(h("div", { class: "note advice", text: "Звонить в поддержку не нужно — админы знают и чинят." }));
@@ -536,7 +584,9 @@ function header() {
   const VIEWS = [["route", "маршрут", "vRoute"], ["dash", "приборная панель", "vDash"], ["strip", "лента часа", "vStrip"]];
   const vi = Math.max(0, VIEWS.findIndex(([k]) => k === view));
   const viewBtn = h("button", { class: "ib", type: "button", "aria-label": `Вид меню: ${VIEWS[vi][1]}`, title: `Вид: ${VIEWS[vi][1]} — нажмите, чтобы сменить`, onclick: async () => { const next = VIEWS[(vi + 1) % VIEWS.length][0]; S.prefs.view = next; render(); await api("/api/prefs", { method: "POST", body: JSON.stringify({ view: next }) }); } }, icon(VIEWS[vi][2]));
-  $("#hd").replaceChildren(...[h("b", { text: "Domini VPN" }), S?.city ? h("span", { text: `· ${S.city} ·` }) : h("span", { text: "·" }), ver, beta ? h("span", { class: "beta", text: "бета" }) : null, h("span", { class: "sp" }), when, viewBtn, themeBtn].filter(Boolean));
+  const fl = flagSvg(S?.country_code);
+  const cityNode = S?.city ? h("span", { style: "display:inline-flex;align-items:center;gap:4px" }, ...["·", fl, S.city, "·"].filter(Boolean)) : h("span", { text: "·" });
+  $("#hd").replaceChildren(...[h("b", { text: "Domini VPN" }), cityNode, ver, beta ? h("span", { class: "beta", text: "бета" }) : null, h("span", { class: "sp" }), when, viewBtn, themeBtn].filter(Boolean));
 }
 function pauseItems(m) {
   const set = async (body) => { await api("/api/pause", { method: "POST", body: JSON.stringify(body) }); closePop(); refresh(); };
