@@ -455,7 +455,12 @@ impl Monitor {
             let reachable = light_results.iter().any(|r| r.reachable);
             self.history.push_check(now, reachable);
             if reachable {
-                // Для Happ fake-ip TCP latency = 1-15 мс до локального TUN — берём реальную серверную/TTFB задержку!
+                // Для Happ fake-ip TCP latency = 0-15 мс до локального TUN — берём серверную задержку!
+                // Среди нескольких fake-ip целей берём минимум (ближайшее к чистому RTT канала без шума рендера Jira/Confluence).
+                let all_fake = light_results
+                    .iter()
+                    .filter(|r| r.reachable)
+                    .all(|r| r.fake_ip);
                 let eff_lat = |r: &&ProbeResult| -> Option<f64> {
                     if r.fake_ip {
                         r.server_ms.or(r.ttfb_ms)
@@ -463,7 +468,12 @@ impl Monitor {
                         r.latency_ms
                     }
                 };
-                if let Some(l) = light_results.iter().filter_map(eff_lat).reduce(f64::max) {
+                let picked = if all_fake {
+                    light_results.iter().filter_map(eff_lat).reduce(f64::min)
+                } else {
+                    light_results.iter().filter_map(eff_lat).reduce(f64::max)
+                };
+                if let Some(l) = picked {
                     push_capped(&mut self.latencies, l, SMOOTH_CHECKS);
                 }
             } else {

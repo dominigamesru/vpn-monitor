@@ -575,25 +575,50 @@ pub fn light_ping_why(url: &str, timeout: Duration) -> Result<f64, String> {
     Ok(ms(t.elapsed()))
 }
 
-/// `svn info` по HTTP: 3× PROPFIND Depth 0 по одному keep-alive соединению.
-/// 1-й прогревает TCP, медиана 2-го и 3-го даёт честный RTT метаданных SVN и скорость мелких операций (файлов/с).
+/// `svn info` по HTTP: сначала стандартный `OPTIONS` (прогревает keep-alive TCP и гарантированно распознаётся
+/// HTTP-сниффером Happ/Xray на `fake-ip` `1.2.3.4:80`, где `PROPFIND` в первом пакете не сниффится),
+/// затем 2× `PROPFIND Depth: 0` по тому же сокету (с фолбэком на `OPTIONS`, если прокси режет WebDAV).
 fn svn_info(
     url: &str,
     headers: &[(String, String)],
     timeout: Duration,
 ) -> (bool, Option<f64>, Option<f64>) {
     const BODY: &str = r#"<?xml version="1.0" encoding="utf-8"?><propfind xmlns="DAV:"><prop><resourcetype/><getlastmodified/></prop></propfind>"#;
+    let step_timeout = timeout.min(Duration::from_secs(6));
     let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(timeout))
-        .timeout_connect(Some(timeout.min(Duration::from_secs(10))))
+        .timeout_global(Some(step_timeout))
+        .timeout_connect(Some(step_timeout))
         .http_status_as_error(false)
         .max_redirects(0)
         .allow_non_standard_methods(true)
         .user_agent(crate::net::USER_AGENT)
         .build()
         .into();
-    let mut samples = Vec::with_capacity(3);
-    for _ in 0..3 {
+
+    // 1. Прогрев keep-alive сокета стандартным HTTP-методом OPTIONS (нужно и для SVN WebDAV, и для Xray SniffHTTP)
+    let mut opt_ok = false;
+    let mut opt_first_ms = None;
+    {
+        let mut b = ureq::http::Request::builder().method("OPTIONS").uri(url);
+        for (k, v) in headers {
+            b = b.header(k.as_str(), v.as_str());
+        }
+        if let Ok(req) = b.body(()) {
+            let t = Instant::now();
+            if let Ok(mut resp) = agent.run(req) {
+                let st = resp.status().as_u16();
+                let _ = resp.body_mut().read_to_string();
+                if (200..300).contains(&st) {
+                    opt_ok = true;
+                    opt_first_ms = Some(ms(t.elapsed()));
+                }
+            }
+        }
+    }
+
+    // 2. 2× PROPFIND Depth: 0 по уже прогретому keep-alive соединению
+    let mut samples = Vec::with_capacity(2);
+    for _ in 0..2 {
         let mut b = ureq::http::Request::builder()
             .method("PROPFIND")
             .uri(url)
@@ -603,26 +628,48 @@ fn svn_info(
             b = b.header(k.as_str(), v.as_str());
         }
         let Ok(req) = b.body(BODY) else {
-            return (false, None, None);
+            break;
         };
         let t = Instant::now();
         match agent.run(req) {
             Ok(mut resp) => {
                 let st = resp.status().as_u16();
-                let _ = resp.body_mut().read_to_string(); // дочитываем для переиспользования keep-alive сокета
+                let _ = resp.body_mut().read_to_string();
                 if st != 207 {
-                    return (false, Some(ms(t.elapsed())), None);
+                    break;
                 }
                 samples.push(ms(t.elapsed()));
             }
-            Err(_) => return (false, None, None),
+            Err(_) => break,
         }
     }
-    // Берём прогретые 2-й и 3-й запросы (без TCP handshake), если оба прошли
-    let warm = if samples.len() >= 3 {
-        (samples[1] + samples[2]) / 2.0
+
+    // Фолбэк: если OPTIONS прошёл, а PROPFIND был отброшен прокси — домеряем 2× OPTIONS по keep-alive
+    if samples.is_empty() && opt_ok {
+        for _ in 0..2 {
+            let mut b = ureq::http::Request::builder().method("OPTIONS").uri(url);
+            for (k, v) in headers {
+                b = b.header(k.as_str(), v.as_str());
+            }
+            if let Ok(req) = b.body(()) {
+                let t = Instant::now();
+                if let Ok(mut resp) = agent.run(req) {
+                    let st = resp.status().as_u16();
+                    let _ = resp.body_mut().read_to_string();
+                    if (200..300).contains(&st) {
+                        samples.push(ms(t.elapsed()));
+                    }
+                }
+            }
+        }
+    }
+
+    let warm = if !samples.is_empty() {
+        samples.iter().sum::<f64>() / samples.len() as f64
+    } else if let Some(first) = opt_first_ms {
+        first
     } else {
-        samples[0]
+        return (false, None, None);
     };
     let fps = (warm > 0.5).then(|| (1000.0 / warm * 10.0).round() / 10.0);
     (true, Some(warm), fps)
