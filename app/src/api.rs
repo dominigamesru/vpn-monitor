@@ -492,6 +492,12 @@ fn handle(
                 sh.prefs.channel = ch.into();
                 info!("api", "канал обновлений: {ch}");
             }
+            if let Some(tone) = v["tone"]
+                .as_str()
+                .filter(|x| vpn_monitor::prefs::TONES.contains(x))
+            {
+                sh.prefs.tone = tone.into();
+            }
             for (k, slot) in [
                 ("vpn", 0),
                 ("auth", 1),

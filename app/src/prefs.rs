@@ -13,6 +13,9 @@ fn d_channel() -> String {
 fn d_true() -> bool {
     true
 }
+fn d_tone() -> String {
+    "ny".into()
+}
 fn d_world_role() -> String {
     "world".into()
 }
@@ -270,6 +273,9 @@ pub struct Prefs {
     /// 0.11.2: предложения от AI-агента (парно к `vpn_probe_host`), ждущие утверждения/имени в UI.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pending_targets: Vec<PendingTarget>,
+    /// Тон статусных фраз и микро-анимаций: `ny` (предновогодний, по умолчанию), `fun` (с юмором), `strict` (деловой).
+    #[serde(default = "d_tone")]
+    pub tone: String,
 }
 
 impl Default for Prefs {
@@ -290,6 +296,7 @@ impl Default for Prefs {
             geo_cache: Default::default(),
             custom_targets: Vec::new(),
             pending_targets: Vec::new(),
+            tone: d_tone(),
         }
     }
 }
@@ -301,6 +308,7 @@ pub const THEMES: &[&str] = &["", "light", "dark"];
 /// Темы окна: `auto` — как в системе (пустая строка занята смыслом «как у меню»).
 pub const WINDOW_THEMES: &[&str] = &["auto", "light", "dark"];
 pub const CHANNELS: &[&str] = &["latest", "beta"];
+pub const TONES: &[&str] = &["ny", "fun", "strict"];
 
 fn path(dir: &Path) -> PathBuf {
     dir.join("user.json")

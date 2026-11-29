@@ -361,6 +361,9 @@ pre.log { background: var(--surface-2); border-radius: 10px; padding: 12px; over
         <h2>Меню у иконки</h2>
         <p class="sub">Что показывать по клику на иконку в трее.</p>
         <div class="choice" id="viewChoice"></div>
+        <h2 style="margin-top:18px">Тон фраз и анимация</h2>
+        <p class="sub">Для статуса в трее и окне. В отчётах и заявках Jira — всегда строго деловой текст.</p>
+        <div class="choice" id="toneChoice"></div>
         <h2 style="margin-top:18px">Уведомления</h2>
         <div class="opts" id="notifyOpts" style="margin-top:8px"></div>
         <div class="row" style="margin-top:10px"><button class="btn ghost sm" id="notifyTest" type="button">Показать тестовое уведомление</button><button class="btn ghost sm" type="button" data-open-notify>Настройки уведомлений Windows</button><span class="st" id="notifyTestRes"></span></div>
@@ -576,31 +579,112 @@ const clientName = () => S?.snapshot?.client?.name || "VPN";
 // адрес сервера — только для админов (лог, отчёт); сотруднику — название, версия и профиль (0.11.1)
 const clientFull = () => { const c = S?.snapshot?.client; return c ? [c.name, c.version ? `v${c.version}` : "", c.profile || ""].filter(Boolean).join(" · ") : "клиент VPN не определён"; };
 const officeT = () => (S?.snapshot?.targets || []).filter((x) => x.role === "light" || x.role === "speed" || x.role === "custom");
+const PHRASES = {
+  good: {
+    fun: ["Летит, отговорок нет", "Всё зелёное — пора коммитить", "VPN молодец, очередь за тобой"],
+    ny: ["Всё горит зелёным, как ёлка", "Трафик мчится на санях", "До офиса долетает быстрее мандаринов"],
+  },
+  svn_speed: {
+    fun: ["SVN ползёт — VPN держит за хвост", "Пока качается SVN, успеешь заварить чай", "VPN перешёл на шаг — переподключи"],
+    ny: ["SVN едет на оленях, VPN забыл покормить упряжку", "Файлы идут по сугробам — переподключи VPN", "Гигабайты приедут аккурат к курантам"],
+  },
+  vpn_lat: {
+    fun: ["VPN задумался о вечном", "Пакеты идут пешком через туннель", "VPN притормаживает — взбодри переподключением"],
+    ny: ["VPN застрял в предновогодней пробке", "Пакеты загляделись на гирлянды — переподключи", "Туннель припорошило снегом"],
+  },
+  vpn_off: {
+    fun: ["В офис без VPN не пустят — фейсконтроль", "VPN спит, а офис ждёт", "Забыл нажать заветную кнопку VPN"],
+    ny: ["Без VPN в офис не попасть — как без ёлки на праздник", "Сани без оленей: включи VPN", "Туннель на каникулах — включи его обратно"],
+  },
+  vpn_stall: {
+    fun: ["{vpn} делает вид, что работает", "Туннель на месте, но в нём глухая пробка", "{vpn} завис в дверях — перезапусти его"],
+    ny: ["{vpn} гирлянду включил, а ток не пускает", "Дымоход забит: {vpn} поднят, но офис не слышно", "Олени на месте, но не бегут — смени сервер"],
+  },
+  svn_slow: {
+    fun: ["VPN ни при чём — это сам SVN кряхтит", "Туннель чистый, просто SVN сегодня не выспался", "Сервер SVN переваривает чей-то гигабайтный коммит"],
+    ny: ["VPN летит, а SVN режет оливье", "Олени добежали, но склад SVN ещё разбирает подарки", "Сам SVN в предновогодней суете — VPN в порядке"],
+  },
+  svc_down: {
+    fun: ["{svc} — на перекуре, остальные на месте", "{svc} — отгул без спроса", "До {svc} не достучаться — остальное живо"],
+    ny: ["{svc} — за мандаринами, остальное работает", "{svc} — уже отмечает, остальные ещё трудятся", "На ёлке погасла лампочка: {svc}"],
+  },
+  auth: {
+    fun: ["Офис тебя не узнал — обнови пароль AD", "Старый пароль протух, нужен свежий", "Пароль AD сменился, а мы не в курсе"],
+    ny: ["Старый пароль остался в прошлом году — войди заново", "Фейсконтроль на корпоратив: обнови пароль AD", "Новый год — новый пароль AD"],
+  },
+  wifi: {
+    fun: ["Wi‑Fi еле держится — подойди к роутеру, не стесняйся", "Одна палка Wi‑Fi: VPN тут вообще ни при чём", "Роутер скучает где-то далеко"],
+    ny: ["Wi‑Fi замёрз в соседней комнате — подойди к роутеру", "Сигнал слабый, как батарейка в гирлянде — VPN не виноват", "Подойди к роутеру поближе, как к ёлке"],
+  },
+  inet_slow: {
+    fun: ["Интернет сегодня на диете — VPN не виноват", "Провайдер экономит мегабиты", "Твой интернет не спешит, VPN честно ждёт"],
+    ny: ["Провайдер уже ушёл на праздники — VPN в порядке", "Интернет тянет сани в горку — VPN не виноват", "Все качают «Иронию судьбы», канал просел"],
+  },
+  inet_lat: {
+    fun: ["Интернет отвечает вдумчиво — VPN ни при чём", "Провайдер взял театральную паузу", "Пакеты сначала думают, потом летят"],
+    ny: ["Интернет загадал желание и задумался", "Провайдер считает до двенадцати перед ответом", "Задержка у провайдера — предновогодний аншлаг"],
+  },
+  offline: {
+    fun: ["Интернета нет совсем — можно посмотреть в окно", "Сеть пропала. Время потрогать траву", "Тишина в эфире — ждём возвращения интернета"],
+    ny: ["Интернет ушёл на каникулы без предупреждения", "Связь замело — ждём, пока откопают", "Офлайн-режим: самое время съесть мандаринку"],
+  },
+  captive: {
+    fun: ["Wi‑Fi хочет познакомиться — открой браузер", "Сначала нажми «Я согласен» в браузере, потом офис", "Кафешный Wi‑Fi держит дверь — впусти себя в браузере"],
+    ny: ["Гостиничный Wi‑Fi просит пропуск — открой браузер", "Сначала отметься на входе в браузере, потом поехали", "Wi‑Fi ждёт пароль от праздника в браузере"],
+  },
+  waking: {
+    fun: ["Просыпаемся вместе с Wi‑Fi…", "Бужу туннель, секунду…", "Компьютер проснулся, сеть ещё потягивается…"],
+    ny: ["Бужу оленей после зимней спячки…", "Прогреваю сани после сна…", "Стряхиваю снег с туннеля…"],
+  },
+  paused: {
+    fun: ["Притих, не мешаю", "Режим тишины: работай спокойно", "На паузе — позови, когда вернусь"],
+    ny: ["На паузе, как гирлянда днём", "Отдыхаю под ёлкой до конца паузы", "Тихий час до указанного времени"],
+  },
+  checking: {
+    fun: ["Стучусь в офис…", "Щупаю туннель…"],
+    ny: ["Проверяю дорогу для саней…", "Считаю огоньки в офисе…"],
+  },
+  idle: {
+    fun: ["Ещё не заглядывал", "Только проснулся"],
+    ny: ["Ещё не выезжали", "Только включили гирлянду"],
+  },
+};
+const phrasePick = {};
+function pickPhrase(key, strictText, vars = {}) {
+  const tone = S?.prefs?.tone || "ny";
+  if (tone === "strict" || !PHRASES[key]) return strictText;
+  const p = PHRASES[key];
+  const pool = tone === "ny" ? [...p.ny, ...p.fun] : p.fun;
+  if (!pool.length) return strictText;
+  const ck = `${tone}:${key}:${S?.snapshot?.at || 0}`;
+  if (phrasePick[ck] == null) phrasePick[ck] = Math.floor(Math.random() * pool.length);
+  return pool[phrasePick[ck]].replace(/\{(\w+)\}/g, (_, k) => vars[k] ?? "");
+}
 function verdict() {
   const sn = S?.snapshot, r = R(), th = TH();
-  if (S?.paused) return { st: "idle", idx: "II", title: `Проверки на паузе до ${hhmm(S.prefs.pause_until_ms)}`, sub: "«Проверить» — разовая проверка" };
-  if (!sn) return { st: "idle", idx: "…", title: S?.checking ? "Проверяю…" : "Ещё не проверяли", sub: "" };
-  if (sn.waking) return { st: "idle", idx: "…", title: "Проверяю после сна…", sub: "Сеть и VPN поднимаются — пара минут" };
-  if (sn.badge === "offline") return { st: "idle", idx: "×", title: "Нет интернета", sub: "VPN проверим, когда сеть вернётся" };
-  if (sn.badge === "captive") return { st: "idle", idx: "?", title: "Wi‑Fi требует входа", sub: "Откройте браузер — сеть просит войти на своей странице" };
+  if (S?.paused) return { st: "idle", idx: "II", title: `${pickPhrase("paused", "Проверки на паузе")} (до ${hhmm(S.prefs.pause_until_ms)})`, sub: "«Проверить» — разовая проверка" };
+  if (!sn) return { st: "idle", idx: "…", title: S?.checking ? pickPhrase("checking", "Проверяю…") : pickPhrase("idle", "Ещё не проверяли"), sub: "" };
+  if (sn.waking) return { st: "idle", idx: "…", title: pickPhrase("waking", "Проверяю после сна…"), sub: "Сеть и VPN поднимаются — пара минут" };
+  if (sn.badge === "offline") return { st: "idle", idx: "×", title: pickPhrase("offline", "Нет интернета"), sub: "VPN проверим, когда сеть вернётся" };
+  if (sn.badge === "captive") return { st: "idle", idx: "?", title: pickPhrase("captive", "Wi‑Fi требует входа"), sub: "Откройте браузер — сеть просит войти на своей странице" };
   const st = { green: "good", yellow: "warn", red: "bad" }[sn.color] || "idle";
   const idx = sn.score != null ? String(sn.score) : "!";
-  if (!r) return { st, idx, title: st === "good" ? "Можно работать" : "Работать тяжело", sub: sn.explain || "" };
+  if (!r) return { st, idx, title: st === "good" ? pickPhrase("good", "Можно работать") : "Работать тяжело", sub: sn.explain || "" };
   const worldDown = (sn.targets || []).filter((t) => t.role === "world" && !t.ok).map((t) => t.name);
   const down = officeT().filter((t) => !t.ok && !(r.auth_failed || []).includes(t.name)).map((t) => t.name);
   let title, sub;
-  if (r.cause === "inet" && r.why === "lat") { title = "Интернет отвечает с задержкой"; sub = `${msf(r.inet_ms.value)} до интернета — VPN и офис медленные из‑за этого. VPN не виноват.`; }
-  else if (r.cause === "inet" && r.why === "wifi") { const n = sn.net || {}; title = "Слабый Wi‑Fi — VPN не виноват"; sub = `Сигнал ${n.signal ?? "—"}%${n.band ? " на " + n.band : ""}. Подойдите к роутеру${n.band === "2,4 ГГц" ? " или переключитесь на 5 ГГц" : ""}.`; }
-  else if (r.cause === "inet") { title = "Медленный интернет"; sub = `${mbps(r.inet.value)} — SVN упирается в него. VPN в порядке.`; }
-  else if (r.cause === "vpn" && r.why === "off") { title = "VPN выключен"; sub = `Включите ${clientName()} — Confluence, Jira и SVN без него недоступны.`; }
+  if (r.cause === "inet" && r.why === "lat") { title = pickPhrase("inet_lat", "Интернет отвечает с задержкой"); sub = `${msf(r.inet_ms.value)} до интернета — VPN и офис медленные из‑за этого. VPN не виноват.`; }
+  else if (r.cause === "inet" && r.why === "wifi") { const n = sn.net || {}; title = pickPhrase("wifi", "Слабый Wi‑Fi — VPN не виноват"); sub = `Сигнал ${n.signal ?? "—"}%${n.band ? " на " + n.band : ""}. Подойдите к роутеру${n.band === "2,4 ГГц" ? " или переключитесь на 5 ГГц" : ""}.`; }
+  else if (r.cause === "inet") { title = pickPhrase("inet_slow", "Медленный интернет"); sub = `${mbps(r.inet.value)} — SVN упирается в него. VPN в порядке.`; }
+  else if (r.cause === "vpn" && r.why === "off") { title = pickPhrase("vpn_off", "VPN выключен"); sub = `Включите ${clientName()} — Confluence, Jira и SVN без него недоступны.`; }
   // 0.9.7: туннель поднят, а офис молчит — переподключить или сменить сервер, а не «включить»
-  else if (r.cause === "vpn" && r.why === "stall") { title = `${clientName()} включён, но не пропускает трафик`; sub = "Офис не отвечает через туннель. Обычно проходит за минуту; если нет — переподключите VPN или выберите другой сервер."; }
-  else if (r.cause === "vpn" && r.why === "lat") { title = "VPN медленный"; sub = `Задержка до офиса ${msf(r.vpn.value)} (норма до ${msf(th.vpn_good_ms)}). Переподключите ${clientName()}.`; }
-  else if (r.cause === "vpn" && r.why === "speed") { title = "SVN качает медленно"; sub = `${mbps(r.svn.value)} при интернете ${mbps(r.inet.value)} — скорость режет VPN. Переподключите ${clientName()}.`; }
-  else if (r.cause === "office" && r.why === "svn_slow") { title = "Сервер SVN отвечает медленно"; sub = `SVN ${mbps(r.svn.value)} при быстром туннеле VPN — проблема на стороне сервера SVN.`; }
-  else if (r.cause === "office" && r.why === "auth") { title = "Пароль AD не подошёл"; sub = `${list(r.auth_failed)} не приняли вход. Войдите заново.`; }
-  else if (r.cause === "office") { const bad = r.services.filter((x) => x.st !== "good").map((x) => x.name); title = `${list(bad)} ${bad.length > 1 ? "не отвечают" : "не отвечает"}`; sub = "Остальное работает."; }
-  else { title = "Можно работать"; sub = r.svn.value != null ? `SVN ${mbps(r.svn.value)} · VPN ${msf(r.vpn.value)}` : `VPN ${msf(r.vpn.value)}`; if (sn.world_warning) sub = `Офис работает, но ${sn.world_warning}`; else if (worldDown.length) sub = `Офис работает, ${list(worldDown)} — ${worldDown.length > 1 ? "не открываются" : "не открывается"}`; }
+  else if (r.cause === "vpn" && r.why === "stall") { title = pickPhrase("vpn_stall", `${clientName()} включён, но не пропускает трафик`, { vpn: clientName() }); sub = "Офис не отвечает через туннель. Обычно проходит за минуту; если нет — переподключите VPN или выберите другой сервер."; }
+  else if (r.cause === "vpn" && r.why === "lat") { title = pickPhrase("vpn_lat", "VPN медленный"); sub = `Задержка до офиса ${msf(r.vpn.value)} (норма до ${msf(th.vpn_good_ms)}). Переподключите ${clientName()}.`; }
+  else if (r.cause === "vpn" && r.why === "speed") { title = pickPhrase("svn_speed", "SVN качает медленно"); sub = `${mbps(r.svn.value)} при интернете ${mbps(r.inet.value)} — скорость режет VPN. Переподключите ${clientName()}.`; }
+  else if (r.cause === "office" && r.why === "svn_slow") { title = pickPhrase("svn_slow", "Сервер SVN отвечает медленно"); sub = `SVN ${mbps(r.svn.value)} при быстром туннеле VPN — проблема на стороне сервера SVN.`; }
+  else if (r.cause === "office" && r.why === "auth") { title = pickPhrase("auth", "Пароль AD не подошёл"); sub = `${list(r.auth_failed)} не приняли вход. Войдите заново.`; }
+  else if (r.cause === "office") { const bad = r.services.filter((x) => x.st !== "good").map((x) => x.name); title = pickPhrase("svc_down", `${list(bad)} ${bad.length > 1 ? "не отвечают" : "не отвечает"}`, { svc: list(bad) }); sub = "Остальное работает."; }
+  else { title = pickPhrase("good", "Можно работать"); sub = r.svn.value != null ? `SVN ${mbps(r.svn.value)} · VPN ${msf(r.vpn.value)}` : `VPN ${msf(r.vpn.value)}`; if (sn.world_warning) sub = `Офис работает, но ${sn.world_warning}`; else if (worldDown.length) sub = `Офис работает, ${list(worldDown)} — ${worldDown.length > 1 ? "не открываются" : "не открывается"}`; }
   if (down.length && r.cause !== "office" && r.why !== "off" && r.why !== "stall") sub += ` ${list(down)} ${down.length > 1 ? "не отвечают" : "не отвечает"}.`;
   return { st, idx, title, sub };
 }
@@ -1039,6 +1123,9 @@ function renderConn() {
   const views = { route: "Маршрут", dash: "Приборная панель", strip: "Лента часа" };
   const curView = S.prefs.view === "gauge" || S.prefs.view === "panel" ? "dash" : S.prefs.view;
   $("#viewChoice").replaceChildren(...Object.entries(views).map(([k, n]) => { const b = el("button", { type: "button", "aria-pressed": String(curView === k), text: n }); b.addEventListener("click", async () => { await api("/api/prefs", { method: "POST", body: JSON.stringify({ view: k }) }); poll(true); }); return b; }));
+  const tones = { ny: "Новогодний", fun: "С юмором", strict: "Обычный" };
+  const curTone = S.prefs.tone || "ny";
+  $("#toneChoice").replaceChildren(...Object.entries(tones).map(([k, n]) => { const b = el("button", { type: "button", "aria-pressed": String(curTone === k), text: n }); b.addEventListener("click", async () => { await api("/api/prefs", { method: "POST", body: JSON.stringify({ tone: k }) }); poll(true); }); return b; }));
   const chans = { latest: "Стабильный", beta: "Бета" };
   $("#channelChoice").replaceChildren(...Object.entries(chans).map(([k, n]) => { const b = el("button", { type: "button", "aria-pressed": String(S.prefs.channel === k), text: n }); b.addEventListener("click", async () => { await api("/api/prefs", { method: "POST", body: JSON.stringify({ channel: k }) }); poll(true); }); return b; }));
   const nopts = [["vpn", "VPN в офис или в мир упал и вернулся"], ["auth", "Пароль AD не подошёл"], ["update", "Обновлено до новой версии"], ["slow", "VPN медленнее обычного"], ["tickets", "Запрос в поддержку сменил статус"]];

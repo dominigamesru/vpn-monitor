@@ -129,8 +129,35 @@ svg.branchline path { fill: none; stroke-width: 2; }
 .user { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; background: none; border: 0; padding: 6px 8px; margin-left: -8px; border-radius: 8px; max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .user:hover { background: var(--bg-2); }
 .ft .sp { flex: 1; }
-/* строка уведомлений — над разделителем, место под неё есть всегда: текст появляется, ничего не сдвигается */
-.toast { font-size: 11.5px; line-height: 16px; height: 16px; color: var(--muted); padding: 8px 16px 4px; box-sizing: content-box; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* строка уведомлений + новогодняя микро-сценка справа над разделителем */
+.toastbar { display: flex; align-items: flex-end; gap: 8px; padding: 4px 12px 2px 16px; min-height: 28px; }
+.toast { flex: 1; min-width: 0; font-size: 11.5px; line-height: 16px; min-height: 16px; color: var(--muted); padding: 4px 0 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ny-dock { width: 140px; height: 42px; flex: none; cursor: pointer; border-radius: 8px; overflow: hidden; display: grid; place-items: center; }
+.ny-dock:hover { background: color-mix(in srgb, var(--ink) 4%, transparent); }
+.ny-dock svg { display: block; width: 140px; height: 42px; overflow: visible; }
+@keyframes ny-ride { 0% { transform: translateX(18px); } 50% { transform: translateX(-14px); } 100% { transform: translateX(18px); } }
+@keyframes ny-hop { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-2.2px); } }
+@keyframes ny-walk { 0% { transform: translateX(-18px); } 50% { transform: translateX(18px); } 100% { transform: translateX(-18px); } }
+@keyframes ny-bob { 0%, 100% { transform: translateY(0) rotate(-1.5deg); } 50% { transform: translateY(-1.8px) rotate(1.5deg); } }
+@keyframes ny-wrench { 0%, 100% { transform: rotate(-18deg); } 50% { transform: rotate(22deg); } }
+@keyframes ny-spark { 0%, 100% { opacity: 0; transform: scale(.6); } 50% { opacity: 1; transform: scale(1.15); } }
+@keyframes ny-flicker { 0%, 40%, 60%, 100% { opacity: .25; } 50% { opacity: 1; } }
+@keyframes ny-snow { 0% { transform: translate(0, -4px); opacity: 0; } 20% { opacity: .9; } 85% { opacity: .8; } 100% { transform: translate(-10px, 34px); opacity: 0; } }
+@keyframes ny-wind { 0%, 100% { transform: rotate(0deg); } 50% { transform: rotate(-10deg); } }
+@keyframes ny-zzz { 0% { transform: translate(0, 0) scale(.8); opacity: 0; } 30% { opacity: .9; } 100% { transform: translate(8px, -14px) scale(1.1); opacity: 0; } }
+.ny-ride { animation: ny-ride 7s ease-in-out infinite; }
+.ny-hop { animation: ny-hop .55s ease-in-out infinite; }
+.ny-walk { animation: ny-walk 8s ease-in-out infinite; }
+.ny-bob { animation: ny-bob .7s ease-in-out infinite; transform-box: fill-box; transform-origin: center bottom; }
+.ny-wrench { animation: ny-wrench .7s ease-in-out infinite; transform-box: fill-box; transform-origin: 20% 80%; }
+.ny-spark { animation: ny-spark .7s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+.ny-flicker { animation: ny-flicker 1.3s ease-in-out infinite; }
+.ny-snow { animation: ny-snow 2.6s linear infinite; }
+.ny-snow2 { animation: ny-snow 2.1s linear .8s infinite; }
+.ny-snow3 { animation: ny-snow 3.0s linear 1.4s infinite; }
+.ny-wind { animation: ny-wind 1.6s ease-in-out infinite; transform-box: fill-box; transform-origin: center bottom; }
+.ny-zzz { animation: ny-zzz 2.4s ease-out infinite; }
+.ny-zzz2 { animation: ny-zzz 2.4s ease-out 1.1s infinite; }
 
 /* панель «Пауза» — поверх содержимого над нижней строкой: окно не меняет высоту, ничего не прыгает */
 .scrim { position: fixed; inset: 0; background: rgba(13,19,27,.28); }
@@ -188,7 +215,7 @@ svg.branchline path { fill: none; stroke-width: 2; }
 <div id="root"></div>
 <div id="scrim" class="scrim" hidden></div>
 <div id="pop" class="pop" hidden role="dialog" aria-modal="true"></div>
-<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<div class="toastbar"><div class="toast" id="toast" role="status" aria-live="polite"></div><div class="ny-dock" id="nyDock" hidden></div></div>
 <div class="bottom"><div class="ft" id="ft"></div></div>
 <script>
 // Отдельным скриптом и первым: ловит и ошибки разбора основного скрипта (их не поймать изнутри него).
@@ -332,34 +359,241 @@ const clientName = () => S?.snapshot?.client?.name || "VPN";
 const clientFull = () => { const c = S?.snapshot?.client; return c ? [c.name, c.version ? `v${c.version}` : "", c.profile || ""].filter(Boolean).join(" · ") : "клиент VPN не определён"; };
 
 // ---------- состояние: вывод ----------
+const PHRASES = {
+  good: {
+    fun: ["Летит, отговорок нет", "Всё зелёное — пора коммитить", "VPN молодец, очередь за тобой"],
+    ny: ["Всё горит зелёным, как ёлка", "Трафик мчится на санях", "До офиса долетает быстрее мандаринов"],
+  },
+  svn_speed: {
+    fun: ["SVN ползёт — VPN держит за хвост", "Пока качается SVN, успеешь заварить чай", "VPN перешёл на шаг — переподключи"],
+    ny: ["SVN едет на оленях, VPN забыл покормить упряжку", "Файлы идут по сугробам — переподключи VPN", "Гигабайты приедут аккурат к курантам"],
+  },
+  vpn_lat: {
+    fun: ["VPN задумался о вечном", "Пакеты идут пешком через туннель", "VPN притормаживает — взбодри переподключением"],
+    ny: ["VPN застрял в предновогодней пробке", "Пакеты загляделись на гирлянды — переподключи", "Туннель припорошило снегом"],
+  },
+  vpn_off: {
+    fun: ["В офис без VPN не пустят — фейсконтроль", "VPN спит, а офис ждёт", "Забыл нажать заветную кнопку VPN"],
+    ny: ["Без VPN в офис не попасть — как без ёлки на праздник", "Сани без оленей: включи VPN", "Туннель на каникулах — включи его обратно"],
+  },
+  vpn_stall: {
+    fun: ["{vpn} делает вид, что работает", "Туннель на месте, но в нём глухая пробка", "{vpn} завис в дверях — перезапусти его"],
+    ny: ["{vpn} гирлянду включил, а ток не пускает", "Дымоход забит: {vpn} поднят, но офис не слышно", "Олени на месте, но не бегут — смени сервер"],
+  },
+  svn_slow: {
+    fun: ["VPN ни при чём — это сам SVN кряхтит", "Туннель чистый, просто SVN сегодня не выспался", "Сервер SVN переваривает чей-то гигабайтный коммит"],
+    ny: ["VPN летит, а SVN режет оливье", "Олени добежали, но склад SVN ещё разбирает подарки", "Сам SVN в предновогодней суете — VPN в порядке"],
+  },
+  svc_down: {
+    fun: ["{svc} — на перекуре, остальные на месте", "{svc} — отгул без спроса", "До {svc} не достучаться — остальное живо"],
+    ny: ["{svc} — за мандаринами, остальное работает", "{svc} — уже отмечает, остальные ещё трудятся", "На ёлке погасла лампочка: {svc}"],
+  },
+  auth: {
+    fun: ["Офис тебя не узнал — обнови пароль AD", "Старый пароль протух, нужен свежий", "Пароль AD сменился, а мы не в курсе"],
+    ny: ["Старый пароль остался в прошлом году — войди заново", "Фейсконтроль на корпоратив: обнови пароль AD", "Новый год — новый пароль AD"],
+  },
+  wifi: {
+    fun: ["Wi‑Fi еле держится — подойди к роутеру, не стесняйся", "Одна палка Wi‑Fi: VPN тут вообще ни при чём", "Роутер скучает где-то далеко"],
+    ny: ["Wi‑Fi замёрз в соседней комнате — подойди к роутеру", "Сигнал слабый, как батарейка в гирлянде — VPN не виноват", "Подойди к роутеру поближе, как к ёлке"],
+  },
+  inet_slow: {
+    fun: ["Интернет сегодня на диете — VPN не виноват", "Провайдер экономит мегабиты", "Твой интернет не спешит, VPN честно ждёт"],
+    ny: ["Провайдер уже ушёл на праздники — VPN в порядке", "Интернет тянет сани в горку — VPN не виноват", "Все качают «Иронию судьбы», канал просел"],
+  },
+  inet_lat: {
+    fun: ["Интернет отвечает вдумчиво — VPN ни при чём", "Провайдер взял театральную паузу", "Пакеты сначала думают, потом летят"],
+    ny: ["Интернет загадал желание и задумался", "Провайдер считает до двенадцати перед ответом", "Задержка у провайдера — предновогодний аншлаг"],
+  },
+  offline: {
+    fun: ["Интернета нет совсем — можно посмотреть в окно", "Сеть пропала. Время потрогать траву", "Тишина в эфире — ждём возвращения интернета"],
+    ny: ["Интернет ушёл на каникулы без предупреждения", "Связь замело — ждём, пока откопают", "Офлайн-режим: самое время съесть мандаринку"],
+  },
+  captive: {
+    fun: ["Wi‑Fi хочет познакомиться — открой браузер", "Сначала нажми «Я согласен» в браузере, потом офис", "Кафешный Wi‑Fi держит дверь — впусти себя в браузере"],
+    ny: ["Гостиничный Wi‑Fi просит пропуск — открой браузер", "Сначала отметься на входе в браузере, потом поехали", "Wi‑Fi ждёт пароль от праздника в браузере"],
+  },
+  waking: {
+    fun: ["Просыпаемся вместе с Wi‑Fi…", "Бужу туннель, секунду…", "Компьютер проснулся, сеть ещё потягивается…"],
+    ny: ["Бужу оленей после зимней спячки…", "Прогреваю сани после сна…", "Стряхиваю снег с туннеля…"],
+  },
+  paused: {
+    fun: ["Притих, не мешаю", "Режим тишины: работай спокойно", "На паузе — позови, когда вернусь"],
+    ny: ["На паузе, как гирлянда днём", "Отдыхаю под ёлкой до конца паузы", "Тихий час до указанного времени"],
+  },
+  checking: {
+    fun: ["Стучусь в офис…", "Щупаю туннель…"],
+    ny: ["Проверяю дорогу для саней…", "Считаю огоньки в офисе…"],
+  },
+  idle: {
+    fun: ["Ещё не заглядывал", "Только проснулся"],
+    ny: ["Ещё не выезжали", "Только включили гирлянду"],
+  },
+};
+const phrasePick = {};
+let phraseNonce = 0;
+function pickPhrase(key, strictText, vars = {}) {
+  const tone = S?.prefs?.tone || "ny";
+  if (tone === "strict" || !PHRASES[key]) return strictText;
+  const p = PHRASES[key];
+  const pool = tone === "ny" ? [...p.ny, ...p.fun] : p.fun;
+  if (!pool.length) return strictText;
+  const ck = `${tone}:${key}:${S?.snapshot?.at || 0}:${phraseNonce}`;
+  if (phrasePick[ck] == null) phrasePick[ck] = Math.floor(Math.random() * pool.length);
+  return pool[phrasePick[ck]].replace(/\{(\w+)\}/g, (_, k) => vars[k] ?? "");
+}
+
 function verdict() {
   const sn = S?.snapshot, r = R(), th = TH();
-  if (S?.paused) return { st: "idle", idx: "II", title: "Проверки на паузе", sub: `До ${hhmm(S.prefs.pause_until_ms)}. Нажмите ▶ внизу, чтобы продолжить.` };
-  if (!sn) return { st: "idle", idx: "…", title: S?.checking ? "Проверяю…" : "Ещё не проверяли", sub: "" };
-  if (sn.waking) return { st: "idle", idx: "…", title: "Проверяю после сна…", sub: "Сеть и VPN поднимаются — пара минут" };
-  if (sn.badge === "offline") return { st: "idle", idx: "×", title: "Нет интернета", sub: "VPN проверим, когда сеть вернётся" };
-  if (sn.badge === "captive") return { st: "idle", idx: "?", title: "Wi‑Fi требует входа", sub: "Откройте браузер — сеть просит войти на своей странице" };
+  if (S?.paused) return { st: "idle", idx: "II", scene: "sleep", title: pickPhrase("paused", "Проверки на паузе"), sub: `До ${hhmm(S.prefs.pause_until_ms)}. Нажмите ▶ внизу, чтобы продолжить.` };
+  if (!sn) return { st: "idle", idx: "…", scene: S?.checking ? "sleigh" : "sleep", title: S?.checking ? pickPhrase("checking", "Проверяю…") : pickPhrase("idle", "Ещё не проверяли"), sub: "" };
+  if (sn.waking) return { st: "idle", idx: "…", scene: "sleep", title: pickPhrase("waking", "Проверяю после сна…"), sub: "Сеть и VPN поднимаются — пара минут" };
+  if (sn.badge === "offline") return { st: "idle", idx: "×", scene: "storm", title: pickPhrase("offline", "Нет интернета"), sub: "VPN проверим, когда сеть вернётся" };
+  if (sn.badge === "captive") return { st: "idle", idx: "?", scene: "storm", title: pickPhrase("captive", "Wi‑Fi требует входа"), sub: "Откройте браузер — сеть просит войти на своей странице" };
   const st = { green: "good", yellow: "warn", red: "bad" }[sn.color] || "idle";
   const idx = sn.score != null ? String(sn.score) : "!";
-  if (!r) return { st, idx, title: st === "good" ? "Можно работать" : "Работать тяжело", sub: sn.explain || "" };
+  if (!r) return { st, idx, scene: st === "good" ? "sleigh" : "tree", title: st === "good" ? pickPhrase("good", "Можно работать") : "Работать тяжело", sub: sn.explain || "" };
   const down = office().filter((t) => !t.ok && !(r.auth_failed || []).includes(t.name)).map((t) => t.name);
   const world = (sn.targets || []).filter((t) => t.role === "world"), worldDown = world.filter((t) => !t.ok).map((t) => t.name);
-  let title, sub;
-  if (r.cause === "inet" && r.why === "lat") { title = "Интернет отвечает с задержкой"; sub = `${ms(r.inet_ms.value)} до интернета — VPN и офис медленные из‑за этого. VPN не виноват.`; }
-  else if (r.cause === "inet" && r.why === "wifi") { const n = NET() || {}; title = "Слабый Wi‑Fi — VPN не виноват"; sub = `Сигнал ${n.signal ?? "—"}%${n.band ? " на " + n.band : ""}. Подойдите к роутеру${n.band === "2,4 ГГц" ? " или переключитесь на 5 ГГц" : ""}.`; }
-  else if (r.cause === "inet") { title = "Медленный интернет"; sub = `${mbps(r.inet.value)} — SVN упирается в него. VPN в порядке.`; }
-  else if (r.cause === "vpn" && r.why === "off") { title = "VPN выключен"; sub = `Включите ${clientName()} — Confluence, Jira и SVN без него недоступны.`; }
+  let title, sub, scene = "sleigh";
+  if (r.cause === "inet" && r.why === "lat") { scene = "tree"; title = pickPhrase("inet_lat", "Интернет отвечает с задержкой"); sub = `${ms(r.inet_ms.value)} до интернета — VPN и офис медленные из‑за этого. VPN не виноват.`; }
+  else if (r.cause === "inet" && r.why === "wifi") { scene = "storm"; const n = NET() || {}; title = pickPhrase("wifi", "Слабый Wi‑Fi — VPN не виноват"); sub = `Сигнал ${n.signal ?? "—"}%${n.band ? " на " + n.band : ""}. Подойдите к роутеру${n.band === "2,4 ГГц" ? " или переключитесь на 5 ГГц" : ""}.`; }
+  else if (r.cause === "inet") { scene = "tree"; title = pickPhrase("inet_slow", "Медленный интернет"); sub = `${mbps(r.inet.value)} — SVN упирается в него. VPN в порядке.`; }
+  else if (r.cause === "vpn" && r.why === "off") { scene = "fix"; title = pickPhrase("vpn_off", "VPN выключен"); sub = `Включите ${clientName()} — Confluence, Jira и SVN без него недоступны.`; }
   // 0.9.7: туннель поднят, а офис молчит — переподключить или сменить сервер, а не «включить»
-  else if (r.cause === "vpn" && r.why === "stall") { title = `${clientName()} включён, но не пропускает трафик`; sub = "Офис не отвечает через туннель. Обычно проходит за минуту; если нет — переподключите VPN или выберите другой сервер."; }
-  else if (r.cause === "vpn" && r.why === "lat") { title = "VPN медленный"; sub = `Задержка до офиса ${ms(r.vpn.value)} (норма до ${ms(th.vpn_good_ms)}). Переподключите ${clientName()}.`; }
-  else if (r.cause === "vpn" && r.why === "speed") { title = "SVN качает медленно"; sub = `${mbps(r.svn.value)} при интернете ${mbps(r.inet.value)} — скорость режет VPN. Переподключите ${clientName()}.`; }
-  else if (r.cause === "office" && r.why === "svn_slow") { title = "Сервер SVN отвечает медленно"; sub = `SVN ${mbps(r.svn.value)} при быстром туннеле VPN — проблема на стороне сервера SVN.`; }
-  else if (r.cause === "office" && r.why === "auth") { title = "Пароль AD не подошёл"; sub = `${list(r.auth_failed)} не приняли вход. Войдите заново.`; }
-  else if (r.cause === "office") { const bad = r.services.filter((x) => x.st !== "good").map((x) => x.name); title = `${list(bad)} ${bad.length > 1 ? "не отвечают" : "не отвечает"}`; sub = "Остальное работает."; }
-  else { title = "Можно работать"; sub = r.svn.value != null ? `SVN ${mbps(r.svn.value)} · VPN ${ms(r.vpn.value)}` : `VPN ${ms(r.vpn.value)}`; if (sn.world_warning) sub = `Офис работает, но ${sn.world_warning}`; else if (worldDown.length) sub = `Офис работает, ${list(worldDown)} — ${worldDown.length > 1 ? "не открываются" : "не открывается"}`; }
+  else if (r.cause === "vpn" && r.why === "stall") { scene = "fix"; title = pickPhrase("vpn_stall", `${clientName()} включён, но не пропускает трафик`, { vpn: clientName() }); sub = "Офис не отвечает через туннель. Обычно проходит за минуту; если нет — переподключите VPN или выберите другой сервер."; }
+  else if (r.cause === "vpn" && r.why === "lat") { scene = "tree"; title = pickPhrase("vpn_lat", "VPN медленный"); sub = `Задержка до офиса ${ms(r.vpn.value)} (норма до ${ms(th.vpn_good_ms)}). Переподключите ${clientName()}.`; }
+  else if (r.cause === "vpn" && r.why === "speed") { scene = "tree"; title = pickPhrase("svn_speed", "SVN качает медленно"); sub = `${mbps(r.svn.value)} при интернете ${mbps(r.inet.value)} — скорость режет VPN. Переподключите ${clientName()}.`; }
+  else if (r.cause === "office" && r.why === "svn_slow") { scene = "bulb"; title = pickPhrase("svn_slow", "Сервер SVN отвечает медленно"); sub = `SVN ${mbps(r.svn.value)} при быстром туннеле VPN — проблема на стороне сервера SVN.`; }
+  else if (r.cause === "office" && r.why === "auth") { scene = "bulb"; title = pickPhrase("auth", "Пароль AD не подошёл"); sub = `${list(r.auth_failed)} не приняли вход. Войдите заново.`; }
+  else if (r.cause === "office") { scene = "bulb"; const bad = r.services.filter((x) => x.st !== "good").map((x) => x.name); title = pickPhrase("svc_down", `${list(bad)} ${bad.length > 1 ? "не отвечают" : "не отвечает"}`, { svc: list(bad) }); sub = "Остальное работает."; }
+  else { scene = sn.world_warning ? "tree" : "sleigh"; title = pickPhrase("good", "Можно работать"); sub = r.svn.value != null ? `SVN ${mbps(r.svn.value)} · VPN ${ms(r.vpn.value)}` : `VPN ${ms(r.vpn.value)}`; if (sn.world_warning) sub = `Офис работает, но ${sn.world_warning}`; else if (worldDown.length) sub = `Офис работает, ${list(worldDown)} — ${worldDown.length > 1 ? "не открываются" : "не открывается"}`; }
   if (down.length && r.cause !== "office" && r.why !== "off" && r.why !== "stall") sub += ` ${list(down)} ${down.length > 1 ? "не отвечают" : "не отвечает"}.`;
-  return { st, idx, title, sub };
+  return { st, idx, scene, title, sub };
 }
+
+// Новогодние микро-сценки (140×42 SVG) для каждого состояния — показываются при tone === "ny"
+function nySceneSvg(kind) {
+  const s = sv("svg", { viewBox: "0 0 140 42", "aria-hidden": "true" });
+  const snowGround = sv("path", { d: "M2 39 Q35 34 70 38 T138 37 L138 42 L2 42 Z", fill: "var(--bg-2)" });
+  s.append(snowGround);
+  const flake = (cx, cy, cls) => sv("circle", { cx, cy, r: 1.4, fill: "var(--accent)", opacity: ".55", class: cls });
+  const santa = (tx, ty, cls = "") => sv("g", { transform: `translate(${tx},${ty})`, class: cls },
+    sv("rect", { x: -4, y: 8, width: 8, height: 10, rx: 3, fill: "#d63b33" }), // шуба
+    sv("rect", { x: -4, y: 12, width: 8, height: 2, fill: "#1b2430" }), // ремень
+    sv("rect", { x: -1, y: 12, width: 2, height: 2, fill: "#f2c14e" }), // пряжка
+    sv("circle", { cx: 0, cy: 5, r: 3.4, fill: "#ffd7ba" }), // лицо
+    sv("path", { d: "M-3 5.5 Q0 11 3 5.5 Z", fill: "#ffffff" }), // борода
+    sv("path", { d: "M-3.5 3.5 L0 -2 L3.5 3.5 Z", fill: "#d63b33" }), // шапка
+    sv("rect", { x: -3.8, y: 2.6, width: 7.6, height: 1.6, rx: .8, fill: "#ffffff" }), // опушка
+    sv("circle", { cx: 1.2, cy: -2.2, r: 1.3, fill: "#ffffff" }), // помпон
+  );
+  const pine = (tx, ty, sc = 1, cls = "") => sv("g", { transform: `translate(${tx},${ty}) scale(${sc})`, class: cls },
+    sv("rect", { x: -1.5, y: 16, width: 3, height: 4, fill: "#7a4b2a" }),
+    sv("polygon", { points: "0,0 -8,10 8,10", fill: "#1f9d55" }),
+    sv("polygon", { points: "0,5 -9,16 9,16", fill: "#198447" }),
+    sv("circle", { cx: -2.5, cy: 9, r: 1.1, fill: "#f2c14e" }),
+    sv("circle", { cx: 3, cy: 13, r: 1.1, fill: "#e84a43" }),
+    sv("circle", { cx: 0, cy: 0, r: 1.3, fill: "#f2c14e" }),
+  );
+  if (kind === "sleigh") {
+    s.append(flake(24, 6, "ny-snow"), flake(72, 4, "ny-snow2"), flake(116, 7, "ny-snow3"));
+    const rig = sv("g", { class: "ny-ride" },
+      // сани + Дед Мороз + подарок
+      sv("g", { transform: "translate(52,14)", class: "ny-hop" },
+        sv("path", { d: "M-12 20 Q-16 20 -16 16 M-12 20 L16 20 Q21 20 22 16", stroke: "#d49a2a", "stroke-width": 1.8, fill: "none", "stroke-linecap": "round" }),
+        sv("path", { d: "M-10 17 L14 17 L16 10 L-8 10 Z", fill: "#c9332b" }),
+        sv("rect", { x: -9, y: 5, width: 7, height: 6, rx: 1, fill: "#2f5bea" }),
+        sv("rect", { x: -6, y: 5, width: 1.4, height: 6, fill: "#f2c14e" }),
+        santa(4, 0),
+      ),
+      // упряжь
+      sv("line", { x1: 68, y1: 27, x2: 88, y2: 26, stroke: "#d49a2a", "stroke-width": 1 }),
+      // олень
+      sv("g", { transform: "translate(95,18)", class: "ny-hop" },
+        sv("ellipse", { cx: 0, cy: 9, rx: 7, ry: 4, fill: "#9c6236" }),
+        sv("line", { x1: -4, y1: 12, x2: -6, y2: 18, stroke: "#7a4b2a", "stroke-width": 1.6, "stroke-linecap": "round" }),
+        sv("line", { x1: 4, y1: 12, x2: 7, y2: 17, stroke: "#7a4b2a", "stroke-width": 1.6, "stroke-linecap": "round" }),
+        sv("circle", { cx: 8, cy: 4, r: 3, fill: "#9c6236" }),
+        sv("circle", { cx: 11, cy: 4, r: 1.2, fill: "#e84a43" }), // красный нос
+        sv("path", { d: "M7 1 L6 -3 M6 -1 L4 -2 M9 1 L10 -3 M10 -1 L12 -2", stroke: "#694022", "stroke-width": 1.1, fill: "none", "stroke-linecap": "round" }),
+      ),
+    );
+    s.append(rig);
+  } else if (kind === "tree") {
+    s.append(flake(20, 5, "ny-snow"), flake(90, 4, "ny-snow2"));
+    const walker = sv("g", { class: "ny-walk" },
+      sv("g", { transform: "translate(68,18)", class: "ny-bob" },
+        santa(0, 0),
+        // ёлка на плече
+        sv("g", { transform: "translate(9,4) rotate(55)" }, pine(0, -10, 0.85)),
+      ),
+    );
+    s.append(walker);
+  } else if (kind === "fix") {
+    // сани на ремонте + Дед Мороз с гаечным ключом + искорки
+    s.append(
+      sv("g", { transform: "translate(46,18) rotate(-8)" },
+        sv("path", { d: "M-12 18 L16 18 Q21 18 22 14", stroke: "#d49a2a", "stroke-width": 1.8, fill: "none", "stroke-linecap": "round" }),
+        sv("path", { d: "M-10 15 L14 15 L16 8 L-8 8 Z", fill: "#c9332b" }),
+      ),
+      sv("g", { transform: "translate(84,18)" },
+        santa(0, 0),
+        sv("g", { class: "ny-wrench" },
+          sv("line", { x1: -4, y1: 11, x2: -14, y2: 5, stroke: "#8b9bb0", "stroke-width": 2.2, "stroke-linecap": "round" }),
+          sv("circle", { cx: -15, cy: 4, r: 2.2, fill: "none", stroke: "#8b9bb0", "stroke-width": 1.5 }),
+        ),
+      ),
+      sv("g", { class: "ny-spark", transform: "translate(66,26)" },
+        sv("path", { d: "M0 -4 L0 4 M-4 0 L4 0", stroke: "#f2c14e", "stroke-width": 1.4, "stroke-linecap": "round" }),
+      ),
+      pine(116, 17, 0.9),
+    );
+  } else if (kind === "bulb") {
+    // гирлянда с мигающей лампочкой + Дед Мороз чинит
+    s.append(
+      sv("path", { d: "M12 8 Q70 16 128 8", stroke: "#1f9d55", "stroke-width": 2, fill: "none" }),
+      sv("circle", { cx: 36, cy: 12, r: 3, fill: "#1f9d55" }),
+      sv("circle", { cx: 70, cy: 14, r: 3.3, fill: "#f2c14e", class: "ny-flicker" }),
+      sv("circle", { cx: 104, cy: 12, r: 3, fill: "#e84a43" }),
+      sv("g", { transform: "translate(70,19)", class: "ny-bob" }, santa(0, 0)),
+      pine(22, 18, 0.85),
+    );
+  } else if (kind === "storm") {
+    // метель + наклонённая ёлка + Дед Мороз с фонариком
+    s.append(
+      flake(30, 4, "ny-snow"), flake(64, 2, "ny-snow2"), flake(102, 5, "ny-snow3"), flake(126, 3, "ny-snow"),
+      pine(32, 17, 0.95, "ny-wind"),
+      sv("g", { transform: "translate(86,18)" },
+        santa(0, 0),
+        sv("polygon", { points: "4,11 22,5 22,17", fill: "#f2c14e", opacity: ".28" }),
+        sv("circle", { cx: 5, cy: 11, r: 1.6, fill: "#f2c14e" }),
+      ),
+    );
+  } else {
+    // sleep: Дед Мороз дремлет под ёлкой + плывущие z Z
+    const mkZ = (x, y, txt, cls) => { const t = sv("text", { x, y, fill: "var(--muted)", "font-size": 9, "font-weight": 700, class: cls }); t.textContent = txt; return t; };
+    s.append(
+      pine(42, 16, 1.0),
+      sv("g", { transform: "translate(76,20)" }, santa(0, 0)),
+      mkZ(84, 18, "z", "ny-zzz"),
+      mkZ(92, 13, "Z", "ny-zzz2"),
+    );
+  }
+  return s;
+}
+function renderNyDock() {
+  const dock = $("#nyDock"); if (!dock) return;
+  const tone = S?.prefs?.tone || "ny";
+  if (tone !== "ny") { dock.hidden = true; dock.replaceChildren(); return; }
+  const v = verdict();
+  dock.hidden = false;
+  if (dock.dataset.scene !== v.scene) {
+    dock.dataset.scene = v.scene;
+    dock.replaceChildren(nySceneSvg(v.scene));
+  }
+  dock.title = "Новогодний режим · нажмите для новой фразы (переключатель — в Настройках)";
+}
+$("#nyDock").addEventListener("click", () => { phraseNonce += 1; render(); });
 
 const svcOf = (name) => R()?.services?.find((x) => x.name === name);
 function svcChip(t) {
@@ -637,6 +871,7 @@ function render() {
   // 0.9.5: мир — всегда ветка: напрямую — от «Интернета», через VPN — от «VPN» (иначе цепочка «Офис → Мир» врёт)
   const rt = $("#root .route"); if (rt) { const wl = worldLink(R(), worldT()); rt.classList.toggle("branched", !!wl);
     if (wl) drawBranch(rt, rt.querySelector(`[data-k="${wl.direct ? "inet" : "vpn"}"] .pin`), rt.querySelector('[data-k="world"] .pin'), S?.paused || !R() ? "idle" : wl.st); }
+  renderNyDock();
   footer();
   fit();
 }
