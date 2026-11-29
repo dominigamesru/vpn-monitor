@@ -3,6 +3,9 @@
 Rust, один exe без рантаймов ([ADR 0001](adr/0001-rust.md)). Требования — [requirements.md](requirements.md), поставка —
 [ADR 0004](adr/0004-delivery-github-releases.md).
 
+## v0.11.2-beta.1
+- **История 30 дней, пользовательские сервисы и MCP v2** ([ADR 0012](adr/0012-local-mcp-server.md)): `metrics_30d.json` и период «30 дней» в UI/MCP; `custom_targets` и `pending_targets` в `user.json` (ручное добавление и утверждение предложений агента, без паролей AD, с SSRF-защитой); `vpn_probe_host`, `vpn_suggest_target`, `vpn_log`, `vpn_diagnostics(fresh?)`, `vpn_check(target?)`, MCP `prompts`, `vpn://environment.json`, `GET /llms.txt`.
+
 ## v0.11.1-beta.1
 - **Версия клиента VPN, история и отчёт:** определение версии клиента VPN (`vpn.rs`: `FileVersionInfo` / реестр `Uninstall`), поля `vv` и `ul` в `metrics.rs`, полоса «Клиент VPN» с отдельной палитрой в «Где было плохо» и колонка в «Когда было плохо» (`index.html`), отдача в `#now`, блок `environment` и сводка клиентов за 7 дней в отчётах (`api.rs`). Из релизов убран переходный `compat`-exe (ADR 0018).
 
