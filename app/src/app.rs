@@ -78,6 +78,9 @@ pub struct Shared {
     pub jobs: vpn_monitor::jobs::Jobs,
     /// 0.9.9: следующая проверка — по «Обновить» в «Подключении по сервисам»: не ответившим — уведомляющие джобы.
     pub watch_next: bool,
+    /// Диагностика безопасности ПК (антивирус, CFA, BitLocker, брандмауэр, обновления Windows), обновляется раз в 6 ч.
+    pub security: Option<vpn_monitor::security::SecurityReport>,
+    pub security_checking: bool,
 }
 
 pub type SharedRef = Arc<Mutex<Shared>>;
@@ -269,6 +272,8 @@ pub fn run(replace: bool, first_run: bool) {
         settings_rev: 0,
         office_keys,
         office_at: None,
+        security: None,
+        security_checking: false,
     }));
 
     let (cmd_tx, cmd_rx) = mpsc::channel::<Cmd>();
@@ -308,6 +313,7 @@ pub fn run(replace: bool, first_run: bool) {
         upd_rx,
         shared.clone(),
     );
+    spawn_security(shared.clone());
     let api_url = lock(&shared).api_url.clone();
 
     let mut ui: Option<Ui> = None;
@@ -565,6 +571,32 @@ pub fn run(replace: bool, first_run: bool) {
                 info!("tray", "==== выход ====");
             }
             _ => {}
+        }
+    });
+}
+
+/// Фоновая диагностика безопасности ПК: первый раз через 15 с после запуска (не тормозит старт), затем раз в 6 ч.
+fn spawn_security(shared: SharedRef) {
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(15));
+        loop {
+            {
+                let mut sh = lock(&shared);
+                if sh.security_checking {
+                    drop(sh);
+                    std::thread::sleep(Duration::from_secs(6 * 3600));
+                    continue;
+                }
+                sh.security_checking = true;
+            }
+            let rep = vpn_monitor::security::collect();
+            info!("security", "{}", rep.jira_line);
+            {
+                let mut sh = lock(&shared);
+                sh.security = Some(rep);
+                sh.security_checking = false;
+            }
+            std::thread::sleep(Duration::from_secs(6 * 3600));
         }
     });
 }

@@ -144,13 +144,35 @@ def state_json(key, now, view="route"):
             "baseline": {"latency_ms": 205, "speed_mbps": 12.6, "samples": 900, "client": "OpenVPN Connect / vpn.dominigames.com [DG_Rykov_Sergey_main]"}}
     ver = cargo_version()
     vpn_on = st["badge"] not in ("novpn", "offline", "captive")
+    sec_mock = {
+        "checked_at_ms": now - 120000,
+        "status": "good" if key == "ok" else "warn",
+        "code": "sec_ok" if key == "ok" else "sec_warn",
+        "title": "ПК защищён" if key == "ok" else "Защита требует внимания",
+        "subtitle": "Windows Defender, шифрование, брандмауэр и обновления в порядке" if key == "ok" else "выключена защита от вымогателей (CFA)",
+        "issues": [] if key == "ok" else ["выключена защита от вымогателей (CFA)"],
+        "blocks": [
+            {"id": "av", "title": "Антивирус и базы", "status": "good", "summary": "Windows Defender активен, базы актуальны", "details": [["Активный антивирус", "Windows Defender (включён)"], ["Версия баз Defender", "1.463.546.0 (4 ч назад)"], ["Последнее сканирование", "2 дн. назад"]]},
+            {"id": "ransomware", "title": "Защита от вымогателей", "status": "good" if key == "ok" else "warn", "summary": "Контролируемый доступ к папкам включён" if key == "ok" else "Защита от программ-вымогателей (CFA) выключена", "details": [["Режим CFA", "блокировка" if key == "ok" else "выключен"]], "action_label": None if key == "ok" else "Включить защиту папок", "action_target": None if key == "ok" else "cfa"},
+            {"id": "bitlocker", "title": "Шифрование дисков (BitLocker)", "status": "good", "summary": "Системный диск C: — зашифрован и защищён", "details": [["Диск C:", "зашифрован и защищён"]]},
+            {"id": "system", "title": "Сеть и обновления Windows", "status": "good", "summary": "Брандмауэр и обновления Windows в норме", "details": [["Брандмауэр Windows", "Домен: вкл · Частная: вкл · Общая: вкл"], ["Система", "Windows 11 Pro 24H2 (26100.2605)"], ["Обновления Windows", "8 дн. назад"]]},
+        ],
+        "av_products": [{"name": "Windows Defender", "vendor": "defender", "is_defender": True, "state": "enabled", "signatures_up_to_date": True, "raw_state": 397568}],
+        "ransomware_mode": "block" if key == "ok" else "off",
+        "bitlocker": [{"drive": "C:", "code": 1, "status": "good", "label": "зашифрован и защищён"}],
+        "firewall": {"domain": True, "private": True, "public": True, "third_party": []},
+        "updates": {"os_display": "Windows 11 Pro 24H2", "build": "26100", "ubr": 2605, "last_update_days": 8, "reboot_pending": False, "uac_enabled": True},
+        "jira_line": "Защита ПК: норма · Windows Defender (базы 4 ч назад), CFA: block, BitLocker C:: зашифрован и защищён, FW: вкл",
+    }
     return {"version": ver, "latest": ver, "checking": False, "thresholds": TH, "snapshot": snap,
             "login": "rykov_sergey", "city": "Lisbon", "country_code": "PT",
             "vpn_city": "Frankfurt" if vpn_on else None, "vpn_country_code": "DE" if vpn_on else None,
+            "security": sec_mock, "security_checking": False,
             "updated_ms": now - 5 * 3600000, "autostart": True,
             "intervals": {"green_sec": 180, "alert_sec": 60, "full_min": 30, "internet_min": 15, "update_min": 30},
             "prefs": {"view": view, "channel": "latest", "pause_until_ms": now + 47 * 60000 if paused else None,
                       "theme": "", "last_seen_version": "0.6.0",
+                      "security_tray_shield": False, "security_tray_block": False,
                       "notify": {"vpn": True, "auth": True, "update": True, "slow": False}},
             "services": [{"id": t["id"], "name": t["name"], "auth": t.get("auth"), "note": None, "ok": t["ok"],
                           "last_ok_ms": now - 60000 if t["ok"] else now - 3 * 3600000} for t in st["targets"] if t["role"] != "world"],
@@ -166,7 +188,7 @@ def frames(now):
     for view, name in (("route", "Маршрут"), ("dash", "Приборная панель"), ("strip", "Лента часа")):
         out.append(("Меню у иконки — виды", name, "flyout", 446, 0, "", {"state": state_json("slowsvn", now, view), "hour": hour}))
     for key, name, tab in (("ok", "Окно — «Сейчас», всё в порядке", "now"), ("slowsvn", "Окно — «Сейчас», SVN медленный", "now"),
-                           ("slowsvn", "Окно — «История»", "history"), ("ok", "Окно — «Настройки»", "settings")):
+                           ("slowsvn", "Окно — «История»", "history"), ("slowsvn", "Окно — «Защита»", "security"), ("ok", "Окно — «Настройки»", "settings")):
         out.append(("Окно в браузере", name, "index", 1100, 900, tab,
                     {"state": state_json(key, now), "hour": hour, "day": day, "week": week}))
     return out

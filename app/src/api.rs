@@ -501,6 +501,12 @@ fn handle(
             if let Some(ta) = v["taskbar_anim"].as_bool() {
                 sh.prefs.taskbar_anim = ta;
             }
+            if let Some(b) = v["security_tray_shield"].as_bool() {
+                sh.prefs.security_tray_shield = b;
+            }
+            if let Some(b) = v["security_tray_block"].as_bool() {
+                sh.prefs.security_tray_block = b;
+            }
             for (k, slot) in [
                 ("vpn", 0),
                 ("auth", 1),
@@ -579,6 +585,35 @@ fn handle(
             info!("anim", "тест сценки над таскбаром: {kind:?}");
             vpn_monitor::taskbar_anim::play(kind, true);
             json_resp(&json!({"ok": true}), 200)
+        }
+        (Method::Post, "/api/security/check") => {
+            let mut sh = lock(shared);
+            if sh.security_checking {
+                json_resp(&json!({"started": false, "checking": true}), 200)
+            } else {
+                sh.security_checking = true;
+                drop(sh);
+                let sh2 = shared.clone();
+                std::thread::spawn(move || {
+                    let rep = vpn_monitor::security::collect();
+                    info!("security", "по запросу: {}", rep.jira_line);
+                    let mut sh = lock(&sh2);
+                    sh.security = Some(rep);
+                    sh.security_checking = false;
+                });
+                json_resp(&json!({"started": true, "checking": true}), 200)
+            }
+        }
+        (Method::Post, "/api/security/open") => {
+            let v: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+            let target = v["target"].as_str().unwrap_or("");
+            if let Some(uri) = vpn_monitor::security::allowed_action_uri(target) {
+                info!("security", "открываю системный раздел: {target}");
+                win::open_url(uri);
+                json_resp(&json!({"ok": true}), 200)
+            } else {
+                json_resp(&json!({"error": "неизвестный раздел"}), 400)
+            }
         }
         (Method::Post, "/api/notify/test") => {
             // «Показать тестовое уведомление» в «Настройках» (v0.9) — проверить, что Windows их не прячет
@@ -1278,6 +1313,9 @@ fn summary(shared: &SharedRef) -> String {
             vpn_loc_parts.join(", ")
         }
     ));
+    if let Some(sec) = &sh.security {
+        out.push(format!("  {}", sec.jira_line));
+    }
     let net_n = &env["network"]["current"];
     let mut net_parts = vec![format!(
         "{}{}",
@@ -1573,6 +1611,8 @@ fn state(shared: &SharedRef) -> Value {
         "notify_blocked": os.notify_blocked,
         "office": {"keys": sh.office_keys, "at_ms": sh.office_at},
         "services": services,
+        "security": sh.security,
+        "security_checking": sh.security_checking,
         "updated_ms": os.updated_ms,
     })
 }
@@ -1660,6 +1700,9 @@ impl vpn_monitor::mcp::Data for McpData {
             "version": st["version"],
             "city": st["city"],
             "country_code": st["country_code"],
+            "vpn_city": st["vpn_city"],
+            "vpn_country_code": st["vpn_country_code"],
+            "security": st["security"],
             "world_requires_happ_effective": st["world_requires_happ_effective"],
             "login": st["login"],
             "paused": st["paused"],
@@ -2035,7 +2078,7 @@ fn support_files(shared: &SharedRef, summary: &str) -> Vec<(String, Vec<u8>)> {
     // состоянием сервисов, диагностикой подключения, сетями за неделю и микроджобами
     let st = state(shared);
     let env = environment_json(shared);
-    let (diag, nets, vpn_clients, geo_week, custom_targets, jobs) = {
+    let (diag, nets, vpn_clients, geo_week, custom_targets, jobs, security) = {
         let sh = lock(shared);
         let week = sh
             .store
@@ -2048,6 +2091,7 @@ fn support_files(shared: &SharedRef, summary: &str) -> Vec<(String, Vec<u8>)> {
             serde_json::to_value(vpn_monitor::metrics::geo_summary(&week)).unwrap_or(Value::Null),
             serde_json::to_value(&sh.prefs.custom_targets).unwrap_or(Value::Null),
             serde_json::to_value(sh.jobs.list()).unwrap_or(Value::Null),
+            serde_json::to_value(&sh.security).unwrap_or(Value::Null),
         )
     };
     let doc = json!({
@@ -2058,6 +2102,7 @@ fn support_files(shared: &SharedRef, summary: &str) -> Vec<(String, Vec<u8>)> {
         "state": {"snapshot": st["snapshot"], "services": st["services"], "checking": st["checking"],
                   "next_check_ms": st["next_check_ms"], "thresholds": st["thresholds"], "intervals": st["intervals"]},
         "diagnostics": diag,
+        "security": security,
         "custom_targets": custom_targets,
         "geo_week": geo_week,
         "vpn_clients_week": vpn_clients,

@@ -285,6 +285,12 @@ pub struct Prefs {
     /// Новогодняя микро-анимация над панелью задач (у часов) при заметной смене качества VPN (работает при `tone == "ny"`).
     #[serde(default = "d_true")]
     pub taskbar_anim: bool,
+    /// Показывать иконку щита безопасности ПК перед «Domini VPN» в шапке трея (по умолчанию выключено).
+    #[serde(default)]
+    pub security_tray_shield: bool,
+    /// Показывать компактный блок «Защита ПК» (1Б) в меню трея (по умолчанию выключено).
+    #[serde(default)]
+    pub security_tray_block: bool,
 }
 
 impl Default for Prefs {
@@ -309,6 +315,8 @@ impl Default for Prefs {
             pending_targets: Vec::new(),
             tone: d_tone(),
             taskbar_anim: true,
+            security_tray_shield: false,
+            security_tray_block: false,
         }
     }
 }

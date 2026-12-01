@@ -43,6 +43,31 @@ button:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--accent
 /* шапка */
 .hd { display: flex; align-items: center; gap: 6px; padding: 10px 10px 0 16px; font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; }
 .hd b { color: var(--ink); font-size: 13.5px; font-weight: 600; }
+.hd .sec-shield { display: inline-grid; place-items: center; width: 22px; height: 22px; border: 0; border-radius: 6px; padding: 0; background: none; flex: none; margin-right: -2px; }
+.hd .sec-shield:hover { background: var(--bg-2); }
+.hd .sec-shield svg { width: 17px; height: 17px; display: block; }
+.hd .sec-shield.good { color: var(--good); }
+.hd .sec-shield.warn { color: var(--warn); }
+.hd .sec-shield.bad { color: var(--bad); }
+.hd .sec-shield.idle { color: var(--idle); }
+/* блок 1Б «Защита ПК» в теле трея (включается в Настройках, по умолчанию выкл) */
+.sec-b1 { border-top: 1px solid var(--line); padding-top: 8px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; min-width: 0; max-width: 100%; }
+.sec-b1-btn { width: 100%; min-width: 0; max-width: 100%; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 6px 9px; border-radius: 9px; border: 1px solid var(--line); background: var(--bg-2); color: var(--ink); font: inherit; font-size: 12px; text-align: left; overflow: hidden; }
+.sec-b1-btn:hover { border-color: var(--faint); }
+.sec-b1-btn.warn { border-color: color-mix(in srgb, var(--warn) 45%, var(--line)); background: var(--warn-bg); }
+.sec-b1-btn.bad { border-color: color-mix(in srgb, var(--bad) 45%, var(--line)); background: var(--bad-bg); }
+.sec-b1-btn svg { width: 16px; height: 16px; flex: none; }
+.sec-b1-btn .m { flex: 1; min-width: 0; }
+.sec-b1-btn .t { display: block; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sec-b1-btn .s { display: block; font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sec-b1-btn .ch { color: var(--muted); font-size: 11px; flex: none; }
+.sec-b1-drw { display: grid; gap: 5px; padding: 8px 10px; border-radius: 9px; background: var(--bg-2); border: 1px solid var(--line); font-size: 11.5px; }
+.sec-b1-drw[hidden] { display: none; }
+.sec-b1-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.sec-b1-row .k { color: var(--muted); }
+.sec-b1-row .v { font-weight: 600; }
+.sec-b1-open { border: 0; background: none; color: var(--accent); font-size: 11.5px; font-weight: 600; padding: 3px 0 0; text-align: left; }
+.sec-b1-open:hover { text-decoration: underline; }
 .hd .lnk { cursor: pointer; border-bottom: 1px dotted var(--faint); }
 .hd .beta { font-size: 10.5px; padding: 0 5px; border-radius: 4px; background: var(--warn-bg); color: var(--warn); font-weight: 600; }
 .hd .sp { flex: 1; }
@@ -59,7 +84,8 @@ button:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--accent
 .ib.on { color: var(--accent); }
 .ib svg { width: 18px; height: 18px; }
 
-#root { padding: 10px 16px 0; display: grid; gap: 12px; }
+#root { padding: 10px 16px 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+#root > * { min-width: 0; }
 #root[hidden] { display: none; }
 .verdict { display: grid; grid-template-columns: auto 1fr; gap: 12px; align-items: center; }
 .idx { width: 46px; height: 46px; border-radius: 12px; display: grid; place-items: center; font-size: 19px; font-weight: 700; }
@@ -836,6 +862,47 @@ async function checkUpdates() {
   } catch { toast("Приложение не ответило"); }
 }
 async function checkNow() { toast("Проверяю VPN…"); await api("/api/check", { method: "POST", body: "{}" }); setTimeout(refresh, 400); }
+const SEC_WORD = { good: "✓ норма", warn: "! внимание", bad: "✕ риск", idle: "– нет данных" };
+let secDrawerOpen = false;
+function shieldSvg(st) {
+  const s = sv("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" });
+  s.append(sv("path", { d: "M12 2.5 4.5 5.6v5.8c0 5.1 3.2 9.4 7.5 10.6 4.3-1.2 7.5-5.5 7.5-10.6V5.6L12 2.5z", fill: "currentColor", opacity: ".16", stroke: "currentColor", "stroke-width": 1.8, "stroke-linejoin": "round" }));
+  if (st === "good") s.append(sv("path", { d: "M8.8 12.2 11 14.4 15.5 9.8", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round" }));
+  else if (st === "warn") s.append(sv("path", { d: "M12 8.2v4.6M12 15.8h.01", fill: "none", stroke: "currentColor", "stroke-width": 2.1, "stroke-linecap": "round" }));
+  else if (st === "bad") s.append(sv("path", { d: "M9.5 9.5l5 5M14.5 9.5l-5 5", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round" }));
+  else s.append(sv("path", { d: "M9 12h6", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round" }));
+  return s;
+}
+function secTipBox() {
+  const sec = S?.security;
+  if (!sec) return tipBox(h("div", { class: "big", text: S?.security_checking ? "Проверяю защиту ПК…" : "Защита ПК ещё не проверялась" }), h("span", { class: "tm", text: "Нажмите — открыть вкладку «Защита»" }));
+  return tipBox(
+    h("div", { class: "row" }, h("span", { class: `dot d-${sec.status}` }), h("span", { class: "big", text: sec.title })),
+    kv((sec.blocks || []).map((b) => [b.title.replace(" (BitLocker)", ""), SEC_WORD[b.status] || b.status])),
+    sec.subtitle ? h("span", { class: "tm", text: sec.subtitle }) : null,
+    h("span", { class: "tm", text: `Проверено в ${hhmm(sec.checked_at_ms)} · нажмите — открыть «Защита»` }),
+  );
+}
+function secBlock1B() {
+  if (!S?.prefs?.security_tray_block) return null;
+  const sec = S?.security;
+  const st = sec?.status || "idle";
+  const title = sec ? sec.title : S?.security_checking ? "Защита ПК: проверяю…" : "Защита ПК: ожидание проверки";
+  const sub = sec ? (sec.subtitle || "") : "Откройте вкладку «Защита» для деталей";
+  const drw = h("div", { class: "sec-b1-drw" },
+    ...(sec?.blocks || []).map((b) => h("div", { class: "sec-b1-row" }, h("span", { class: "k", text: b.title.replace(" (BitLocker)", "") }), h("span", { class: `v c-${b.status}`, text: SEC_WORD[b.status] || b.status }))),
+    h("button", { class: "sec-b1-open", type: "button", text: "Открыть вкладку «Защита» →", onclick: () => toApp("open:security") }),
+  );
+  drw.hidden = !secDrawerOpen;
+  const chev = h("span", { class: "ch", text: secDrawerOpen ? "▴" : "▾" });
+  const btn = h("button", { class: `sec-b1-btn ${st}`, type: "button", onclick: () => { secDrawerOpen = !secDrawerOpen; drw.hidden = !secDrawerOpen; chev.textContent = secDrawerOpen ? "▴" : "▾"; fit(); } },
+    h("span", { class: `c-${st}`, style: "display:inline-flex" }, shieldSvg(st)),
+    h("span", { class: "m" }, h("span", { class: "t", text: title }), sub ? h("span", { class: "s", text: sub }) : null),
+    chev,
+  );
+  return h("div", { class: "sec-b1" }, btn, drw);
+}
+
 function header() {
   const sn = S?.snapshot, beta = S?.prefs?.channel === "beta" || /-/.test(S?.version || "");
   const ver = tip(h("span", { class: "lnk", role: "button", tabindex: "0", text: `v${(S?.version || "").replace(/-.*/, "")}`, onclick: checkUpdates, onkeydown: (e) => e.key === "Enter" && checkUpdates() }), () =>
@@ -847,7 +914,9 @@ function header() {
   const VIEWS = [["route", "маршрут", "vRoute"], ["dash", "приборная панель", "vDash"], ["strip", "лента часа", "vStrip"]];
   const vi = Math.max(0, VIEWS.findIndex(([k]) => k === view));
   const viewBtn = h("button", { class: "ib", type: "button", "aria-label": `Вид меню: ${VIEWS[vi][1]}`, title: `Вид: ${VIEWS[vi][1]} — нажмите, чтобы сменить`, onclick: async () => { const next = VIEWS[(vi + 1) % VIEWS.length][0]; S.prefs.view = next; render(); await api("/api/prefs", { method: "POST", body: JSON.stringify({ view: next }) }); } }, icon(VIEWS[vi][2]));
-  $("#hd").replaceChildren(...[h("b", { text: "Domini VPN" }), ver, beta ? h("span", { class: "beta", text: "бета" }) : null, h("span", { class: "sp" }), when, viewBtn, themeBtn].filter(Boolean));
+  const secSt = S?.security?.status || "idle";
+  const shieldBtn = S?.prefs?.security_tray_shield ? tip(h("button", { class: `sec-shield ${secSt}`, type: "button", "aria-label": `Защита ПК: ${S?.security?.title || "нет данных"}`, onclick: () => toApp("open:security") }, shieldSvg(secSt)), secTipBox) : null;
+  $("#hd").replaceChildren(...[shieldBtn, h("b", { text: "Domini VPN" }), ver, beta ? h("span", { class: "beta", text: "бета" }) : null, h("span", { class: "sp" }), when, viewBtn, themeBtn].filter(Boolean));
   const locSub = $("#locSub");
   const vpnOn = !!(sn?.client && sn.badge !== "novpn" && sn.badge !== "offline" && sn.badge !== "captive");
   const realFl = flagSvg(S?.country_code), realTxt = S?.city || S?.country_code || "";
@@ -916,7 +985,7 @@ function render() {
   view = S?.prefs?.view || "route";
   if (view === "gauge" || view === "panel") view = "dash";
   header();
-  $("#root").replaceChildren(...({ route: viewRoute, dash: viewDash, strip: viewStrip }[view] || viewRoute)().filter(Boolean));
+  $("#root").replaceChildren(...[...({ route: viewRoute, dash: viewDash, strip: viewStrip }[view] || viewRoute)(), secBlock1B()].filter(Boolean));
   // 0.9.5: ход проверки — моргают узлы, где сейчас идёт проба; шаг — в полосе микроуведомлений
   const pg = S?.checking ? S.progress : null;
   document.querySelectorAll("#root .hop[data-k]").forEach((x) => x.classList.toggle("chk", !!pg?.active?.includes(x.dataset.k)));

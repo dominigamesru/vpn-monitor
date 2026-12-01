@@ -1,0 +1,1159 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Прототип: диагностика безопасности ПК (вкладка «Защита» и меню трея)</title>
+<style>
+:root {
+  --page: #eef1f5; --bg: #ffffff; --bg-2: #f3f5f8; --ink: #15202e; --muted: #5a6b80; --faint: #8b9bb0; --line: #e2e7ee; --axis: #c9d2dd;
+  --accent: #2f5bea; --accent-ink: #ffffff; --accent-bg: #e9effd;
+  --good: #1f9d55; --warn: #c98a00; --bad: #d6453d; --idle: #8b9bb0;
+  --good-bg: #e6f5ec; --warn-bg: #fbf1d9; --bad-bg: #fbe7e5; --idle-bg: #edf0f4;
+  --tip-bg: #15202e; --tip-ink: #f3f6fa; --tip-muted: #a9b6c7;
+  --font: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --page: #0d131b; --bg: #161f2a; --bg-2: #1f2935; --ink: #e6edf5; --muted: #8d9db2; --faint: #6f8096; --line: #263342; --axis: #34445a;
+    --accent: #6f93ff; --accent-ink: #0d131b; --accent-bg: #1d2b45;
+    --good: #3cc274; --warn: #e8b23a; --bad: #f0675e; --idle: #7d8ca0;
+    --good-bg: #163323; --warn-bg: #3a2e10; --bad-bg: #3d1b19; --idle-bg: #263140;
+    --tip-bg: #0d131b; --tip-ink: #e6edf5; --tip-muted: #8d9db2;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --page: #0d131b; --bg: #161f2a; --bg-2: #1f2935; --ink: #e6edf5; --muted: #8d9db2; --faint: #6f8096; --line: #263342; --axis: #34445a;
+  --accent: #6f93ff; --accent-ink: #0d131b; --accent-bg: #1d2b45;
+  --good: #3cc274; --warn: #e8b23a; --bad: #f0675e; --idle: #7d8ca0;
+  --good-bg: #163323; --warn-bg: #3a2e10; --bad-bg: #3d1b19; --idle-bg: #263140;
+  --tip-bg: #0d131b; --tip-ink: #e6edf5; --tip-muted: #8d9db2;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 14px/1.45 var(--font); font-variant-numeric: tabular-nums; padding: 18px 16px 40px; }
+.proto-wrap { max-width: 1120px; margin: 0 auto; display: grid; gap: 18px; }
+.proto-wrap > *, .proto-card, .proto-hd, .proto-topbar > div, .win-shell, .fly-col, .sec-block, .sec-details, .sec-details-body, .sec-priv-grid > *, .sec-av-table-wrap { min-width: 0; }
+
+/* Верхняя панель управления прототипом */
+.proto-topbar { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.proto-topbar h1 { margin: 0; font-size: 19px; font-weight: 650; letter-spacing: -0.01em; }
+.proto-topbar p { margin: 3px 0 0; font-size: 12.5px; color: var(--muted); max-width: 680px; }
+.proto-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.proto-seg { display: inline-flex; flex-wrap: wrap; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 3px; gap: 2px; }
+.proto-seg button { border: 0; background: none; color: var(--muted); font: inherit; font-size: 12px; padding: 5px 10px; border-radius: 7px; cursor: pointer; transition: background .12s, color .12s; }
+.proto-seg button:hover { color: var(--ink); background: var(--bg-2); }
+.proto-seg button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+
+.proto-card { background: var(--bg); border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px; display: grid; gap: 14px; }
+.proto-card > .proto-hd h2 { margin: 0; font-size: 16px; font-weight: 650; }
+.proto-sub { margin: 3px 0 0; font-size: 12.5px; color: var(--muted); }
+.proto-badge-rec { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 999px; background: var(--good-bg); color: var(--good); font-weight: 600; margin-left: 6px; vertical-align: 1px; }
+
+/* Общие пилюли статуса (цвет + иконка + подпись всегда вместе) */
+.sec-pill { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600; padding: 3px 9px; border-radius: 999px; white-space: nowrap; }
+.sec-pill.good { background: var(--good-bg); color: var(--good); }
+.sec-pill.warn { background: var(--warn-bg); color: var(--warn); }
+.sec-pill.bad { background: var(--bad-bg); color: var(--bad); }
+.sec-pill.idle { background: var(--idle-bg); color: var(--idle); }
+.sec-pill .sec-sym { font-weight: 800; font-size: 12px; line-height: 1; }
+
+/* ---- ЧАСТЬ 1: МЕНЮ В ТРЕЕ (ровно 372 px) ---- */
+.fly-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); gap: 18px; align-items: start; }
+.fly-col { display: grid; gap: 8px; }
+.fly-col-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px; }
+.fly-col-head b { font-size: 13px; }
+.fly-col-head span { font-size: 11.5px; color: var(--muted); }
+
+.fly-box { width: 372px; max-width: 100%; background: var(--bg); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 12px 30px rgba(0,0,0,.15); overflow: hidden; }
+:root[data-theme="dark"] .fly-box { background: #1b2430; border-color: #2c3948; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .fly-box { background: #1b2430; border-color: #2c3948; }
+}
+.fly-hd { display: flex; align-items: center; gap: 7px; padding: 10px 10px 0 14px; font-size: 12.5px; color: var(--muted); }
+.fly-hd b { color: var(--ink); font-size: 13.5px; font-weight: 650; }
+.fly-hd .fly-ver { font-size: 11.5px; color: var(--faint); }
+.fly-hd .fly-sp { flex: 1; }
+.fly-loc { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 6px; background: var(--bg-2); font-size: 11.5px; color: var(--ink); font-weight: 500; }
+.fly-body { padding: 10px 14px 12px; display: grid; gap: 10px; }
+.fly-verdict { display: grid; grid-template-columns: auto 1fr; gap: 10px; align-items: center; }
+.fly-idx { width: 42px; height: 42px; border-radius: 11px; display: grid; place-items: center; font-size: 17px; font-weight: 700; background: var(--good-bg); color: var(--good); }
+.fly-verdict h3 { margin: 0; font-size: 14.5px; font-weight: 650; }
+.fly-verdict .fly-sub { font-size: 12px; color: var(--muted); margin-top: 1px; }
+
+/* Контекстная строка для Варианта A */
+.fly-ctx { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding-top: 8px; border-top: 1px solid var(--line); font-size: 11.5px; color: var(--muted); }
+.fly-sec-chip { display: inline-flex; align-items: center; gap: 5px; border: 1px solid transparent; border-radius: 999px; padding: 2px 8px; font: inherit; font-size: 11.5px; font-weight: 600; cursor: pointer; transition: filter .12s; }
+.fly-sec-chip:hover { filter: brightness(0.95); }
+.fly-sec-chip.good { background: var(--good-bg); color: var(--good); border-color: color-mix(in srgb, var(--good) 25%, transparent); }
+.fly-sec-chip.warn { background: var(--warn-bg); color: var(--warn); border-color: color-mix(in srgb, var(--warn) 35%, transparent); }
+.fly-sec-chip.bad { background: var(--bad-bg); color: var(--bad); border-color: color-mix(in srgb, var(--bad) 40%, transparent); }
+.fly-sec-chip.idle { background: var(--idle-bg); color: var(--idle); border-color: var(--line); }
+
+/* Мини-строка с раскрытием для Варианта B */
+.fly-sec-row { border-top: 1px solid var(--line); padding-top: 8px; display: grid; gap: 6px; }
+.fly-sec-trigger { width: 100%; display: flex; align-items: center; gap: 8px; padding: 7px 9px; border-radius: 9px; border: 1px solid var(--line); background: var(--bg-2); color: var(--ink); font: inherit; font-size: 12px; cursor: pointer; text-align: left; }
+.fly-sec-trigger:hover { border-color: var(--axis); }
+.fly-sec-trigger.bad { border-color: color-mix(in srgb, var(--bad) 45%, var(--line)); background: var(--bad-bg); }
+.fly-sec-trigger.warn { border-color: color-mix(in srgb, var(--warn) 45%, var(--line)); background: var(--warn-bg); }
+.fly-sec-trigger .fly-sec-main { flex: 1; min-width: 0; }
+.fly-sec-trigger .fly-sec-title { font-weight: 600; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fly-sec-trigger .fly-sec-hint { font-size: 11px; color: var(--muted); display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fly-sec-trigger .fly-chev { color: var(--muted); font-size: 11px; flex: none; }
+.fly-sec-drawer { display: grid; gap: 5px; padding: 8px 10px; border-radius: 9px; background: var(--bg-2); border: 1px solid var(--line); font-size: 11.5px; }
+.fly-sec-drawer[hidden] { display: none; }
+.fly-sec-mini { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.fly-sec-mini .k { color: var(--muted); }
+.fly-sec-mini .v { font-weight: 600; display: inline-flex; align-items: center; gap: 4px; }
+.fly-sec-mini .v.good { color: var(--good); }
+.fly-sec-mini .v.warn { color: var(--warn); }
+.fly-sec-mini .v.bad { color: var(--bad); }
+.fly-sec-mini .v.idle { color: var(--idle); }
+
+.fly-route { display: grid; gap: 5px; padding-top: 8px; border-top: 1px solid var(--line); font-size: 12px; }
+.fly-r-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.fly-r-left { display: inline-flex; align-items: center; gap: 6px; color: var(--ink); font-weight: 500; }
+.fly-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.fly-dot.good { background: var(--good); }
+.fly-r-right { color: var(--muted); font-size: 11.5px; }
+
+.fly-actions { display: flex; gap: 6px; padding-top: 8px; border-top: 1px solid var(--line); }
+.fly-btn { flex: 1; border: 1px solid var(--line); background: var(--bg-2); color: var(--ink); border-radius: 8px; padding: 6px 8px; font: inherit; font-size: 12px; font-weight: 500; cursor: pointer; }
+.fly-btn:hover { border-color: var(--axis); }
+.fly-btn.primary { background: var(--accent); color: var(--accent-ink); border-color: transparent; font-weight: 600; }
+
+/* ---- ЧАСТЬ 2: ОКНО ПРИЛОЖЕНИЯ (ВКЛАДКА «ЗАЩИТА») ---- */
+.win-shell { border: 1px solid var(--line); border-radius: 14px; background: var(--page); padding: 14px; display: grid; gap: 14px; }
+.win-hd { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); }
+.win-mini { width: 28px; height: 28px; border-radius: 7px; display: grid; place-items: center; font-size: 12.5px; font-weight: 700; background: var(--good-bg); color: var(--good); flex: none; }
+.win-title { font-size: 15px; font-weight: 650; }
+.win-ver { font-size: 12px; color: var(--muted); }
+.win-nav { margin-left: auto; display: flex; flex-wrap: wrap; gap: 3px; font-size: 12.5px; color: var(--muted); }
+.win-nav > span { padding: 5px 10px; border-radius: 8px; cursor: default; display: inline-flex; align-items: center; gap: 6px; }
+.win-nav > span.on { background: var(--accent-bg); color: var(--accent); font-weight: 650; }
+.win-nav-dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; flex: none; padding: 0; }
+.win-nav-dot.good { background: var(--good); }
+.win-nav-dot.warn { background: var(--warn); }
+.win-nav-dot.bad { background: var(--bad); }
+.win-nav-dot.idle { background: var(--idle); }
+
+/* Сводная карточка защиты (как «Сейчас») */
+.sec-hero { background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; display: flex; flex-wrap: wrap; align-items: center; gap: 16px; }
+.sec-hero.bad { border-left: 4px solid var(--bad); }
+.sec-hero.warn { border-left: 4px solid var(--warn); }
+.sec-hero.good { border-left: 4px solid var(--good); }
+.sec-hero.idle { border-left: 4px solid var(--idle); }
+
+.sec-shield { width: 54px; height: 54px; border-radius: 14px; display: grid; place-items: center; flex: none; }
+.sec-shield.good { background: var(--good-bg); color: var(--good); }
+.sec-shield.warn { background: var(--warn-bg); color: var(--warn); }
+.sec-shield.bad { background: var(--bad-bg); color: var(--bad); }
+.sec-shield.idle { background: var(--idle-bg); color: var(--idle); }
+.sec-shield svg { width: 28px; height: 28px; }
+
+.sec-hero-main { flex: 1; min-width: 220px; display: grid; gap: 4px; }
+.sec-hero-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.sec-hero-main h3 { margin: 0; font-size: 17px; font-weight: 650; }
+.sec-hero-desc { margin: 0; font-size: 13px; color: var(--muted); }
+.sec-hero-meta { display: flex; flex-wrap: wrap; gap: 12px; font-size: 12px; color: var(--muted); margin-top: 2px; }
+.sec-hero-meta span { display: inline-flex; align-items: center; gap: 4px; }
+
+.sec-hero-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.sec-btn { display: inline-flex; align-items: center; gap: 6px; padding: 8px 13px; border-radius: 9px; border: 1px solid var(--line); background: var(--bg-2); color: var(--ink); font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; transition: border-color .12s, background .12s; }
+.sec-btn:hover { border-color: var(--axis); }
+.sec-btn.primary { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
+.sec-btn.primary:hover { filter: brightness(1.06); }
+.sec-btn.danger { background: var(--bad); color: #ffffff; border-color: transparent; }
+.sec-btn.sm { padding: 6px 10px; font-size: 12px; border-radius: 8px; }
+
+/* Сетка 4 блоков проверок */
+.sec-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 780px) { .sec-grid { grid-template-columns: 1fr; } }
+
+.sec-block { background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 15px 16px; display: flex; flex-direction: column; gap: 10px; }
+.sec-block-hd { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.sec-block-title { display: flex; align-items: center; gap: 8px; }
+.sec-block-ico { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; background: var(--bg-2); color: var(--muted); flex: none; }
+.sec-block-ico svg { width: 17px; height: 17px; }
+.sec-block-title h4 { margin: 0; font-size: 14px; font-weight: 650; }
+.sec-block-title .sec-src { font-size: 11px; color: var(--faint); display: block; margin-top: 1px; }
+
+.sec-kv { display: grid; gap: 6px; font-size: 12.5px; }
+.sec-kv-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 4px 0; border-bottom: 1px dashed var(--line); }
+.sec-kv-row:last-child { border-bottom: 0; }
+.sec-kv-row .k { color: var(--muted); }
+.sec-kv-row .v { font-weight: 600; text-align: right; }
+.sec-kv-row .v.good { color: var(--good); }
+.sec-kv-row .v.warn { color: var(--warn); }
+.sec-kv-row .v.bad { color: var(--bad); }
+.sec-kv-row .v.idle { color: var(--idle); }
+
+.sec-note { font-size: 12px; color: var(--muted); background: var(--bg-2); border-radius: 8px; padding: 8px 10px; line-height: 1.45; }
+
+/* Карточка «Как исправить» */
+.sec-fix { margin-top: auto; border-radius: 9px; padding: 10px 12px; display: grid; gap: 8px; font-size: 12px; }
+.sec-fix.warn { background: var(--warn-bg); border: 1px solid color-mix(in srgb, var(--warn) 30%, transparent); }
+.sec-fix.bad { background: var(--bad-bg); border: 1px solid color-mix(in srgb, var(--bad) 35%, transparent); }
+.sec-fix.idle { background: var(--idle-bg); border: 1px solid var(--line); }
+.sec-fix-hd { font-weight: 650; color: var(--ink); }
+.sec-fix ol { margin: 0; padding-left: 18px; display: grid; gap: 3px; color: var(--ink); }
+.sec-fix-acts { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.sec-uri { font: 11px ui-monospace, Consolas, monospace; color: var(--muted); background: var(--bg); border: 1px solid var(--line); padding: 2px 6px; border-radius: 5px; }
+
+/* Сворачиваемые нижние панели: Рекомендованные AV + Прозрачность (Что увидят админы) */
+.sec-details { background: var(--bg); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.sec-details summary { list-style: none; padding: 13px 16px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; cursor: pointer; font-weight: 650; font-size: 14px; }
+.sec-details summary::-webkit-details-marker { display: none; }
+.sec-details summary .sec-sum-sub { font-size: 12px; font-weight: 400; color: var(--muted); }
+.sec-details-body { padding: 0 16px 16px; display: grid; gap: 12px; border-top: 1px solid var(--line); padding-top: 14px; }
+
+/* Таблица рекомендованных AV */
+.sec-av-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.sec-av-table-wrap { overflow-x: auto; }
+.sec-av-table { width: 100%; border-collapse: collapse; font-size: 12.5px; min-width: 620px; }
+.sec-av-table th { text-align: left; font-size: 11.5px; color: var(--muted); font-weight: 600; padding: 7px 8px; border-bottom: 1px solid var(--line); }
+.sec-av-table td { padding: 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.sec-av-table tr:last-child td { border-bottom: 0; }
+.sec-tag { display: inline-block; font-size: 11px; padding: 1px 6px; border-radius: 5px; background: var(--bg-2); color: var(--muted); font-weight: 600; margin-right: 4px; }
+.sec-tag.rec { background: var(--good-bg); color: var(--good); }
+.sec-tag.rf { background: var(--accent-bg); color: var(--accent); }
+
+/* Прозрачность для админов */
+.sec-priv-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: 12px; }
+.sec-pre { margin: 0; padding: 12px 14px; border-radius: 10px; background: var(--bg-2); border: 1px solid var(--line); font: 12px/1.5 ui-monospace, Consolas, monospace; overflow-x: auto; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); }
+.sec-priv-box { padding: 12px 14px; border-radius: 10px; background: var(--good-bg); border: 1px solid color-mix(in srgb, var(--good) 28%, transparent); display: grid; gap: 6px; font-size: 12.5px; }
+.sec-priv-box b { color: var(--good); }
+.sec-priv-box ul { margin: 0; padding-left: 18px; display: grid; gap: 3px; color: var(--ink); }
+
+/* Тост-уведомление об имитации действия */
+.proto-toast { position: fixed; right: 18px; bottom: 18px; z-index: 999; max-width: 380px; background: var(--tip-bg); color: var(--tip-ink); padding: 11px 14px; border-radius: 10px; box-shadow: 0 12px 30px rgba(0,0,0,.3); font-size: 12.5px; opacity: 0; transform: translateY(8px); pointer-events: none; transition: opacity .16s, transform .16s; }
+.proto-toast.show { opacity: 1; transform: translateY(0); }
+.proto-toast code { color: #9ec0ff; font-family: ui-monospace, Consolas, monospace; }
+
+@media (max-width: 520px) {
+  body { padding: 12px 10px 32px; }
+  .proto-card { padding: 14px 12px; }
+  .win-shell { padding: 10px; }
+  .sec-hero { padding: 12px; }
+  .win-nav { margin-left: 0; width: 100%; }
+}
+</style>
+</head>
+<body>
+<div class="proto-wrap">
+  <!-- ВЕРХНЯЯ ПАНЕЛЬ ПРОТОТИПА -->
+  <div class="proto-topbar">
+    <div>
+      <h1>Прототип: диагностика безопасности ПК (Endpoint Security)</h1>
+      <p>Переключайте 5 реальных ситуаций и тему — сравните два варианта индикатора в меню трея (372 px) и оцените новую вкладку «Защита» в основном окне приложения.</p>
+    </div>
+    <div class="proto-controls">
+      <div class="proto-seg" id="sitSeg" role="group" aria-label="Ситуация">
+        <button data-sit="all_ok" aria-pressed="true">1. Всё защищено</button>
+        <button data-sit="third_party" aria-pressed="false">2. Сторонний AV</button>
+        <button data-sit="needs_attention" aria-pressed="false">3. Требует внимания</button>
+        <button data-sit="risk" aria-pressed="false">4. Риск (AV + BitLocker выкл)</button>
+        <button data-sit="conflict_partial" aria-pressed="false">5. Конфликт / нет прав</button>
+      </div>
+      <div class="proto-seg" id="themeSeg" role="group" aria-label="Тема">
+        <button data-th="light" aria-pressed="false">Светлая</button>
+        <button data-th="dark" aria-pressed="true">Тёмная</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ЧАСТЬ 1: МЕНЮ В ТРЕЕ (372 px) -->
+  <section class="proto-card">
+    <div class="proto-hd">
+      <h2>1. Меню у иконки в трее (ширина 372 px) — два варианта индикатора</h2>
+      <p class="proto-sub">Оценка VPN (1–99) по-прежнему отвечает только за сеть и не падает из-за защиты ПК. Защита показывается отдельно и ведёт во вкладку «Защита».</p>
+    </div>
+    <div class="fly-grid">
+      <div class="fly-col">
+        <div class="fly-col-head">
+          <b>Вариант A — компактный чип в контекстной строке <span class="proto-badge-rec">Рекомендую</span></b>
+          <span>не увеличивает высоту меню</span>
+        </div>
+        <div class="fly-box" id="flyA"></div>
+      </div>
+      <div class="fly-col">
+        <div class="fly-col-head">
+          <b>Вариант B — отдельная мини-строка «Защита ПК» с раскрытием</b>
+          <span>кликните по строке, чтобы раскрыть 4 пункта</span>
+        </div>
+        <div class="fly-box" id="flyB"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ЧАСТЬ 2: ВКЛАДКА «ЗАЩИТА» В БОЛЬШОМ ОКНЕ -->
+  <section class="proto-card">
+    <div class="proto-hd">
+      <h2>2. Новая вкладка «Защита» в большом окне приложения (<code>index.html</code>)</h2>
+      <p class="proto-sub">Работает без прав администратора (WMI <code>SecurityCenter2</code> + реестр Defender + Shell <code>System.Volume.BitLockerProtection</code>). Все кнопки «Открыть…» используют встроенные системные URI Windows.</p>
+    </div>
+
+    <div class="win-shell">
+      <div class="win-hd" id="winHd"></div>
+      <div class="sec-hero" id="secHero"></div>
+      <div class="sec-grid" id="secGrid"></div>
+
+      <!-- Сворачиваемый блок: Рекомендованные антивирусы -->
+      <details class="sec-details" id="avRecDetails">
+        <summary>
+          <span>Рекомендуемые антивирусы для сотрудников (РФ и за рубежом)</span>
+          <span class="sec-sum-sub">Бесплатный стандарт Domini + платные варианты с оплатой Мир/СБП или за рубежом ▾</span>
+        </summary>
+        <div class="sec-details-body">
+          <div class="sec-av-bar">
+            <span class="proto-sub" style="margin:0"><b>Базовый стандарт компании (0 ₽):</b> встроенный Microsoft Defender + BitLocker на диске C: + Брандмауэр Windows + автообновления.</span>
+            <div class="proto-seg" id="regionSeg" role="group" aria-label="Регион">
+              <button data-reg="all" aria-pressed="true">Все (РФ + Мир)</button>
+              <button data-reg="rf" aria-pressed="false">В России (Мир / СБП)</button>
+              <button data-reg="world" aria-pressed="false">За рубежом</button>
+            </div>
+          </div>
+          <div class="sec-av-table-wrap" id="avTableHost"></div>
+        </div>
+      </details>
+
+      <!-- Сворачиваемый блок: Прозрачность для сотрудника -->
+      <details class="sec-details" id="privDetails" open>
+        <summary>
+          <span>Что увидят админы (статистика флота 150+ ПК и строка для Jira)</span>
+          <span class="sec-sum-sub">Только агрегированный статус гигиены — без путей файлов и ключей ▾</span>
+        </summary>
+        <div class="sec-details-body">
+          <div class="sec-priv-grid">
+            <div>
+              <div class="proto-sub" style="margin-bottom:6px"><b>JSON / метрики для Collector Proxy (Prometheus / Grafana):</b></div>
+              <pre class="sec-pre" id="metricsPreview"></pre>
+            </div>
+            <div style="display:grid;gap:10px;align-content:start">
+              <div>
+                <div class="proto-sub" style="margin-bottom:6px"><b>Строка в сводке для поддержки (Jira):</b></div>
+                <pre class="sec-pre" id="jiraPreview"></pre>
+              </div>
+              <div class="sec-priv-box">
+                <b>✓ Приватность: что НИКОГДА не покидает ваш ПК</b>
+                <ul>
+                  <li>Пути файлов, списки папок и документов (включая списки Controlled Folder Access)</li>
+                  <li>Ключи восстановления BitLocker, пароли и содержимое дисков</li>
+                  <li>Названия отдельных угроз с путями и список установленных программ</li>
+                  <li>Имя Wi‑Fi (SSID), названия профилей VPN и локальные IP</li>
+                </ul>
+              </div>
+            </div>
+          </div>
+        </div>
+      </details>
+    </div>
+  </section>
+</div>
+
+<div class="proto-toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+"use strict";
+
+const NS = "http://www.w3.org/2000/svg";
+function el(tag, attrs = {}, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v == null || v === false) continue;
+    if (k === "class") n.className = v;
+    else if (k === "text") n.textContent = v;
+    else if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
+    else n.setAttribute(k, String(v));
+  }
+  for (const k of kids) {
+    if (k != null && k !== false) n.append(typeof k === "string" ? document.createTextNode(k) : k);
+  }
+  return n;
+}
+function sv(tag, attrs = {}, ...kids) {
+  const n = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs)) if (v != null) n.setAttribute(k, String(v));
+  for (const k of kids) if (k != null) n.append(k);
+  return n;
+}
+
+const ICONS = {
+  shield: "M12 3l7 3v5c0 4.6-3 8.6-7 10-4-1.4-7-5.4-7-10V6l7-3z",
+  av: "M12 3l7 3v5c0 4.6-3 8.6-7 10-4-1.4-7-5.4-7-10V6l7-3z M9 12l2 2 4-4",
+  ransom: "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z M12 11v4 M10 13h4",
+  lock: "M7 11V8a5 5 0 0 1 10 0v3 M5 11h14a1 1 0 0 1 1 1v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-7a1 1 0 0 1 1-1z",
+  net: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z M3.6 9h16.8 M3.6 15h16.8 M12 3a14 14 0 0 1 0 18 M12 3a14 14 0 0 0 0 18",
+};
+function icoSvg(name, size = 18) {
+  const s = sv("svg", { viewBox: "0 0 24 24", width: size, height: size, fill: "none", stroke: "currentColor", "stroke-width": 1.85, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" });
+  for (const part of ICONS[name].split(" M")) {
+    const d = part.startsWith("M") ? part : "M" + part;
+    s.append(sv("path", { d }));
+  }
+  return s;
+}
+
+const STATUS_META = {
+  good: { sym: "✓", label: "норма" },
+  warn: { sym: "!", label: "требует внимания" },
+  bad:  { sym: "✕", label: "риск" },
+  idle: { sym: "–", label: "нет данных" },
+};
+
+function makePill(st, customLabel) {
+  const m = STATUS_META[st] || STATUS_META.idle;
+  return el("span", { class: `sec-pill ${st}` },
+    el("span", { class: "sec-sym", text: m.sym }),
+    el("span", { text: customLabel || m.label })
+  );
+}
+
+const AV_CATALOG = [
+  { name: "Microsoft Defender", region: "both", badge: "Стандарт Domini", price: "Бесплатно (встроен в Windows)", modules: "RT, CFA, SmartScreen, Брандмауэр", notes: "AV-TEST 6/6. Работает в РФ и за рубежом. 100% диагностика в VPN Monitor без прав админа." },
+  { name: "Kaspersky Standard / Plus", region: "rf", badge: "Топ РФ", price: "~1 800–3 000 ₽/год (Мир/СБП)", modules: "RT, System Watcher, Веб, Файрвол", notes: "Лидер в РФ, мощный откат шифровальщиков. Запрещён в США, сложности с оплатой за рубежом." },
+  { name: "Dr.Web Security Space", region: "rf", badge: "РФ", price: "~1 500–2 500 ₽/год (Мир/СБП)", modules: "RT, Превентивная защита, Веб, Файрвол", notes: "Независимый российский движок, сильная защита от вымогателей + бесплатный CureIt!." },
+  { name: "PRO32 Ultimate Security", region: "rf", badge: "РФ", price: "~1 300–2 300 ₽/год (Мир/СБП)", modules: "RT, Анти-вымогатели, Веб, Файрвол", notes: "Очень лёгкий на слабых ПК, привычен бывшим пользователям ESET в РФ. Меньше тестов AV-TEST." },
+  { name: "NANO Antivirus Pro", region: "rf", badge: "РФ · бюджет", price: "~600–1 500 ₽/год (по дням)", modules: "RT, базовый веб-фильтр", notes: "Собственный лёгкий движок (VB100), но нет встроенного файрвола и анти-шифровальщика." },
+  { name: "Bitdefender Antivirus Free / Plus", region: "world", badge: "Топ Мир", price: "0 $ (Free) или ~$25–45/год", modules: "RT, Ransomware Remediation, Веб", notes: "Эталон AV-TEST 6/6 и AV-Comparatives. Есть честный Free-тариф. Ушёл из РФ." },
+  { name: "ESET HOME Security (NOD32)", region: "world", badge: "Лёгкий · Мир", price: "~$40–50/год", modules: "RT, Ransomware Shield, Веб, Файрвол", notes: "Лучший для разработчиков и художников: минимум нагрузки на CPU/диски. Ушёл из РФ." },
+  { name: "Norton 360 Standard / Deluxe", region: "world", badge: "Мир", price: "~$30–50/год (продление дороже)", modules: "RT, Веб, Файрвол, Мониторинг утечек", notes: "Высокие оценки AV-TEST, но тяжелее ESET и навязчивый апселл. Недоступен в РФ." },
+  { name: "Avast Free / AVG Free", region: "world", badge: "Free · Мир", price: "Бесплатно", modules: "RT, Ransomware, Веб, базовый FW", notes: "Сильный бесплатный детект, но много рекламы апселла. В РФ обновления блокируются без VPN." },
+];
+
+const SITUATIONS = {
+  all_ok: {
+    overall: "good",
+    chipText: "Защита ПК: норма",
+    trayTitle: "ПК защищён",
+    trayHint: "Microsoft Defender · BitLocker C: вкл",
+    heroTitle: "ПК защищён — все 4 проверки в норме",
+    heroDesc: "Встроенная защита Windows активна, базы свежие, диск C: зашифрован. Действий не требуется.",
+    summaryCount: "4 из 4 в норме",
+    checkedAt: "Проверено 8 мин назад · без прав админа",
+    primaryAction: null,
+    openRecByDefault: false,
+    blocks: [
+      {
+        id: "av", ico: "av", title: "Антивирус и базы", src: "WMI SecurityCenter2 + MSFT_MpComputerStatus",
+        st: "good", pill: "норма",
+        rows: [
+          ["Продукт", "Microsoft Defender Antivirus", "good"],
+          ["Защита в реальном времени", "Включена · Tamper Protection вкл", "good"],
+          ["Версия и возраст баз", "1.463.546.0 · 3 часа назад", "good"],
+          ["Последнее сканирование", "Быстрое · 2 дня назад", "good"],
+          ["Облачная защита и PUA", "Включены", "good"],
+        ],
+        note: "Код WSC: 397568 (0x061100) — активен, базы актуальны.",
+        fix: null
+      },
+      {
+        id: "ransom", ico: "ransom", title: "Защита от вымогателей", src: "Реестр Controlled Folder Access (без админа)",
+        st: "good", pill: "норма",
+        rows: [
+          ["Controlled Folder Access", "Включена (режим блокировки)", "good"],
+          ["Защищённые папки", "Стандартные + 2 пользовательские", "good"],
+          ["Поведенческий мониторинг", "Включён", "good"],
+        ],
+        note: "Пути к вашим папкам не читаются в отчёты и не отправляются админам.",
+        fix: null
+      },
+      {
+        id: "bitlocker", ico: "lock", title: "Шифрование дисков (BitLocker)", src: "Shell System.Volume.BitLockerProtection (без админа)",
+        st: "good", pill: "норма",
+        rows: [
+          ["Системный диск C:", "Зашифрован и защищён (код 1)", "good"],
+          ["Диск D: (Рабочий)", "Зашифрован и защищён (код 1)", "good"],
+          ["Процент и алгоритм", "Недоступно без прав админа", "idle"],
+        ],
+        note: "При утере или краже ноутбука данные на дисках недоступны без ключа.",
+        fix: null
+      },
+      {
+        id: "hygiene", ico: "net", title: "Сеть и обновления Windows", src: "COM FwPolicy2 + Реестр WU / UAC",
+        st: "good", pill: "норма",
+        rows: [
+          ["Брандмауэр Windows", "Вкл (Домен · Частная · Публичная)", "good"],
+          ["Версия ОС и обновления", "Windows 11 24H2 · обн. 6 дн. назад", "good"],
+          ["Ожидание перезагрузки", "Не требуется", "good"],
+          ["Контроль учётных записей (UAC)", "Включён", "good"],
+        ],
+        note: "Базовая гигиена системы в порядке.",
+        fix: null
+      }
+    ],
+    metrics: {
+      user: "s.rykov", av_vendor: "defender", av_mode: "active", os_ver: "win11_24h2",
+      sec_status: 0, av_enabled: 1, av_active_count: 1, sig_uptodate: 1, sig_age_hours: 3,
+      last_scan_days: 2, ransomware_mode: 1, bitlocker_c: 1, firewall_ok: 1, wu_age_days: 6, reboot_pending: 0, uac_enabled: 1
+    },
+    jiraLine: "Защита ПК: ✓ норма · Microsoft Defender (базы 3 ч, скан 2 дн.), CFA блок, BitLocker C: вкл, Брандмауэр вкл, Win 11 24H2 (обн. 6 дн.)"
+  },
+
+  third_party: {
+    overall: "good",
+    chipText: "Защита ПК: Kaspersky ✓",
+    trayTitle: "ПК защищён (Kaspersky)",
+    trayHint: "Базы свежие · BitLocker C: вкл",
+    heroTitle: "ПК защищён — активен сторонний антивирус",
+    heroDesc: "Kaspersky Standard работает и обновляется. Microsoft Defender переведён в пассивный режим — это нормальное поведение Windows.",
+    summaryCount: "4 из 4 в норме",
+    checkedAt: "Проверено 14 мин назад · без прав админа",
+    primaryAction: null,
+    openRecByDefault: false,
+    blocks: [
+      {
+        id: "av", ico: "av", title: "Антивирус и базы", src: "WMI SecurityCenter2 (универсально, без админа)",
+        st: "good", pill: "норма",
+        rows: [
+          ["Активный продукт", "Kaspersky Standard", "good"],
+          ["Статус WSC", "Включён · базы актуальны (266240)", "good"],
+          ["Microsoft Defender", "Пассивный режим (уступает Kaspersky)", "good"],
+          ["Дата сканирования / версия баз", "Скрыты самозащитой — см. в окне Kaspersky", "idle"],
+        ],
+        note: "Сторонние антивирусы закрывают внутренние журналы для защиты от вредоносов. VPN Monitor честно опирается на официальный статус Windows Security Center.",
+        fix: null
+      },
+      {
+        id: "ransom", ico: "ransom", title: "Защита от вымогателей", src: "Покрыто сторонним антивирусом",
+        st: "good", pill: "покрыто AV",
+        rows: [
+          ["Модуль анти-вымогателей", "Управляется Kaspersky (System Watcher)", "good"],
+          ["Controlled Folder Access (Win)", "Отключён (при стороннем AV не нужен)", "good"],
+        ],
+        note: "Включать CFA поверх Kaspersky или ESET не нужно — они закрывают защиту от шифровальщиков самостоятельно.",
+        fix: null
+      },
+      {
+        id: "bitlocker", ico: "lock", title: "Шифрование дисков (BitLocker)", src: "Shell System.Volume.BitLockerProtection (без админа)",
+        st: "good", pill: "норма",
+        rows: [
+          ["Системный диск C:", "Зашифрован и защищён (код 1)", "good"],
+          ["Другие локальные диски", "Не найдены", "idle"],
+        ],
+        note: "Системный раздел зашифрован (BitLocker / Шифрование устройства).",
+        fix: null
+      },
+      {
+        id: "hygiene", ico: "net", title: "Сеть и обновления Windows", src: "WSC FirewallProduct + Реестр WU / UAC",
+        st: "good", pill: "норма",
+        rows: [
+          ["Сетевой экран (Файрвол)", "Вкл · Kaspersky Firewall (WSC)", "good"],
+          ["Брандмауэр Windows", "Отключён (управляется Kaspersky)", "good"],
+          ["Обновления Windows", "Windows 11 24H2 · обн. 18 дн. назад", "good"],
+          ["UAC", "Включён", "good"],
+        ],
+        note: "Сторонний файрвол зарегистрирован в Security Center — конфликта нет.",
+        fix: null
+      }
+    ],
+    metrics: {
+      user: "a.petrova", av_vendor: "kaspersky", av_mode: "active", os_ver: "win11_24h2",
+      sec_status: 0, av_enabled: 1, av_active_count: 1, sig_uptodate: 1, sig_age_hours: -1,
+      last_scan_days: -1, ransomware_mode: 3, bitlocker_c: 1, firewall_ok: 1, wu_age_days: 18, reboot_pending: 0, uac_enabled: 1
+    },
+    jiraLine: "Защита ПК: ✓ норма · Kaspersky Standard (WSC: активен, базы ок), Файрвол Kaspersky, BitLocker C: вкл, Win 11 24H2 (обн. 18 дн.)"
+  },
+
+  needs_attention: {
+    overall: "warn",
+    chipText: "Защита: 3 замечания",
+    trayTitle: "Защита требует внимания",
+    trayHint: "Базы 6 дн. · нет скана 21 дн. · CFA выкл",
+    heroTitle: "Защита требует внимания — базы устарели, нет сканирования",
+    heroDesc: "Антивирус работает, но базы не обновлялись 6 дней, быстрая проверка не запускалась 21 день, а защита от вымогателей выключена.",
+    summaryCount: "1 из 4 в норме · 3 замечания",
+    checkedAt: "Проверено 4 мин назад · без прав админа",
+    primaryAction: { label: "Открыть Безопасность Windows", uri: "windowsdefender://threat/", danger: false },
+    openRecByDefault: false,
+    blocks: [
+      {
+        id: "av", ico: "av", title: "Антивирус и базы", src: "WMI SecurityCenter2 + Реестр Defender",
+        st: "warn", pill: "устарели базы",
+        rows: [
+          ["Продукт", "Microsoft Defender Antivirus", "good"],
+          ["Защита в реальном времени", "Включена", "good"],
+          ["Возраст баз", "6 дней (норма ≤ 3 дн.)", "warn"],
+          ["Последнее сканирование", "21 день назад (норма ≤ 14 дн.)", "warn"],
+        ],
+        note: "Возможная причина: пауза обновлений Windows или лимитная сеть.",
+        fix: {
+          title: "Как исправить (1 минута)",
+          steps: [
+            "Нажмите кнопку ниже — откроется «Защита от вирусов и угроз».",
+            "Нажмите «Проверить наличие обновлений», затем запустите «Быструю проверку»."
+          ],
+          btn: "Обновить базы и просканировать",
+          uri: "windowsdefender://threat/"
+        }
+      },
+      {
+        id: "ransom", ico: "ransom", title: "Защита от вымогателей", src: "Реестр Controlled Folder Access",
+        st: "warn", pill: "выключена",
+        rows: [
+          ["Controlled Folder Access", "Выключена (код 0)", "warn"],
+          ["Поведенческий мониторинг", "Включён", "good"],
+        ],
+        note: "Для разработчиков/художников: если CFA мешает Unity или Photoshop писать в «Документы», добавьте программу в «Разрешить работу приложения».",
+        fix: {
+          title: "Как включить защиту папок",
+          steps: [
+            "Откройте «Контролируемый доступ к папкам» кнопкой ниже.",
+            "Переведите тумблер в «Вкл» (потребуется подтверждение UAC)."
+          ],
+          btn: "Открыть защиту от вымогателей",
+          uri: "windowsdefender://protectedfolders/"
+        }
+      },
+      {
+        id: "bitlocker", ico: "lock", title: "Шифрование дисков (BitLocker)", src: "Shell System.Volume.BitLockerProtection",
+        st: "warn", pill: "ожидает активации",
+        rows: [
+          ["Системный диск C:", "Ожидает активации (код 8)", "warn"],
+          ["Диск D:", "Не зашифрован (код 2)", "warn"],
+        ],
+        note: "Частый заводской статус на ноутбуках Windows 11: диск зашифрован «чистым» ключом, но защита не активна, пока не сохранён ключ восстановления.",
+        fix: {
+          title: "Завершите активацию шифрования",
+          steps: [
+            "Откройте «Шифрование устройства» / BitLocker.",
+            "Войдите в учётную запись или сохраните ключ восстановления на защищённый носитель."
+          ],
+          btn: "Открыть настройки шифрования",
+          uri: "ms-settings:deviceencryption"
+        }
+      },
+      {
+        id: "hygiene", ico: "net", title: "Сеть и обновления Windows", src: "COM FwPolicy2 + Реестр WU",
+        st: "good", pill: "нужна перезагрузка",
+        rows: [
+          ["Брандмауэр Windows", "Вкл (все 3 профиля)", "good"],
+          ["Обновления Windows", "Windows 11 23H2 · обн. 29 дн. назад", "good"],
+          ["Ожидание перезагрузки", "Да — обновления ждут рестарта", "warn"],
+          ["UAC", "Включён", "good"],
+        ],
+        note: "Перезагрузите ноутбук в конце рабочего дня, чтобы применить патчи безопасности.",
+        fix: null
+      }
+    ],
+    metrics: {
+      user: "m.ivanov", av_vendor: "defender", av_mode: "active", os_ver: "win11_23h2",
+      sec_status: 1, av_enabled: 1, av_active_count: 1, sig_uptodate: 0, sig_age_hours: 144,
+      last_scan_days: 21, ransomware_mode: 0, bitlocker_c: 8, firewall_ok: 1, wu_age_days: 29, reboot_pending: 1, uac_enabled: 1
+    },
+    jiraLine: "Защита ПК: ! требует внимания · Defender (базы 6 дн., скан 21 дн., CFA выкл), BitLocker C: ожидает активации, Win 11 23H2 (ждёт перезагрузки)"
+  },
+
+  risk: {
+    overall: "bad",
+    chipText: "Риск ПК: AV и BitLocker выкл",
+    trayTitle: "Есть риск для ПК",
+    trayHint: "Антивирус выключен · BitLocker C: выкл",
+    heroTitle: "Есть риск для ПК — антивирус и шифрование диска выключены",
+    heroDesc: "Компьютер не защищён в реальном времени, системный диск C: не зашифрован, а брандмауэр выключен в публичных сетях.",
+    summaryCount: "0 из 4 в норме · 3 критичных риска",
+    checkedAt: "Проверено 2 мин назад · без прав админа",
+    primaryAction: { label: "Включить защиту Windows", uri: "windowsdefender://threat/", danger: true },
+    openRecByDefault: true,
+    blocks: [
+      {
+        id: "av", ico: "av", title: "Антивирус и базы", src: "WMI SecurityCenter2 + Реестр Defender",
+        st: "bad", pill: "выключен",
+        rows: [
+          ["Активный антивирус", "Нет (Microsoft Defender отключён)", "bad"],
+          ["Защита в реальном времени", "Выключена (код WSC 393472)", "bad"],
+          ["Tamper Protection", "Выключена", "bad"],
+          ["Возраст баз", "19 дней назад", "bad"],
+        ],
+        note: "Если Defender отключали из-за медленной компиляции, включите его обратно и добавьте в исключения только папку с проектом.",
+        fix: {
+          title: "Срочно включите антивирус",
+          steps: [
+            "Откройте «Защита от вирусов и угроз» → «Управление настройками».",
+            "Включите «Защита в реальном времени», «Облачная защита» и «Защита от подделки»."
+          ],
+          btn: "Открыть Защиту от вирусов",
+          uri: "windowsdefender://threat/"
+        }
+      },
+      {
+        id: "ransom", ico: "ransom", title: "Защита от вымогателей", src: "Реестр Controlled Folder Access",
+        st: "warn", pill: "выключена",
+        rows: [
+          ["Controlled Folder Access", "Выключена (код 0)", "warn"],
+          ["Статус", "Недоступна, пока выключен Defender", "bad"],
+        ],
+        note: "Сначала включите антивирус, затем активируйте защиту папок от шифровальщиков.",
+        fix: {
+          title: "Включите после запуска антивируса",
+          steps: [
+            "Включите защиту в реальном времени.",
+            "Перейдите в «Защита от программ-вымогателей» и включите CFA."
+          ],
+          btn: "Открыть защиту от вымогателей",
+          uri: "windowsdefender://protectedfolders/"
+        }
+      },
+      {
+        id: "bitlocker", ico: "lock", title: "Шифрование дисков (BitLocker)", src: "Shell System.Volume.BitLockerProtection",
+        st: "bad", pill: "не зашифрован",
+        rows: [
+          ["Системный диск C:", "Выключен / расшифрован (код 2)", "bad"],
+          ["Риск при утере ПК", "Высокий — данные читаются с диска напрямую", "bad"],
+        ],
+        note: "В Windows 10/11 Pro используется BitLocker, в Home — «Шифрование устройства».",
+        fix: {
+          title: "Включите шифрование диска C:",
+          steps: [
+            "Откройте параметры шифрования диска кнопкой ниже.",
+            "Включите BitLocker / Шифрование устройства и сохраните ключ восстановления в надёжном месте."
+          ],
+          btn: "Открыть BitLocker / Шифрование",
+          uri: "ms-settings:deviceencryption"
+        }
+      },
+      {
+        id: "hygiene", ico: "net", title: "Сеть и обновления Windows", src: "COM FwPolicy2 + Реестр WU / UAC",
+        st: "bad", pill: "риск сети и ОС",
+        rows: [
+          ["Брандмауэр (Публичная сеть)", "ВЫКЛЮЧЕН — опасно в кафе/отеле", "bad"],
+          ["Брандмауэр (Частная / Домен)", "Включён", "good"],
+          ["Обновления Windows", "94 дня без обновлений (норма ≤ 45 дн.)", "bad"],
+          ["UAC", "Выключен (EnableLUA = 0)", "warn"],
+        ],
+        note: "Выключенный публичный брандмауэр открывает порты ноутбука в общих Wi‑Fi сетях.",
+        fix: {
+          title: "Включите брандмауэр и обновления",
+          steps: [
+            "Включите профиль «Общедоступная сеть» в Брандмауэре Windows.",
+            "Запустите поиск обновлений Windows."
+          ],
+          btn: "Открыть Брандмауэр",
+          uri: "windowsdefender://network/",
+          btn2: "Центр обновлений",
+          uri2: "ms-settings:windowsupdate"
+        }
+      }
+    ],
+    metrics: {
+      user: "d.sokolov", av_vendor: "none", av_mode: "off", os_ver: "win10_22h2",
+      sec_status: 2, av_enabled: 0, av_active_count: 0, sig_uptodate: 0, sig_age_hours: 456,
+      last_scan_days: 62, ransomware_mode: 0, bitlocker_c: 2, firewall_ok: 0, wu_age_days: 94, reboot_pending: 0, uac_enabled: 0
+    },
+    jiraLine: "Защита ПК: ✕ РИСК · Антивирус ВЫКЛ, BitLocker C: ВЫКЛ, Брандмауэр Public ВЫКЛ, Win 10 22H2 (94 дн. без обн.)"
+  },
+
+  conflict_partial: {
+    overall: "warn",
+    chipText: "Защита: конфликт AV / часть данных",
+    trayTitle: "Конфликт AV · проверено не всё",
+    trayHint: "2 активных AV · BitLocker не прочитан",
+    heroTitle: "Работают два антивируса одновременно, часть данных недоступна",
+    heroDesc: "В Windows Security Center одновременно активны два антивируса — это замедляет систему и VPN. Статус BitLocker не удалось прочитать под текущими правами.",
+    summaryCount: "2 в норме · 1 конфликт · 1 нет данных",
+    checkedAt: "Проверено 5 мин назад · ограниченный доступ без админа",
+    primaryAction: { label: "Открыть установленные программы", uri: "ms-settings:appsfeatures", danger: false },
+    openRecByDefault: true,
+    blocks: [
+      {
+        id: "av", ico: "av", title: "Антивирус и базы", src: "WMI SecurityCenter2 (найдено 2 активных)",
+        st: "warn", pill: "конфликт (2 AV)",
+        rows: [
+          ["Активный AV #1", "Avast Free Antivirus (266240 · вкл)", "warn"],
+          ["Активный AV #2", "Microsoft Defender (397568 · вкл)", "warn"],
+          ["Последствие", "Конфликт фильтров ФС и замедление VPN", "warn"],
+        ],
+        note: "Два активных антивируса перехватывают одни и те же файлы и сетевые пакеты, снижая скорость SVN и нагружая CPU.",
+        fix: {
+          title: "Оставьте один антивирус",
+          steps: [
+            "Удалите лишний антивирус в «Приложения и возможности» (или переведите Defender в пассивный режим).",
+            "Перезагрузите ПК и нажмите «Проверить сейчас»."
+          ],
+          btn: "Открыть «Приложения и возможности»",
+          uri: "ms-settings:appsfeatures"
+        }
+      },
+      {
+        id: "ransom", ico: "ransom", title: "Защита от вымогателей", src: "Реестр Controlled Folder Access",
+        st: "good", pill: "аудит",
+        rows: [
+          ["Controlled Folder Access", "Режим аудита (код 2)", "good"],
+          ["Сторонний модуль", "Avast Ransomware Shield (предполож.)", "idle"],
+        ],
+        note: "После устранения конфликта антивирусов статус модуля станет однозначным.",
+        fix: null
+      },
+      {
+        id: "bitlocker", ico: "lock", title: "Шифрование дисков (BitLocker)", src: "Shell System.Volume.BitLockerProtection",
+        st: "idle", pill: "нет данных",
+        rows: [
+          ["Системный диск C:", "Не удалось проверить без админа (код 0)", "idle"],
+          ["Причина", "Политика сборки Windows скрыла Shell-свойство", "idle"],
+        ],
+        note: "VPN Monitor не запрашивает права администратора (UAC) в фоне. Вы можете проверить статус вручную за 5 секунд.",
+        fix: {
+          title: "Как проверить вручную",
+          steps: [
+            "Нажмите кнопку ниже — откроется «Шифрование устройства» / BitLocker.",
+            "Убедитесь, что для диска C: написано «Включено»."
+          ],
+          btn: "Проверить шифрование в Windows",
+          uri: "ms-settings:deviceencryption"
+        }
+      },
+      {
+        id: "hygiene", ico: "net", title: "Сеть и обновления Windows", src: "Реестр FirewallPolicy + CBS RollupFix",
+        st: "good", pill: "норма",
+        rows: [
+          ["Брандмауэр Windows", "Вкл (резервное чтение реестра)", "good"],
+          ["Обновления Windows", "Windows 11 24H2 · обн. 14 дн. назад", "good"],
+          ["UAC", "Включён", "good"],
+        ],
+        note: "COM-интерфейсы были ограничены, данные успешно прочитаны из реестра без прав администратора.",
+        fix: null
+      }
+    ],
+    metrics: {
+      user: "k.volkov", av_vendor: "avast", av_mode: "conflict", os_ver: "win11_24h2",
+      sec_status: 3, av_enabled: 1, av_active_count: 2, sig_uptodate: 1, sig_age_hours: -1,
+      last_scan_days: -1, ransomware_mode: 2, bitlocker_c: 0, firewall_ok: 1, wu_age_days: 14, reboot_pending: 0, uac_enabled: 1
+    },
+    jiraLine: "Защита ПК: ! конфликт · 2 активных AV (Avast + Defender), BitLocker C: нет данных (без админа), Брандмауэр вкл, Win 11 24H2"
+  }
+};
+
+const qs = new URLSearchParams(location.search);
+let curSit = SITUATIONS[qs.get("sit")] ? qs.get("sit") : "all_ok";
+let curTheme = qs.get("theme") === "light" ? "light" : (qs.get("theme") === "dark" ? "dark" : "dark");
+let curRegion = "all";
+let flyBExpanded = false;
+let toastTimer = null;
+
+function showToast(msg, uri) {
+  const t = document.getElementById("toast");
+  const nodes = [document.createTextNode(msg)];
+  if (uri) {
+    nodes.push(document.createTextNode(" → "), el("code", { text: uri }));
+  }
+  t.replaceChildren(...nodes);
+  t.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove("show"), 3200);
+}
+
+function scrollToTab() {
+  document.getElementById("winHd").scrollIntoView({ behavior: "smooth", block: "start" });
+  showToast("Открыта вкладка «Защита» в основном окне");
+}
+
+function buildFlyoutHeader() {
+  return el("div", { class: "fly-hd" },
+    el("b", { text: "Domini VPN" }),
+    el("span", { class: "fly-ver", text: "v0.13.0" }),
+    el("span", { class: "fly-sp" }),
+    el("span", { class: "fly-loc", text: "PT → DE" })
+  );
+}
+
+function buildFlyoutVerdict() {
+  return el("div", { class: "fly-verdict" },
+    el("div", { class: "fly-idx", text: "94" }),
+    el("div", {},
+      el("h3", { text: "Можно работать" }),
+      el("div", { class: "fly-sub", text: "SVN 18,4 Мбит/с · VPN 151 мс · Happ" })
+    )
+  );
+}
+
+function buildFlyoutRoute() {
+  const row = (name, right) => el("div", { class: "fly-r-item" },
+    el("span", { class: "fly-r-left" }, el("span", { class: "fly-dot good" }), document.createTextNode(name)),
+    el("span", { class: "fly-r-right", text: right })
+  );
+  return el("div", { class: "fly-route" },
+    row("Интернет", "92 Мбит/с · Wi‑Fi"),
+    row("VPN", "+103 мс · доля 82%"),
+    row("Офис", "Confluence · Jira · SVN")
+  );
+}
+
+function buildFlyoutActions() {
+  return el("div", { class: "fly-actions" },
+    el("button", { class: "fly-btn", text: "Проверить", onclick: () => showToast("Запущена проверка VPN") }),
+    el("button", { class: "fly-btn", text: "Пауза ▾", onclick: () => showToast("Меню паузы: 30 мин / 1 ч / до конца дня") }),
+    el("button", { class: "fly-btn", text: "Окно…", onclick: scrollToTab })
+  );
+}
+
+function renderFlyouts(s) {
+  const m = STATUS_META[s.overall];
+
+  // Вариант A: компактный чип в контекстной строке
+  const flyA = document.getElementById("flyA");
+  const chip = el("button", {
+    class: `fly-sec-chip ${s.overall}`,
+    title: "Открыть вкладку «Защита»",
+    onclick: scrollToTab
+  },
+    icoSvg("shield", 13),
+    el("span", { text: `${m.sym} ${s.chipText}` })
+  );
+  flyA.replaceChildren(
+    buildFlyoutHeader(),
+    el("div", { class: "fly-body" },
+      buildFlyoutVerdict(),
+      el("div", { class: "fly-ctx" },
+        el("span", { text: "Wi‑Fi · Лиссабон" }),
+        el("span", { text: "·" }),
+        chip
+      ),
+      buildFlyoutRoute(),
+      buildFlyoutActions()
+    )
+  );
+
+  // Вариант B: отдельная мини-строка «Защита ПК» с раскрытием
+  const flyB = document.getElementById("flyB");
+  const drawer = el("div", { class: "fly-sec-drawer" });
+  if (!flyBExpanded) drawer.setAttribute("hidden", "");
+  for (const b of s.blocks) {
+    const bm = STATUS_META[b.st];
+    drawer.append(el("div", { class: "fly-sec-mini" },
+      el("span", { class: "k", text: b.title }),
+      el("span", { class: `v ${b.st}`, text: `${bm.sym} ${b.pill}` })
+    ));
+  }
+  drawer.append(el("button", {
+    class: "fly-btn primary",
+    style: "margin-top:4px",
+    text: s.overall === "good" ? "Подробно во вкладке «Защита»" : "Как исправить — открыть «Защита»",
+    onclick: scrollToTab
+  }));
+
+  const trigger = el("button", {
+    class: `fly-sec-trigger ${s.overall}`,
+    "aria-expanded": String(flyBExpanded),
+    onclick: () => {
+      flyBExpanded = !flyBExpanded;
+      renderFlyouts(SITUATIONS[curSit]);
+    }
+  },
+    icoSvg("shield", 16),
+    el("span", { class: "fly-sec-main" },
+      el("span", { class: "fly-sec-title", text: `${m.sym} ${s.trayTitle}` }),
+      el("span", { class: "fly-sec-hint", text: s.trayHint })
+    ),
+    el("span", { class: "fly-chev", text: flyBExpanded ? "▴" : "▾" })
+  );
+
+  flyB.replaceChildren(
+    buildFlyoutHeader(),
+    el("div", { class: "fly-body" },
+      buildFlyoutVerdict(),
+      el("div", { class: "fly-sec-row" }, trigger, drawer),
+      buildFlyoutRoute(),
+      buildFlyoutActions()
+    )
+  );
+}
+
+function renderWindow(s) {
+  // Шапка большого окна
+  const winHd = document.getElementById("winHd");
+  winHd.replaceChildren(
+    el("div", { class: "win-mini", text: "94" }),
+    el("span", { class: "win-title", text: "Domini VPN Monitor" }),
+    el("span", { class: "win-ver", text: "v0.13.0 · Lisbon → Frankfurt" }),
+    el("nav", { class: "win-nav", "aria-label": "Разделы окна" },
+      el("span", { text: "Сейчас" }),
+      el("span", { text: "История" }),
+      el("span", { text: "Диагностика" }),
+      el("span", { class: "on" }, el("span", { class: `win-nav-dot ${s.overall}` }), document.createTextNode("Защита")),
+      el("span", { text: "Подключение" }),
+      el("span", { text: "Лог" })
+    )
+  );
+
+  // Сводная карточка оценки защиты
+  const hero = document.getElementById("secHero");
+  hero.className = `sec-hero ${s.overall}`;
+  const actions = [
+    el("button", {
+      class: "sec-btn",
+      text: "Проверить сейчас",
+      onclick: () => showToast("Проверка безопасности ПК выполнена (POST /api/security/check · 14 мс)")
+    })
+  ];
+  if (s.primaryAction) {
+    actions.unshift(el("button", {
+      class: `sec-btn ${s.primaryAction.danger ? "danger" : "primary"}`,
+      text: s.primaryAction.label,
+      onclick: () => showToast("В реальном приложении откроется системное окно Windows", s.primaryAction.uri)
+    }));
+  }
+
+  hero.replaceChildren(
+    el("div", { class: `sec-shield ${s.overall}` }, icoSvg("shield", 28)),
+    el("div", { class: "sec-hero-main" },
+      el("div", { class: "sec-hero-top" },
+        el("h3", { text: s.heroTitle }),
+        makePill(s.overall)
+      ),
+      el("p", { class: "sec-hero-desc", text: s.heroDesc }),
+      el("div", { class: "sec-hero-meta" },
+        el("span", { text: s.summaryCount }),
+        el("span", { text: "·" }),
+        el("span", { text: s.checkedAt }),
+        el("span", { text: "·" }),
+        el("span", { text: "Автопроверка раз в 6 ч" })
+      )
+    ),
+    el("div", { class: "sec-hero-actions" }, ...actions)
+  );
+
+  // 4 блока проверок
+  const grid = document.getElementById("secGrid");
+  const cards = s.blocks.map(b => {
+    const kv = el("div", { class: "sec-kv" },
+      ...b.rows.map(([k, v, st]) => el("div", { class: "sec-kv-row" },
+        el("span", { class: "k", text: k }),
+        el("span", { class: `v ${st}`, text: v })
+      ))
+    );
+    let fixBox = null;
+    if (b.fix) {
+      const fixBtns = [
+        el("button", {
+          class: `sec-btn sm ${b.st === "bad" ? "danger" : "primary"}`,
+          text: b.fix.btn,
+          onclick: () => showToast("Открытие системного окна Windows (без прав админа)", b.fix.uri)
+        }),
+        el("span", { class: "sec-uri", text: b.fix.uri })
+      ];
+      if (b.fix.btn2) {
+        fixBtns.push(el("button", {
+          class: "sec-btn sm",
+          text: b.fix.btn2,
+          onclick: () => showToast("Открытие системного окна Windows", b.fix.uri2)
+        }));
+      }
+      fixBox = el("div", { class: `sec-fix ${b.st}` },
+        el("div", { class: "sec-fix-hd", text: b.fix.title }),
+        el("ol", {}, ...b.fix.steps.map(st => el("li", { text: st }))),
+        el("div", { class: "sec-fix-acts" }, ...fixBtns)
+      );
+    }
+    return el("article", { class: "sec-block" },
+      el("div", { class: "sec-block-hd" },
+        el("div", { class: "sec-block-title" },
+          el("div", { class: "sec-block-ico" }, icoSvg(b.ico, 17)),
+          el("div", {},
+            el("h4", { text: b.title }),
+            el("span", { class: "sec-src", text: b.src })
+          )
+        ),
+        makePill(b.st, b.pill)
+      ),
+      kv,
+      el("div", { class: "sec-note", text: b.note }),
+      fixBox
+    );
+  });
+  grid.replaceChildren(...cards);
+
+  // Авто-раскрытие памятки по антивирусам, если риск или конфликт
+  document.getElementById("avRecDetails").open = Boolean(s.openRecByDefault);
+
+  // Превью метрик для админов и Jira
+  const m = s.metrics;
+  const payload = {
+    schema: "security_v1",
+    info: { user: m.user, av_vendor: m.av_vendor, av_mode: m.av_mode, os_ver: m.os_ver },
+    gauges: {
+      vpnmon_sec_status: m.sec_status,
+      vpnmon_sec_av_enabled: m.av_enabled,
+      vpnmon_sec_av_active_count: m.av_active_count,
+      vpnmon_sec_sig_uptodate: m.sig_uptodate,
+      vpnmon_sec_sig_age_hours: m.sig_age_hours,
+      vpnmon_sec_last_scan_days: m.last_scan_days,
+      vpnmon_sec_ransomware_mode: m.ransomware_mode,
+      vpnmon_sec_bitlocker_c: m.bitlocker_c,
+      vpnmon_sec_firewall_ok: m.firewall_ok,
+      vpnmon_sec_wu_age_days: m.wu_age_days,
+      vpnmon_sec_reboot_pending: m.reboot_pending,
+      vpnmon_sec_uac_enabled: m.uac_enabled
+    }
+  };
+  document.getElementById("metricsPreview").textContent = JSON.stringify(payload, null, 2);
+  document.getElementById("jiraPreview").textContent = s.jiraLine;
+}
+
+function renderAvTable() {
+  const host = document.getElementById("avTableHost");
+  const rows = AV_CATALOG.filter(a => curRegion === "all" || a.region === "both" || a.region === curRegion);
+  const tbl = el("table", { class: "sec-av-table" },
+    el("thead", {}, el("tr", {},
+      el("th", { text: "Антивирус" }),
+      el("th", { text: "Цена (1 ПК / год)" }),
+      el("th", { text: "Модули" }),
+      el("th", { text: "Особенности для удалёнки (РФ / Мир)" })
+    )),
+    el("tbody", {}, ...rows.map(a => el("tr", {},
+      el("td", {},
+        el("div", { style: "font-weight:650", text: a.name }),
+        el("span", { class: `sec-tag ${a.region === "both" ? "rec" : (a.region === "rf" ? "rf" : "")}`, text: a.badge })
+      ),
+      el("td", { text: a.price }),
+      el("td", { text: a.modules }),
+      el("td", { style: "color:var(--muted)", text: a.notes })
+    )))
+  );
+  host.replaceChildren(tbl);
+}
+
+function applyTheme(th) {
+  curTheme = th;
+  document.documentElement.setAttribute("data-theme", th);
+  for (const b of document.querySelectorAll("#themeSeg button")) {
+    b.setAttribute("aria-pressed", String(b.dataset.th === th));
+  }
+}
+
+function applySituation(sit) {
+  curSit = sit;
+  flyBExpanded = sit === "needs_attention" || sit === "risk";
+  for (const b of document.querySelectorAll("#sitSeg button")) {
+    b.setAttribute("aria-pressed", String(b.dataset.sit === sit));
+  }
+  const s = SITUATIONS[sit];
+  renderFlyouts(s);
+  renderWindow(s);
+}
+
+document.getElementById("sitSeg").addEventListener("click", (e) => {
+  const btn = e.target.closest("button[data-sit]");
+  if (btn) applySituation(btn.dataset.sit);
+});
+document.getElementById("themeSeg").addEventListener("click", (e) => {
+  const btn = e.target.closest("button[data-th]");
+  if (btn) applyTheme(btn.dataset.th);
+});
+document.getElementById("regionSeg").addEventListener("click", (e) => {
+  const btn = e.target.closest("button[data-reg]");
+  if (!btn) return;
+  curRegion = btn.dataset.reg;
+  for (const b of document.querySelectorAll("#regionSeg button")) {
+    b.setAttribute("aria-pressed", String(b.dataset.reg === curRegion));
+  }
+  renderAvTable();
+});
+
+applyTheme(curTheme);
+renderAvTable();
+applySituation(curSit);
+</script>
+</body>
+</html>

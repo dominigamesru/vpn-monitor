@@ -213,6 +213,29 @@ th { color: var(--muted); font-weight: 600; } td.num { white-space: nowrap; }
 .empty { color: var(--muted); padding: 10px 0; }
 .tablewrap { overflow-x: auto; }
 
+/* Защита ПК (вкладка #security) */
+.sec-hero { display: grid; grid-template-columns: auto minmax(0,1fr) auto; gap: 16px; align-items: center; }
+@media (max-width: 560px) { .sec-hero { grid-template-columns: auto minmax(0,1fr); } .sec-hero .btn { grid-column: 1 / -1; } }
+.sec-shield-big { width: 58px; height: 58px; border-radius: 16px; display: grid; place-items: center; background: var(--cb); color: var(--c); flex: none; }
+.sec-shield-big svg { width: 32px; height: 32px; }
+.sec-hero b { display: block; font-size: 19px; line-height: 1.25; font-weight: 650; }
+.sec-hero span { color: var(--muted); font-size: 13.5px; }
+.sec-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-bottom: 16px; }
+@media (max-width: 820px) { .sec-grid { grid-template-columns: 1fr; } }
+.sec-card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px; display: grid; gap: 10px; align-content: start; }
+.sec-card.bad { border-color: color-mix(in srgb, var(--bad) 45%, var(--line)); }
+.sec-card.warn { border-color: color-mix(in srgb, var(--warn) 45%, var(--line)); }
+.sec-card-hd { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.sec-card-hd h3 { margin: 0; font-size: 15px; font-weight: 650; }
+.sec-card .sec-sum { margin: 0; font-size: 13.5px; color: var(--ink); }
+.sec-kv { display: grid; gap: 5px; border-top: 1px solid var(--line); padding-top: 10px; font-size: 13px; }
+.sec-kv .r { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
+.sec-kv .k { color: var(--muted); }
+.sec-kv .v { font-weight: 500; text-align: right; overflow-wrap: anywhere; }
+.sec-tab-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-left: 5px; vertical-align: 1px; background: var(--c); }
+.sec-priv summary { cursor: pointer; }
+.sec-priv pre { margin: 10px 0 0; padding: 10px 12px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--line); font: 12px/1.5 ui-monospace, Consolas, monospace; white-space: pre-wrap; word-break: break-word; overflow: auto; }
+
 /* Настройки */
 .adgrid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; }
 @media (max-width: 760px) { .adgrid { grid-template-columns: 1fr; } }
@@ -276,7 +299,7 @@ pre.log { background: var(--surface-2); border-radius: 10px; padding: 12px; over
   <header class="top">
     <h1><span class="mini idle" id="mini" tabindex="0">…</span> Domini VPN Monitor <a class="ver" id="ver" href="#release-notes" target="_blank" rel="noopener" title="Что нового во всех версиях — откроется в новой вкладке"></a> <span class="hdr-loc" id="loc" hidden></span></h1>
     <nav class="tabs" aria-label="Разделы">
-      <a href="#now">Сейчас</a><a href="#history">История</a><a href="#settings">Настройки</a><a href="#agent">AI-агент</a>
+      <a href="#now">Сейчас</a><a href="#history">История</a><a href="#security" id="secTabLink">Защита</a><a href="#settings">Настройки</a><a href="#agent">AI-агент</a>
     </nav>
     <button class="ib" id="themeBtn" type="button" aria-label="Тема окна"></button>
   </header>
@@ -345,6 +368,18 @@ pre.log { background: var(--surface-2); border-radius: 10px; padding: 12px; over
     </details>
   </section>
 
+  <!-- ЗАЩИТА ПК (диагностика без прав администратора) -->
+  <section data-tab="security" hidden>
+    <div class="card">
+      <div class="sec-hero" id="secHero"></div>
+    </div>
+    <div class="sec-grid" id="secGrid"></div>
+    <details class="card sec-priv" id="secPrivBox">
+      <summary><b>Что видят админы и поддержка</b> <span class="st">только сводный статус, без путей файлов и ключей восстановления</span></summary>
+      <pre id="secPrivPre"></pre>
+    </details>
+  </section>
+
   <!-- ПОДКЛЮЧЕНИЕ -->
   <section data-tab="settings" hidden>
     <div class="card">
@@ -368,6 +403,9 @@ pre.log { background: var(--surface-2); border-radius: 10px; padding: 12px; over
         <h2>Меню у иконки</h2>
         <p class="sub">Что показывать по клику на иконку в трее.</p>
         <div class="choice" id="viewChoice"></div>
+        <h2 style="margin-top:18px">Статус защиты ПК в меню трея</h2>
+        <p class="sub">Иконка щита перед «Domini VPN», компактный блок в меню или оба. По умолчанию выключено.</p>
+        <div class="choice" id="secTrayChoice"></div>
         <h2 style="margin-top:18px">Тон фраз и анимация</h2>
         <p class="sub">Для статуса в трее и окне. В отчётах и заявках Jira — всегда строго деловой текст.</p>
         <div class="choice" id="toneChoice"></div>
@@ -1221,6 +1259,18 @@ function renderConn() {
   const views = { route: "Маршрут", dash: "Приборная панель", strip: "Лента часа" };
   const curView = S.prefs.view === "gauge" || S.prefs.view === "panel" ? "dash" : S.prefs.view;
   $("#viewChoice").replaceChildren(...Object.entries(views).map(([k, n]) => { const b = el("button", { type: "button", "aria-pressed": String(curView === k), text: n }); b.addEventListener("click", async () => { await api("/api/prefs", { method: "POST", body: JSON.stringify({ view: k }) }); poll(true); }); return b; }));
+  const curSh = !!S.prefs.security_tray_shield, curBl = !!S.prefs.security_tray_block;
+  const secTrayOpts = [
+    ["off", "Не показывать", false, false],
+    ["shield", "Щит", true, false],
+    ["block", "Блок", false, true],
+    ["both", "Оба", true, true],
+  ];
+  $("#secTrayChoice").replaceChildren(...secTrayOpts.map(([, label, sh, bl]) => {
+    const b = el("button", { type: "button", "aria-pressed": String(curSh === sh && curBl === bl), text: label });
+    b.addEventListener("click", async () => { await api("/api/prefs", { method: "POST", body: JSON.stringify({ security_tray_shield: sh, security_tray_block: bl }) }); poll(true); });
+    return b;
+  }));
   const tones = { ny: "Новогодний", fun: "С юмором", strict: "Обычный" };
   const curTone = S.prefs.tone || "ny";
   $("#toneChoice").replaceChildren(...Object.entries(tones).map(([k, n]) => { const b = el("button", { type: "button", "aria-pressed": String(curTone === k), text: n }); b.addEventListener("click", async () => { await api("/api/prefs", { method: "POST", body: JSON.stringify({ tone: k }) }); poll(true); }); return b; }));
@@ -1395,8 +1445,72 @@ $("#updNow").addEventListener("click", async () => { const b = $("#updNow"); b.d
   S.installing = true; renderUpdate(); });
 $("#newsOk").addEventListener("click", async () => { $("#newsBanner").hidden = true; await api("/api/prefs", { method: "POST", body: JSON.stringify({ last_seen_version: S.version }) }); });
 
+// ---------- ЗАЩИТА ПК ----------
+const SEC_WORD = { good: "норма", warn: "требует внимания", bad: "есть риск", idle: "нет данных" };
+function shieldSvg(st) {
+  const s = sv("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" });
+  s.append(sv("path", { d: "M12 2.5 4.5 5.6v5.8c0 5.1 3.2 9.4 7.5 10.6 4.3-1.2 7.5-5.5 7.5-10.6V5.6L12 2.5z", fill: "currentColor", opacity: ".16", stroke: "currentColor", "stroke-width": 1.8, "stroke-linejoin": "round" }));
+  if (st === "good") s.append(sv("path", { d: "M8.8 12.2 11 14.4 15.5 9.8", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round" }));
+  else if (st === "warn") s.append(sv("path", { d: "M12 8.2v4.6M12 15.8h.01", fill: "none", stroke: "currentColor", "stroke-width": 2.1, "stroke-linecap": "round" }));
+  else if (st === "bad") s.append(sv("path", { d: "M9.5 9.5l5 5M14.5 9.5l-5 5", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round" }));
+  else s.append(sv("path", { d: "M9 12h6", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round" }));
+  return s;
+}
+function renderSecurity() {
+  const sec = S?.security, busy = !!S?.security_checking;
+  const tabLink = $("#secTabLink");
+  if (tabLink) {
+    const showDot = sec && (sec.status === "warn" || sec.status === "bad");
+    tabLink.replaceChildren(document.createTextNode("Защита"), ...(showDot ? [el("span", { class: `sec-tab-dot ${sec.status}`, "aria-hidden": "true" })] : []));
+  }
+  const hero = $("#secHero"), grid = $("#secGrid"), priv = $("#secPrivPre");
+  if (!hero || !grid) return;
+  const st = sec?.status || "idle";
+  const btn = el("button", { class: busy ? "btn busy" : "btn", type: "button", text: busy ? "Проверяю…" : "Проверить защиту" });
+  if (busy) btn.disabled = true;
+  btn.addEventListener("click", async () => { btn.disabled = true; btn.classList.add("busy"); btn.textContent = "Проверяю…"; await api("/api/security/check", { method: "POST", body: "{}" }).catch(() => {}); poll(true); });
+  const title = sec ? sec.title : busy ? "Проверяю защиту ПК…" : "Диагностика защиты ПК";
+  const sub = sec ? `${sec.subtitle}${sec.checked_at_ms ? ` · проверено в ${hhmm(sec.checked_at_ms)}` : ""}` : "Проверка антивируса, защиты от вымогателей, BitLocker, брандмауэра и обновлений Windows без прав администратора.";
+  hero.replaceChildren(
+    el("div", { class: `sec-shield-big ${st}` }, shieldSvg(st)),
+    el("div", {}, el("b", { text: title }), el("span", { text: sub })),
+    btn,
+  );
+  if (!sec) {
+    grid.replaceChildren(el("div", { class: "card", style: "grid-column:1/-1" }, el("p", { class: "sub", style: "margin:0", text: busy ? "Собираю данные из Windows Security Center, Defender и BitLocker…" : "Нажмите «Проверить защиту» или подождите несколько секунд после запуска." })));
+    if (priv) priv.textContent = "Нет данных — проверка ещё не выполнялась.";
+    return;
+  }
+  grid.replaceChildren(...(sec.blocks || []).map((b) => {
+    const kv = el("div", { class: "sec-kv" }, ...(b.details || []).map(([k, v]) => el("div", { class: "r" }, el("span", { class: "k", text: k }), el("span", { class: "v", text: v }))));
+    const act = b.action_target ? el("div", { class: "row" }, (() => {
+      const ab = el("button", { class: "btn ghost sm", type: "button", text: b.action_label || "Открыть настройки" });
+      ab.addEventListener("click", () => api("/api/security/open", { method: "POST", body: JSON.stringify({ target: b.action_target }) }).catch(() => {}));
+      return ab;
+    })()) : null;
+    return el("div", { class: `sec-card ${b.status}` },
+      el("div", { class: "sec-card-hd" }, el("h3", { text: b.title }), badge(b.status, SEC_WORD[b.status] || b.status)),
+      el("p", { class: "sec-sum", text: b.summary }),
+      kv,
+      act,
+    );
+  }));
+  if (priv) {
+    const summaryObj = {
+      status: sec.status,
+      code: sec.code,
+      av_products: (sec.av_products || []).map((a) => ({ name: a.name, vendor: a.vendor, state: a.state, signatures_up_to_date: a.signatures_up_to_date })),
+      ransomware_mode: sec.ransomware_mode,
+      bitlocker: (sec.bitlocker || []).map((d) => ({ drive: d.drive, code: d.code, status: d.status })),
+      firewall: sec.firewall,
+      updates: sec.updates,
+    };
+    priv.textContent = `Строка в сводке Jira:\n${sec.jira_line}\n\nСтруктурированные данные (diagnostics.json → security):\n${JSON.stringify(summaryObj, null, 2)}`;
+  }
+}
+
 // ---------- вкладки и опрос ----------
-const TABS = ["now", "history", "settings", "agent", "release-notes", "welcome"];
+const TABS = ["now", "history", "security", "settings", "agent", "release-notes", "welcome"];
 // первый запуск (v0.9): шаги отмечаются по живому состоянию
 function renderWelcome() { if (!$("section[data-tab=welcome]") || $("section[data-tab=welcome]").hidden) return;
   const sn = S?.snapshot, r = sn?.route, svc = r?.services || [];
@@ -1415,7 +1529,7 @@ async function finishWelcome() { await api("/api/prefs", { method: "POST", body:
 function showTab() { let [t, part] = location.hash.slice(1).split("/"); if (t === "log" || t === "conn") t = "settings"; if (!TABS.includes(t)) t = "now";
   document.querySelectorAll("section[data-tab]").forEach((s) => { s.hidden = s.dataset.tab !== t; });
   document.querySelectorAll("nav.tabs a").forEach((a) => a.setAttribute("aria-current", a.getAttribute("href") === `#${t}` ? "page" : "false"));
-  if (t === "history") { loadHistory(); loadNets(); } if (t === "settings") { pollDiag(); loadLog(); loadTickets(); } if (t === "welcome") renderWelcome(); if (t === "agent") renderAgent(); if (t === "release-notes") renderNotes();
+  if (t === "history") { loadHistory(); loadNets(); } if (t === "security") renderSecurity(); if (t === "settings") { pollDiag(); loadLog(); loadTickets(); } if (t === "welcome") renderWelcome(); if (t === "agent") renderAgent(); if (t === "release-notes") renderNotes();
   // #settings/diagnostics — из меню у иконки «Поддержка в Jira»: диагностика и запрос в поддержку
   // #settings/support — кнопка «Поддержка в Jira» в меню у иконки (0.9.5): сразу диалог запроса; адрес — на диагностику,
   // чтобы повторный клик в меню снова открыл диалог (тот же адрес не даёт hashchange)
@@ -1444,7 +1558,7 @@ async function poll(once) { clearTimeout(pt);
   try { S = await api("/api/state"); } catch { off = true; $("#offlineBanner").hidden = false; pt = setTimeout(() => poll(), 4000); return; }
   // 0.9.11: последнее состояние — в браузер, чтобы после перезагрузки сразу показать его, а не «нет данных» и вход
   try { localStorage.setItem("vpnmon.state", JSON.stringify(S)); } catch {}
-  renderAll(once); pt = setTimeout(() => poll(), S?.checking ? 1000 : 4000); }
+  renderAll(once); pt = setTimeout(() => poll(), S?.checking || S?.security_checking ? 1000 : 4000); }
 function renderAll(once) {
   try { if (off) { off = false; $("#offlineBanner").hidden = true; }
     applyTheme();
@@ -1452,7 +1566,7 @@ function renderAll(once) {
     const fk = `${S.snapshot?.at ?? 0}-${S.checking}`; const fav = $("#favicon"); if (fav && fk !== poll.fk) { poll.fk = fk; fav.href = `/favicon.ico?s=${encodeURIComponent(fk)}`; }
     renderHeader(); renderAnnounce(); renderPending(); renderCustomTargets(); renderWelcome(); renderNotifyBanner();
     $("#loginBanner").hidden = !!S.login || !(S.snapshot?.targets || []).some((t) => t.note);
-    renderNow(); renderConn(); renderUpdate(); if (!once) news();
+    renderNow(); renderSecurity(); renderConn(); renderUpdate(); if (!once) news();
     const at = S.snapshot?.at || 0; if (at !== lastAt) { lastAt = at; if (!$("section[data-tab=history]").hidden) loadHistory(); }
     $("#jsErr").hidden = true;
   } catch (e) { pageError(e); } }
