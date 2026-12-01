@@ -267,6 +267,12 @@ pub struct Prefs {
     /// Кеш геолокации (город/страна), привязанный к отпечатку сети (`wifi:SSID|BSSID` или `cable:GW|MAC`), чтобы город не скакал.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub geo_cache: std::collections::BTreeMap<String, crate::net::GeoInfo>,
+    /// Последняя подтверждённая реальная локация без VPN (показывается в шапке даже если приложение открыли с уже включённым VPN).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_real_geo: Option<crate::net::GeoInfo>,
+    /// Кеш локации выхода под VPN по ключу `(клиент|сервер/профиль)` — обновляется при смене сервера VPN.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub vpn_geo_cache: std::collections::BTreeMap<String, crate::net::GeoInfo>,
     /// 0.11.2: пользовательские сервисы для отслеживания (в истории, в UI и в запросах сисадминам).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub custom_targets: Vec<CustomTarget>,
@@ -297,6 +303,8 @@ impl Default for Prefs {
             slot: None,
             world_requires_happ: None,
             geo_cache: Default::default(),
+            last_real_geo: None,
+            vpn_geo_cache: Default::default(),
             custom_targets: Vec::new(),
             pending_targets: Vec::new(),
             tone: d_tone(),

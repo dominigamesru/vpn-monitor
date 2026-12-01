@@ -46,6 +46,14 @@ button:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--accent
 .hd .lnk { cursor: pointer; border-bottom: 1px dotted var(--faint); }
 .hd .beta { font-size: 10.5px; padding: 0 5px; border-radius: 4px; background: var(--warn-bg); color: var(--warn); font-weight: 600; }
 .hd .sp { flex: 1; }
+.loc-sub { display: flex; align-items: center; gap: 6px; padding: 2px 16px 0; font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; }
+.loc-sub[hidden] { display: none; }
+.loc-sub .loc-in { display: inline-flex; align-items: center; gap: 5px; min-width: 0; cursor: help; }
+.loc-sub .vpn-city { color: var(--ink); font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
+.loc-sub .arr { color: var(--faint); font-size: 11px; line-height: 1; }
+.loc-sub .tag { font-size: 10.5px; padding: 0 5px; border-radius: 4px; font-weight: 600; flex: none; }
+.loc-sub .tag.on { background: var(--good-bg); color: var(--good); }
+.loc-sub .tag.off { background: var(--bad-bg); color: var(--bad); }
 .ib { width: 30px; height: 30px; border-radius: 8px; border: 0; background: none; color: var(--muted); display: grid; place-items: center; flex: none; }
 .ib:hover { background: var(--bg-2); color: var(--ink); }
 .ib.on { color: var(--accent); }
@@ -126,7 +134,7 @@ svg.branchline path { fill: none; stroke-width: 2; }
 /* низ: под разделителем — строка уведомлений фиксированной высоты (текст появляется, ничего не скачет), под ней — учётная запись и иконки */
 .bottom { border-top: 1px solid var(--line); }
 .ft { display: flex; align-items: center; gap: 2px; padding: 2px 10px 8px 14px; }
-.user { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; background: none; border: 0; padding: 6px 8px; margin-left: -8px; border-radius: 8px; max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.user { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; background: none; border: 0; padding: 6px 8px; margin-left: -8px; border-radius: 8px; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .user:hover { background: var(--bg-2); }
 .ft .sp { flex: 1; }
 /* строка уведомлений + новогодняя микро-сценка справа над разделителем */
@@ -212,6 +220,7 @@ svg.branchline path { fill: none; stroke-width: 2; }
 </head>
 <body>
 <div class="hd" id="hd"></div>
+<div class="loc-sub" id="locSub" hidden></div>
 <div id="root"></div>
 <div id="scrim" class="scrim" hidden></div>
 <div id="pop" class="pop" hidden role="dialog" aria-modal="true"></div>
@@ -838,9 +847,33 @@ function header() {
   const VIEWS = [["route", "маршрут", "vRoute"], ["dash", "приборная панель", "vDash"], ["strip", "лента часа", "vStrip"]];
   const vi = Math.max(0, VIEWS.findIndex(([k]) => k === view));
   const viewBtn = h("button", { class: "ib", type: "button", "aria-label": `Вид меню: ${VIEWS[vi][1]}`, title: `Вид: ${VIEWS[vi][1]} — нажмите, чтобы сменить`, onclick: async () => { const next = VIEWS[(vi + 1) % VIEWS.length][0]; S.prefs.view = next; render(); await api("/api/prefs", { method: "POST", body: JSON.stringify({ view: next }) }); } }, icon(VIEWS[vi][2]));
-  const fl = flagSvg(S?.country_code);
-  const cityNode = S?.city ? h("span", { style: "display:inline-flex;align-items:center;gap:4px" }, ...["·", fl, S.city, "·"].filter(Boolean)) : h("span", { text: "·" });
-  $("#hd").replaceChildren(...[h("b", { text: "Domini VPN" }), cityNode, ver, beta ? h("span", { class: "beta", text: "бета" }) : null, h("span", { class: "sp" }), when, viewBtn, themeBtn].filter(Boolean));
+  $("#hd").replaceChildren(...[h("b", { text: "Domini VPN" }), ver, beta ? h("span", { class: "beta", text: "бета" }) : null, h("span", { class: "sp" }), when, viewBtn, themeBtn].filter(Boolean));
+  const locSub = $("#locSub");
+  const vpnOn = !!(sn?.client && sn.badge !== "novpn" && sn.badge !== "offline" && sn.badge !== "captive");
+  const realFl = flagSvg(S?.country_code), realTxt = S?.city || S?.country_code || "";
+  const vpnFl = vpnOn ? flagSvg(S?.vpn_country_code) : null, vpnTxt = vpnOn ? (S?.vpn_city || S?.vpn_country_code || "") : "";
+  if (realTxt || vpnTxt) {
+    locSub.hidden = false;
+    const inner = tip(h("span", { class: "loc-in" }, ...[
+      realFl,
+      realTxt ? h("span", { text: realTxt }) : null,
+      vpnOn ? h("span", { class: "arr", text: "→" }) : null,
+      vpnOn ? vpnFl : null,
+      vpnOn ? h("span", { class: "vpn-city", text: vpnTxt || "…" }) : null,
+      h("span", { class: `tag ${vpnOn ? "on" : "off"}`, text: vpnOn ? "VPN" : "без VPN" }),
+    ].filter(Boolean)), () => tipBox(
+      h("div", { class: "big", text: vpnOn ? "Подключение через VPN" : "Подключение напрямую (без VPN)" }),
+      kv([
+        ["Локация без VPN", realTxt ? `${realTxt}${S?.country_code && S.country_code !== realTxt ? ` (${S.country_code})` : ""}` : "не определена"],
+        ["Локация с VPN", vpnOn ? (vpnTxt ? `${vpnTxt}${S?.vpn_country_code && S.vpn_country_code !== vpnTxt ? ` (${S.vpn_country_code})` : ""}` : "определяется…") : "VPN выключен"],
+        vpnOn ? ["Клиент VPN", clientFull()] : null,
+      ]),
+    ));
+    locSub.replaceChildren(inner);
+  } else {
+    locSub.hidden = true;
+    locSub.replaceChildren();
+  }
 }
 function pauseItems(m) {
   const set = async (body) => { await api("/api/pause", { method: "POST", body: JSON.stringify(body) }); closePop(); refresh(); };

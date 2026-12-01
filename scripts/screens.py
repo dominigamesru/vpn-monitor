@@ -125,10 +125,12 @@ def history(now, hours, step_min):
         t = now - (n - i) * step_min * 60000
         off = n * 0.62 < i < n * 0.66
         slow = n * 0.35 < i < n * 0.45
+        vc_cc, vc_ci = ("DE", "Frankfurt") if i < n * 0.45 else ("NL", "Amsterdam")
         recs.append({"t": t, "c": "red" if off else "yellow" if slow else "green", "b": "novpn" if off else "score",
                      "s": None if off else (55 if slow else 88), "lat": None if off else 200 + (i % 5) * 9 + (180 if slow else 0),
                      "spd": None if off else (2.5 if slow else 12 + (i % 3)), "inet": 15.0 if i % 6 == 0 else None,
-                     "ilat": 40 + (i % 4) * 5, "ovh": None if off else 150 + (i % 5) * 9, "share": None, "vpn": "OpenVPN Connect"})
+                     "ilat": 40 + (i % 4) * 5, "ovh": None if off else 150 + (i % 5) * 9, "share": None, "vpn": "OpenVPN Connect",
+                     "rc": "PT", "rci": "Lisbon", "vc_cc": None if off else vc_cc, "vc_ci": None if off else vc_ci})
     return recs
 
 
@@ -141,8 +143,11 @@ def state_json(key, now, view="route"):
             "explain": "", "internet_latency": 40, "advice": ADVICE.get(key, []),
             "baseline": {"latency_ms": 205, "speed_mbps": 12.6, "samples": 900, "client": "OpenVPN Connect / vpn.dominigames.com [DG_Rykov_Sergey_main]"}}
     ver = cargo_version()
+    vpn_on = st["badge"] not in ("novpn", "offline", "captive")
     return {"version": ver, "latest": ver, "checking": False, "thresholds": TH, "snapshot": snap,
-            "login": "rykov_sergey", "city": "Москва", "updated_ms": now - 5 * 3600000, "autostart": True,
+            "login": "rykov_sergey", "city": "Lisbon", "country_code": "PT",
+            "vpn_city": "Frankfurt" if vpn_on else None, "vpn_country_code": "DE" if vpn_on else None,
+            "updated_ms": now - 5 * 3600000, "autostart": True,
             "intervals": {"green_sec": 180, "alert_sec": 60, "full_min": 30, "internet_min": 15, "update_min": 30},
             "prefs": {"view": view, "channel": "latest", "pause_until_ms": now + 47 * 60000 if paused else None,
                       "theme": "", "last_seen_version": "0.6.0",
@@ -157,9 +162,9 @@ def frames(now):
     hour, day, week = history(now, 1, 3), history(now, 24, 10), history(now, 24 * 7, 60)
     out = []
     for key, name, _ in STATES:
-        out.append(("Меню у иконки — состояния", name, "flyout", 372, 0, "", {"state": state_json(key, now), "hour": hour}))
+        out.append(("Меню у иконки — состояния", name, "flyout", 446, 0, "", {"state": state_json(key, now), "hour": hour}))
     for view, name in (("route", "Маршрут"), ("dash", "Приборная панель"), ("strip", "Лента часа")):
-        out.append(("Меню у иконки — виды", name, "flyout", 372, 0, "", {"state": state_json("slowsvn", now, view), "hour": hour}))
+        out.append(("Меню у иконки — виды", name, "flyout", 446, 0, "", {"state": state_json("slowsvn", now, view), "hour": hour}))
     for key, name, tab in (("ok", "Окно — «Сейчас», всё в порядке", "now"), ("slowsvn", "Окно — «Сейчас», SVN медленный", "now"),
                            ("slowsvn", "Окно — «История»", "history"), ("ok", "Окно — «Настройки»", "settings")):
         out.append(("Окно в браузере", name, "index", 1100, 900, tab,

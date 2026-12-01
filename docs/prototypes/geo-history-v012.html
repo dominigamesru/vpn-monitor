@@ -1,0 +1,603 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Прототип: две страны в шапке, вехи флагов в истории и сводка для Jira</title>
+<style>
+:root {
+  --page: #eef1f5; --bg: #ffffff; --bg-2: #f3f5f8; --ink: #15202e; --muted: #5a6b80; --faint: #8b9bb0; --line: #e2e7ee; --axis: #c9d2dd;
+  --accent: #2f5bea; --accent-ink: #ffffff;
+  --good: #1f9d55; --warn: #c98a00; --bad: #d6453d; --idle: #8b9bb0;
+  --good-bg: #e6f5ec; --warn-bg: #fbf1d9; --bad-bg: #fbe7e5; --idle-bg: #edf0f4;
+  --tip-bg: #15202e; --tip-ink: #f3f6fa; --tip-muted: #a9b6c7;
+  --vc0: #2f5bea; --vc1: #8b5cf6; --vc2: #0891b2; --vc3: #db2777;
+  --font: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+}
+:root[data-theme="dark"] {
+  --page: #0d131b; --bg: #161f2a; --bg-2: #1f2935; --ink: #e8eef5; --muted: #93a3b7; --faint: #6f8096; --line: #263342; --axis: #34445a;
+  --accent: #6f93ff; --accent-ink: #0d131b;
+  --good: #3cc274; --warn: #e8b23a; --bad: #f0675e; --idle: #7d8ca0;
+  --good-bg: #163323; --warn-bg: #3a2e10; --bad-bg: #3d1b19; --idle-bg: #263140;
+  --tip-bg: #0d131b; --tip-ink: #e8eef5; --tip-muted: #8d9db2;
+  --vc0: #6f93ff; --vc1: #a78bfa; --vc2: #22d3ee; --vc3: #f472b6;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 14px/1.45 var(--font); font-feature-settings: "tnum" 1; padding: 20px; }
+.wrap { max-width: 1120px; margin: 0 auto; display: grid; gap: 20px; }
+.topbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.topbar h1 { margin: 0; font-size: 19px; font-weight: 650; }
+.topbar p { margin: 2px 0 0; font-size: 12.5px; color: var(--muted); }
+.controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.seg { display: inline-flex; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 3px; gap: 2px; }
+.seg button { border: 0; background: none; color: var(--muted); font: inherit; font-size: 12.5px; padding: 5px 10px; border-radius: 7px; cursor: pointer; }
+.seg button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.section-card { background: var(--bg); border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px; display: grid; gap: 14px; }
+.section-card h2 { margin: 0; font-size: 16px; font-weight: 650; }
+.sub { margin: 0; font-size: 12.5px; color: var(--muted); }
+.grid-flyouts { display: grid; grid-template-columns: repeat(auto-fit, minmax(372px, 1fr)); gap: 16px; align-items: start; }
+.var-box { display: grid; gap: 8px; }
+.var-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.var-head b { font-size: 13px; }
+.var-head span { font-size: 11.5px; color: var(--muted); }
+.badge-rec { font-size: 11px; padding: 1px 6px; border-radius: 999px; background: var(--good-bg); color: var(--good); font-weight: 600; margin-left: 6px; }
+
+/* ---- Имитация меню у иконки (ровно 372 px как в WebView2) ---- */
+.flyout { width: 372px; max-width: 100%; background: var(--bg); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 12px 30px rgba(0,0,0,.16); overflow: hidden; }
+:root[data-theme="dark"] .flyout { background: #1b2430; border-color: #2c3948; }
+.f-hd { display: flex; align-items: center; gap: 7px; padding: 10px 10px 0 14px; font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; }
+.f-hd b { color: var(--ink); font-size: 13.5px; font-weight: 650; }
+.f-hd .lnk { cursor: pointer; border-bottom: 1px dotted var(--faint); }
+.f-hd .beta { font-size: 10.5px; padding: 0 5px; border-radius: 4px; background: var(--warn-bg); color: var(--warn); font-weight: 600; }
+.f-hd .sp { flex: 1; }
+.f-hd .ib { width: 28px; height: 28px; border-radius: 8px; border: 0; background: none; color: var(--muted); display: grid; place-items: center; flex: none; padding: 0; }
+.f-hd .ib svg { width: 16px; height: 16px; }
+
+/* Две страны в шапке трея */
+.loc-pair { display: inline-flex; align-items: center; gap: 4px; cursor: help; }
+.loc-pill { display: inline-flex; align-items: center; gap: 4px; padding: 1px 6px; border-radius: 6px; background: var(--bg-2); font-size: 11.5px; color: var(--ink); cursor: help; }
+.loc-arr { color: var(--faint); font-size: 11px; line-height: 1; }
+.loc-subrow { display: flex; align-items: center; gap: 6px; padding: 3px 14px 0; font-size: 11.5px; color: var(--muted); }
+.loc-subrow .tag-vpn { font-size: 10.5px; padding: 0 5px; border-radius: 4px; background: var(--good-bg); color: var(--good); font-weight: 600; }
+.loc-subrow .tag-off { font-size: 10.5px; padding: 0 5px; border-radius: 4px; background: var(--bad-bg); color: var(--bad); font-weight: 600; }
+
+/* Тело меню трея (мини-превью контекста) */
+.f-body { padding: 10px 14px 12px; display: grid; gap: 10px; }
+.f-verdict { display: grid; grid-template-columns: auto 1fr; gap: 10px; align-items: center; }
+.f-idx { width: 42px; height: 42px; border-radius: 11px; display: grid; place-items: center; font-size: 17px; font-weight: 700; }
+.f-idx.good { background: var(--good-bg); color: var(--good); }
+.f-idx.bad { background: var(--bad-bg); color: var(--bad); }
+.f-verdict h3 { margin: 0; font-size: 14.5px; font-weight: 650; }
+.f-verdict .f-sub { font-size: 12px; color: var(--muted); }
+.f-route-mini { display: flex; align-items: center; justify-content: space-between; font-size: 12px; color: var(--muted); padding-top: 8px; border-top: 1px solid var(--line); }
+
+/* ---- Шапка основного окна ---- */
+.win-hd { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); }
+.win-hd .mini { width: 26px; height: 26px; border-radius: 7px; display: grid; place-items: center; font-size: 12px; font-weight: 700; background: var(--good-bg); color: var(--good); }
+.win-hd .mini.bad { background: var(--bad-bg); color: var(--bad); }
+.win-hd .title { font-size: 15px; font-weight: 650; }
+.win-hd .ver { font-size: 12px; color: var(--muted); border-bottom: 1px dotted var(--faint); }
+.win-hd .nav { margin-left: auto; display: flex; gap: 4px; font-size: 12.5px; color: var(--muted); }
+.win-hd .nav span { padding: 4px 10px; border-radius: 7px; }
+.win-hd .nav span.on { background: var(--bg-2); color: var(--ink); font-weight: 600; }
+
+/* ---- История: «Где было плохо» ---- */
+.legend { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; font-size: 12px; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 5px; }
+.legend b { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+.legend .good b { background: var(--good); }
+.legend .warn b { background: var(--warn); }
+.legend .bad b { background: var(--bad); }
+.legend .idle b { background: var(--idle); }
+.vc-legend { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; font-size: 12px; color: var(--muted); padding: 6px 10px; border-radius: 8px; background: var(--bg-2); }
+.vc-legend .chip { display: inline-flex; align-items: center; gap: 5px; color: var(--ink); font-weight: 500; }
+.vc-legend .chip i { width: 8px; height: 8px; border-radius: 2px; display: inline-block; }
+.chart-wrap { position: relative; }
+.chart-wrap svg { width: 100%; display: block; overflow: visible; }
+.chart-wrap svg text { font: 11.5px var(--font); fill: var(--muted); }
+.chart-wrap svg text.m-lbl { font: 10.5px var(--font); font-weight: 600; fill: var(--ink); }
+.chart-wrap svg text.m-off { font: 10px var(--font); font-weight: 600; fill: var(--bad); }
+
+/* Живой тултип */
+.floating-tip { position: fixed; pointer-events: none; z-index: 999; background: var(--tip-bg); color: var(--tip-ink); border-radius: 10px; padding: 10px 12px; font-size: 12.5px; box-shadow: 0 10px 30px rgba(0,0,0,.3); min-width: 245px; display: grid; gap: 5px; opacity: 0; transition: opacity .12s; }
+.floating-tip.show { opacity: 1; }
+.floating-tip .mut { color: var(--tip-muted); font-size: 11.5px; }
+.floating-tip .r { display: flex; justify-content: space-between; align-items: center; gap: 14px; }
+.floating-tip .k { color: var(--tip-muted); display: inline-flex; align-items: center; gap: 6px; }
+.floating-tip .v { font-weight: 600; display: inline-flex; align-items: center; gap: 5px; }
+.floating-tip .sep { height: 1px; background: rgba(255,255,255,.12); margin: 2px 0; }
+.floating-tip .dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+.floating-tip .dot.good { background: var(--good); }
+.floating-tip .dot.warn { background: var(--warn); }
+.floating-tip .dot.bad { background: var(--bad); }
+.floating-tip .dot.idle { background: var(--idle); }
+
+/* Превью сводки для Jira */
+pre.jira { margin: 0; padding: 14px 16px; border-radius: 10px; background: var(--bg-2); border: 1px solid var(--line); font: 12.5px/1.55 ui-monospace, Consolas, monospace; overflow-x: auto; white-space: pre-wrap; color: var(--ink); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="topbar">
+    <div>
+      <h1>Прототип: две страны в шапке, вехи флагов в истории и сводка для Jira</h1>
+      <p>Наведите мышкой на полосы и флаги-вехи в «Где было плохо», переключайте ситуации и тему — выберите понравившийся вариант.</p>
+    </div>
+    <div class="controls">
+      <div class="seg" id="sitSeg" role="group" aria-label="Ситуация">
+        <button data-sit="vpn_de" aria-pressed="true">VPN: PT → DE</button>
+        <button data-sit="vpn_nl_beta" aria-pressed="false">VPN + бета: PT → NL</button>
+        <button data-sit="no_vpn" aria-pressed="false">Без VPN: PT</button>
+        <button data-sit="travel" aria-pressed="false">Поездка: ES → FI</button>
+      </div>
+      <div class="seg" id="themeSeg" role="group" aria-label="Тема">
+        <button data-th="dark" aria-pressed="true">Тёмная</button>
+        <button data-th="light" aria-pressed="false">Светлая</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 1. ШАПКА МЕНЮ В ТРЕЕ И ОКНА -->
+  <section class="section-card">
+    <div>
+      <h2>1. Шапка трея (372 px) и окна: без точек «·», явно видны реальная и VPN-страна</h2>
+      <p class="sub">Когда VPN выключен — показывается только реальная локация (последняя без VPN). Когда VPN включён — видно откуда вы реально выходите и куда ведёт туннель. При наведении на флаги — полная подсказка с городами.</p>
+    </div>
+    <div class="grid-flyouts">
+      <!-- Вариант A -->
+      <div class="var-box">
+        <div class="var-head"><b>Вариант A — компактная пилюля «флаг → флаг» в шапке <span class="badge-rec">Рекомендую</span></b><span>влезает даже с «бета»</span></div>
+        <div class="flyout" id="flyA"></div>
+      </div>
+      <!-- Вариант B -->
+      <div class="var-box">
+        <div class="var-head"><b>Вариант B — вторая мини-строка с городами под шапкой</b><span>видно оба города сразу</span></div>
+        <div class="flyout" id="flyB"></div>
+      </div>
+    </div>
+    <div>
+      <p class="sub" style="margin-bottom:8px"><b>Шапка большого окна (index.html)</b> — здесь места достаточно, оба города и флага спокойно влезают в одну строку без точек:</p>
+      <div class="win-hd" id="winHd"></div>
+    </div>
+  </section>
+
+  <!-- 2. ИСТОРИЯ: ГДЕ БЫЛО ПЛОХО -->
+  <section class="section-card">
+    <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px">
+      <div>
+        <h2>2. История → «Где было плохо» (без отдельной строки «Клиент VPN»)</h2>
+        <p class="sub">Клиент VPN и обе локации перенесены в тултип. Над полосой «VPN включён» — вехи флагов стран в точках переключения VPN / отключения / смены реальной страны.</p>
+      </div>
+      <div class="seg" id="mileSeg" role="group" aria-label="Стиль вех">
+        <button data-ms="pins" aria-pressed="true">Вариант 1: Флаг-пины (вехи)</button>
+        <button data-ms="pills" aria-pressed="false">Вариант 2: Флаг + код страны</button>
+      </div>
+    </div>
+    <div class="legend" id="laneLegend">
+      <span class="good"><b></b>норма</span>
+      <span class="warn"><b></b>так себе</span>
+      <span class="bad"><b></b>плохо</span>
+      <span class="idle"><b></b>нет данных</span>
+    </div>
+    <div class="vc-legend" id="vcLegend"></div>
+    <div class="chart-wrap" id="lanesHost"></div>
+  </section>
+
+  <!-- 3. СВОДКА ДЛЯ JIRA (7 ДНЕЙ) -->
+  <section class="section-card">
+    <div>
+      <h2>3. Диагностика для Jira — сводка за 7 дней (клиенты VPN, страны VPN и реальные страны)</h2>
+      <p class="sub">Попадёт в текстовую сводку для поддержки и в <code>diagnostics.json</code> (учитывает смену реальной страны в поездках).</p>
+    </div>
+    <pre class="jira" id="jiraPreview"></pre>
+  </section>
+</div>
+
+<div class="floating-tip" id="tip"></div>
+
+<script>
+"use strict";
+const NS = "http://www.w3.org/2000/svg";
+const el = (tag, attrs = {}, ...kids) => {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v == null) continue;
+    if (k === "class") n.className = v;
+    else if (k === "text") n.textContent = v;
+    else if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
+    else n.setAttribute(k, v);
+  }
+  for (const k of kids) if (k != null && k !== false) n.append(typeof k === "string" ? document.createTextNode(k) : k);
+  return n;
+};
+const sv = (tag, attrs = {}, ...kids) => {
+  const n = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+  for (const k of kids) if (k != null) n.append(k);
+  return n;
+};
+const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+
+function flagParts(cc) {
+  const r = (x, y, w, h, fill) => sv("rect", { x, y, width: w, height: h, fill });
+  const h3 = (a, b, c) => [r(0, 0, 18, 4, a), r(0, 4, 18, 4, b), r(0, 8, 18, 4, c)];
+  const F = {
+    PT: () => [r(0, 0, 7, 12, "#006600"), r(7, 0, 11, 12, "#ff0000"), sv("circle", { cx: 7, cy: 6, r: 2.2, fill: "#ffcc00" })],
+    DE: () => h3("#111", "#dd0000", "#ffce00"),
+    NL: () => h3("#ae1c28", "#fff", "#21468b"),
+    ES: () => [r(0, 0, 18, 3, "#aa151b"), r(0, 3, 18, 6, "#f1bf00"), r(0, 9, 18, 3, "#aa151b")],
+    FI: () => [r(0, 0, 18, 12, "#fff"), r(5, 0, 3, 12, "#003580"), r(0, 4.5, 18, 3, "#003580")],
+    RU: () => h3("#fff", "#1c57a7", "#d52b1e"),
+  };
+  return (F[cc] || (() => [r(0, 0, 18, 12, "#4b5a6e")]))();
+}
+function flagSvg(cc, w = 16, h = 11) {
+  const s = sv("svg", { viewBox: "0 0 18 12", width: w, height: h, style: "border-radius:2px;vertical-align:-1px;box-shadow:0 0 0 1px rgba(128,128,128,.35);flex:none", "aria-label": cc });
+  s.append(...flagParts(cc));
+  return s;
+}
+function flagGroup(cc, x, y, w = 15, h = 10) {
+  const g = sv("g", { transform: `translate(${x},${y}) scale(${w / 18},${h / 12})` });
+  g.append(...flagParts(cc));
+  g.append(sv("rect", { x: 0, y: 0, width: 18, height: 12, rx: 1.8, fill: "none", stroke: "rgba(128,128,128,.55)", "stroke-width": 1.1 }));
+  return g;
+}
+
+const ICONS = {
+  view: "M4 6h16M4 12h16M4 18h10",
+  moon: "M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z",
+};
+const ico = (d) => sv("svg", { viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 1.8, "stroke-linecap": "round", "stroke-linejoin": "round" }, sv("path", { d }));
+
+const SITUATIONS = {
+  vpn_de: {
+    beta: false, vpnOn: true, score: "96", st: "good", title: "Сани летят по расписанию",
+    sub: "SVN 18,4 Мбит/с · VPN 151 мс · Happ v4.7.2",
+    real: { cc: "PT", city: "Lisbon" }, vpn: { cc: "DE", city: "Frankfurt" },
+    client: "Happ · v4.7.2.636 · DE-02"
+  },
+  vpn_nl_beta: {
+    beta: true, vpnOn: true, score: "84", st: "good", title: "Можно работать",
+    sub: "SVN 11,2 Мбит/с · VPN 168 мс · OpenVPN",
+    real: { cc: "PT", city: "Lisbon" }, vpn: { cc: "NL", city: "Amsterdam" },
+    client: "OpenVPN Connect · v3.5.0 · DG_Office"
+  },
+  no_vpn: {
+    beta: true, vpnOn: false, score: "!", st: "bad", title: "VPN выключен",
+    sub: "Включите Happ — Confluence, Jira и SVN недоступны",
+    real: { cc: "PT", city: "Lisbon" }, vpn: null,
+    client: "выключен"
+  },
+  travel: {
+    beta: false, vpnOn: true, score: "91", st: "good", title: "Дорога чистая — доедем",
+    sub: "SVN 14,0 Мбит/с · VPN 142 мс · Happ v4.7.2",
+    real: { cc: "ES", city: "Madrid" }, vpn: { cc: "FI", city: "Helsinki" },
+    client: "Happ · v4.7.2.636 · FI-01"
+  },
+};
+
+const qs = new URLSearchParams(location.search);
+let curSit = SITUATIONS[qs.get("sit")] ? qs.get("sit") : "vpn_de";
+let curTheme = qs.get("theme") === "light" ? "light" : "dark";
+let curMileStyle = qs.get("ms") === "pills" ? "pills" : "pins";
+
+const tipEl = document.getElementById("tip");
+function showTip(e, ...nodes) {
+  tipEl.replaceChildren(...nodes);
+  tipEl.classList.add("show");
+  const pad = 12;
+  const r = tipEl.getBoundingClientRect();
+  let x = e.clientX + 14, y = e.clientY - r.height - 14;
+  if (x + r.width > window.innerWidth - pad) x = window.innerWidth - r.width - pad;
+  if (y < pad) y = e.clientY + 18;
+  tipEl.style.left = `${Math.max(pad, x)}px`;
+  tipEl.style.top = `${y}px`;
+}
+function hideTip() { tipEl.classList.remove("show"); }
+
+function locTipNodes(s) {
+  return [
+    el("div", { class: "r" }, el("span", { class: "k", text: "Локация без VPN" }), el("span", { class: "v" }, flagSvg(s.real.cc), `${s.real.city} (${s.real.cc})`)),
+    el("div", { class: "r" }, el("span", { class: "k", text: "Локация с VPN" }), s.vpn ? el("span", { class: "v" }, flagSvg(s.vpn.cc), `${s.vpn.city} (${s.vpn.cc})`) : el("span", { class: "v mut", text: "VPN выключен" })),
+    el("div", { class: "sep" }),
+    el("div", { class: "mut", text: s.vpn ? `Клиент: ${s.client}` : "Реальная страна взята из последней проверки без VPN (физ. канал)." }),
+  ];
+}
+
+function renderFlyouts() {
+  const s = SITUATIONS[curSit];
+  // --- Вариант A: в шапке без точек «·», компактная пилюля: при VPN «[PT] → [DE]», без VPN «[PT] Lisbon» ---
+  const locA = s.vpn
+    ? el("span", { class: "loc-pill" }, flagSvg(s.real.cc, 15, 10), el("span", { class: "loc-arr", text: "→" }), flagSvg(s.vpn.cc, 15, 10), s.beta ? null : el("span", { text: s.vpn.cc, style: "font-size:11px;color:var(--muted)" }))
+    : el("span", { class: "loc-pair" }, flagSvg(s.real.cc, 15, 10), el("span", { text: s.real.city }));
+  locA.addEventListener("pointermove", (e) => showTip(e, ...locTipNodes(s)));
+  locA.addEventListener("pointerleave", hideTip);
+
+  document.getElementById("flyA").replaceChildren(
+    el("div", { class: "f-hd" },
+      el("b", { text: "Domini VPN" }),
+      locA,
+      el("span", { class: "lnk", text: "v0.11.5" }),
+      s.beta ? el("span", { class: "beta", text: "бета" }) : null,
+      el("span", { class: "sp" }),
+      el("span", { class: "lnk", text: "06:46" }),
+      el("button", { class: "ib", type: "button", "aria-label": "Вид" }, ico(ICONS.view)),
+      el("button", { class: "ib", type: "button", "aria-label": "Тема" }, ico(ICONS.moon)),
+    ),
+    el("div", { class: "f-body" },
+      el("div", { class: "f-verdict" },
+        el("div", { class: `f-idx ${s.st}`, text: s.score }),
+        el("div", {}, el("h3", { text: s.title }), el("div", { class: "f-sub", text: s.sub })),
+      ),
+      el("div", { class: "f-route-mini" },
+        el("span", { text: `Реальная: ${s.real.city} · ${s.vpn ? "Туннель: " + s.vpn.city : "без VPN"}` }),
+        el("span", { text: "подсказка по наведению" }),
+      ),
+    ),
+  );
+
+  // --- Вариант B: верхняя строка чистая (Domini VPN v0.11.5 бета ...), вторая тонкая строка — оба города явно ---
+  const subRowB = el("div", { class: "loc-subrow" },
+    flagSvg(s.real.cc, 14, 9.5), el("span", { text: s.real.city }),
+    s.vpn ? el("span", { class: "loc-arr", text: "→" }) : null,
+    s.vpn ? flagSvg(s.vpn.cc, 14, 9.5) : null,
+    s.vpn ? el("span", { text: s.vpn.city, style: "color:var(--ink);font-weight:500" }) : null,
+    el("span", { class: s.vpn ? "tag-vpn" : "tag-off", text: s.vpn ? "VPN" : "без VPN" }),
+  );
+  subRowB.addEventListener("pointermove", (e) => showTip(e, ...locTipNodes(s)));
+  subRowB.addEventListener("pointerleave", hideTip);
+
+  document.getElementById("flyB").replaceChildren(
+    el("div", { class: "f-hd" },
+      el("b", { text: "Domini VPN" }),
+      el("span", { class: "lnk", text: "v0.11.5" }),
+      s.beta ? el("span", { class: "beta", text: "бета" }) : null,
+      el("span", { class: "sp" }),
+      el("span", { class: "lnk", text: "06:46" }),
+      el("button", { class: "ib", type: "button", "aria-label": "Вид" }, ico(ICONS.view)),
+      el("button", { class: "ib", type: "button", "aria-label": "Тема" }, ico(ICONS.moon)),
+    ),
+    subRowB,
+    el("div", { class: "f-body" },
+      el("div", { class: "f-verdict" },
+        el("div", { class: `f-idx ${s.st}`, text: s.score }),
+        el("div", {}, el("h3", { text: s.title }), el("div", { class: "f-sub", text: s.sub })),
+      ),
+      el("div", { class: "f-route-mini" },
+        el("span", { text: `Клиент: ${s.client}` }),
+        el("span", { text: "оба города видны сразу" }),
+      ),
+    ),
+  );
+
+  // --- Шапка большого окна ---
+  const winLoc = el("span", { class: "loc-pill", style: "padding:3px 9px;font-size:12.5px" },
+    flagSvg(s.real.cc, 16, 11), el("span", { text: s.real.city }),
+    s.vpn ? el("span", { class: "loc-arr", text: "→", style: "margin:0 2px" }) : null,
+    s.vpn ? flagSvg(s.vpn.cc, 16, 11) : null,
+    s.vpn ? el("span", { text: s.vpn.city, style: "font-weight:600" }) : el("span", { text: "(без VPN)", style: "color:var(--muted);font-size:11.5px" }),
+  );
+  winLoc.addEventListener("pointermove", (e) => showTip(e, ...locTipNodes(s)));
+  winLoc.addEventListener("pointerleave", hideTip);
+
+  document.getElementById("winHd").replaceChildren(
+    el("span", { class: `mini ${s.st}`, text: s.score }),
+    el("span", { class: "title", text: "Domini VPN Monitor" }),
+    el("span", { class: "ver", text: "v0.11.5" }),
+    winLoc,
+    el("div", { class: "nav" }, el("span", { text: "Сейчас" }), el("span", { class: "on", text: "История" }), el("span", { text: "Настройки" }), el("span", { text: "AI-агент" })),
+  );
+}
+
+// ---- Реалистичные данные за сутки (48 слотов по 30 мин, 00:00..24:00) ----
+const DAY_SLOTS = [];
+for (let i = 0; i < 48; i++) {
+  const h = Math.floor(i / 2), m = (i % 2) * 30;
+  const tLabel = `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+  const tEnd = `${String(Math.floor((i + 1) / 2) % 24).padStart(2, "0")}:${String(((i + 1) % 2) * 30).padStart(2, "0")}`;
+  // Сценарий дня:
+  // 00:00–08:30 — Happ DE (Frankfurt), норма; 04:00–05:00 — просадка задержки
+  // 08:30–10:00 — VPN отключён (реальная PT Lisbon)
+  // 10:00–15:30 — Happ NL (Amsterdam), 12:30–13:30 медленный SVN
+  // 15:30–16:30 — VPN отключён (переезд/другой Wi-Fi -> реальная ES Madrid)
+  // 16:30–20:30 — OpenVPN Connect FI (Helsinki), норма
+  // 20:30–24:00 — Happ DE (Frankfurt), норма
+  let real = { cc: "PT", city: "Lisbon" };
+  let vpnLoc = { cc: "DE", city: "Frankfurt" };
+  let client = "Happ · v4.7.2.636 · DE-02";
+  let clientCol = "--vc0";
+  let vpn = "good", lat = "good", svn = "good", inet = "good";
+  if (i >= 8 && i <= 9) { lat = "warn"; svn = "warn"; }
+  if (i >= 17 && i <= 19) {
+    vpnLoc = null; client = null; clientCol = null;
+    vpn = "bad"; lat = "idle"; svn = "idle";
+  } else if (i >= 20 && i <= 30) {
+    vpnLoc = { cc: "NL", city: "Amsterdam" };
+    client = "Happ · v4.7.2.636 · NL-01"; clientCol = "--vc1";
+    if (i >= 25 && i <= 26) { svn = "bad"; lat = "warn"; }
+  } else if (i >= 31 && i <= 32) {
+    real = { cc: "ES", city: "Madrid" };
+    vpnLoc = null; client = null; clientCol = null;
+    vpn = "bad"; lat = "idle"; svn = "idle";
+  } else if (i >= 33 && i <= 40) {
+    real = { cc: "ES", city: "Madrid" };
+    vpnLoc = { cc: "FI", city: "Helsinki" };
+    client = "OpenVPN Connect · v3.5.0 · DG_FI"; clientCol = "--vc2";
+    if (i === 37) { inet = "warn"; lat = "warn"; }
+  } else if (i >= 41) {
+    real = { cc: "ES", city: "Madrid" };
+    vpnLoc = { cc: "DE", city: "Frankfurt" };
+    client = "Happ · v4.7.2.636 · DE-02"; clientCol = "--vc0";
+  }
+  DAY_SLOTS.push({ i, tLabel, tEnd, real, vpnLoc, client, clientCol, vpn, lat, svn, inet });
+}
+
+const WORD = { good: "норма", warn: "так себе", bad: "плохо", idle: "нет данных" };
+const LANES = [["vpn", "VPN включён"], ["lat", "Задержка VPN"], ["svn", "Скорость SVN"], ["inet", "Интернет"]];
+
+function renderHistory() {
+  // Сводка клиентов VPN под легендой статусов (без отдельной полосы в таблице!)
+  const clients = [
+    ["Happ · v4.7.2.636 · DE-02", "--vc0", "DE Frankfurt"],
+    ["Happ · v4.7.2.636 · NL-01", "--vc1", "NL Amsterdam"],
+    ["OpenVPN Connect · v3.5.0 · DG_FI", "--vc2", "FI Helsinki"],
+  ];
+  document.getElementById("vcLegend").replaceChildren(
+    el("span", { text: "Клиенты VPN за период:" }),
+    ...clients.map(([name, col, loc]) => el("span", { class: "chip" }, el("i", { style: `background:var(${col})` }), name, el("span", { style: "color:var(--muted);font-weight:400", text: `(${loc})` }))),
+  );
+
+  const host = document.getElementById("lanesHost");
+  host.replaceChildren();
+  const w = Math.max(760, host.clientWidth || 1040);
+  const PAD_L = 96, PAD_R = 14, MILESTONE_H = 34, row = 22, gap = 8;
+  const chartW = w - PAD_L - PAD_R;
+  const slotW = chartW / DAY_SLOTS.length;
+  const xOf = (idx) => PAD_L + idx * slotW;
+  const h = MILESTONE_H + LANES.length * (row + gap) + 20;
+
+  const svg = sv("svg", { viewBox: `0 0 ${w} ${h}`, height: h });
+
+  // --- Вехи флагов прямо над строкой «VPN включён» ---
+  // Вычисляем точки смены: когда меняется активная страна (VPN-страна при включённом VPN или реальная страна при выключенном)
+  const milestones = [];
+  let prevKey = null;
+  for (const s of DAY_SLOTS) {
+    const active = s.vpnLoc ? { cc: s.vpnLoc.cc, city: s.vpnLoc.city, isVpn: true } : { cc: s.real.cc, city: s.real.city, isVpn: false };
+    const key = `${active.isVpn ? "V" : "R"}:${active.cc}`;
+    if (key !== prevKey) {
+      milestones.push({ idx: s.i, ...active, slot: s });
+      prevKey = key;
+    }
+  }
+  const mlLabel = sv("text", { x: 0, y: 18 });
+  mlLabel.textContent = "Страна";
+  svg.append(mlLabel);
+  // Лёгкая базовая линия дорожки вех
+  svg.append(sv("line", { x1: PAD_L, x2: w - PAD_R, y1: MILESTONE_H - 6, y2: MILESTONE_H - 6, stroke: css("--line"), "stroke-width": 1 }));
+
+  milestones.forEach((m, mi) => {
+    const x0 = xOf(m.idx);
+    const nextX = mi + 1 < milestones.length ? xOf(milestones[mi + 1].idx) : w - PAD_R;
+    const g = sv("g", { style: "cursor:pointer" });
+    // Направляющая вертикальная пунктирная ножка к полосе «VPN включён»
+    g.append(sv("line", { x1: x0 + 0.5, x2: x0 + 0.5, y1: MILESTONE_H - 8, y2: MILESTONE_H + row, stroke: m.isVpn ? css("--accent") : css("--bad"), "stroke-width": 1.2, "stroke-dasharray": "2 2", opacity: 0.75 }));
+    if (curMileStyle === "pins") {
+      // Вариант 1: компактный флаг-пин на ножке (без лишнего текста, чистый)
+      const pillW = m.isVpn ? 22 : 24;
+      g.append(sv("rect", { x: x0, y: 4, width: pillW, height: 19, rx: 5, fill: m.isVpn ? css("--bg-2") : css("--bad-bg"), stroke: m.isVpn ? css("--line") : css("--bad"), "stroke-width": 1 }));
+      g.append(flagGroup(m.cc, x0 + (pillW - 15) / 2, 8.5, 15, 10));
+      // маленькая цветная точка в уголке — без VPN (красная) / VPN (синяя/зелёная)
+      g.append(sv("circle", { cx: x0 + pillW - 3, cy: 7, r: 2.3, fill: m.isVpn ? css("--good") : css("--bad") }));
+    } else {
+      // Вариант 2: флаг + код страны (и пометка «без VPN», если влезает)
+      const labelTxt = m.isVpn ? m.cc : `${m.cc} без VPN`;
+      const avail = nextX - x0 - 4;
+      const showLong = !m.isVpn && avail > 76;
+      const txt = showLong ? `${m.cc} без VPN` : m.cc;
+      const pillW = showLong ? 74 : 40;
+      g.append(sv("rect", { x: x0, y: 4, width: pillW, height: 19, rx: 6, fill: m.isVpn ? css("--bg-2") : css("--bad-bg"), stroke: m.isVpn ? css("--line") : css("--bad"), "stroke-width": 1 }));
+      g.append(flagGroup(m.cc, x0 + 4, 8.5, 15, 10));
+      const t = sv("text", { x: x0 + 22, y: 17, class: m.isVpn ? "m-lbl" : "m-off" });
+      t.textContent = txt;
+      g.append(t);
+    }
+    g.addEventListener("pointermove", (e) => {
+      const s = m.slot;
+      showTip(e,
+        el("div", { class: "mut", text: `С ${s.tLabel} — ${m.isVpn ? "переключение VPN" : "VPN выключен (реальная страна)"}` }),
+        el("div", { class: "r" }, el("span", { class: "k", text: "Клиент VPN" }), el("span", { class: "v", text: s.client || "выключен" })),
+        el("div", { class: "sep" }),
+        el("div", { class: "r" }, el("span", { class: "k", text: "Локация без VPN" }), el("span", { class: "v" }, flagSvg(s.real.cc), `${s.real.city} (${s.real.cc})`)),
+        el("div", { class: "r" }, el("span", { class: "k", text: "Локация с VPN" }), s.vpnLoc ? el("span", { class: "v" }, flagSvg(s.vpnLoc.cc), `${s.vpnLoc.city} (${s.vpnLoc.cc})`) : el("span", { class: "v mut", text: "—" })),
+      );
+    });
+    g.addEventListener("pointerleave", hideTip);
+    svg.append(g);
+  });
+
+  // --- 4 полосы (без отдельной строки «Клиент VPN»!) ---
+  LANES.forEach(([k, name], li) => {
+    const y = MILESTONE_H + li * (row + gap);
+    const l = sv("text", { x: 0, y: y + row / 2 + 4 });
+    l.textContent = name;
+    svg.append(l);
+    svg.append(sv("rect", { x: PAD_L, y, width: chartW, height: row, rx: 4, fill: css("--idle-bg") }));
+    for (const s of DAY_SLOTS) {
+      if (s[k] === "idle") continue;
+      svg.append(sv("rect", { x: xOf(s.i), y, width: Math.max(1, slotW - 1), height: row, fill: css("--" + s[k]) }));
+    }
+  });
+
+  // Ось времени (каждые 3 часа)
+  for (let hr = 0; hr <= 24; hr += 3) {
+    const xx = xOf(hr * 2);
+    const tx = sv("text", { x: Math.min(w - 16, Math.max(PAD_L + 12, xx)), y: h - 3, "text-anchor": "middle" });
+    tx.textContent = `${String(hr).padStart(2, "0")}:00`;
+    svg.append(tx);
+  }
+
+  // Перекрестье и зона наведения
+  const cl = sv("line", { y1: MILESTONE_H - 4, y2: h - 18, stroke: css("--ink"), "stroke-width": 1, opacity: 0 });
+  svg.append(cl);
+  const hit = sv("rect", { x: PAD_L, y: MILESTONE_H, width: chartW, height: LANES.length * (row + gap), fill: "transparent", style: "cursor:crosshair" });
+  hit.addEventListener("pointermove", (e) => {
+    const r = svg.getBoundingClientRect();
+    const rx = (e.clientX - r.left) * (w / r.width) - PAD_L;
+    const idx = Math.max(0, Math.min(DAY_SLOTS.length - 1, Math.floor(rx / slotW)));
+    const s = DAY_SLOTS[idx];
+    const cx = xOf(idx) + slotW / 2;
+    cl.setAttribute("x1", cx); cl.setAttribute("x2", cx); cl.setAttribute("opacity", 0.35);
+    showTip(e,
+      el("div", { class: "mut", text: `Сегодня ${s.tLabel}–${s.tEnd}` }),
+      ...LANES.map(([k, n]) => el("div", { class: "r" }, el("span", { class: "k" }, el("span", { class: `dot ${s[k]}` }), n), el("span", { class: "v", text: WORD[s[k]] }))),
+      el("div", { class: "sep" }),
+      el("div", { class: "r" },
+        el("span", { class: "k" }, s.clientCol ? el("i", { style: `width:8px;height:8px;border-radius:2px;background:${css(s.clientCol)};display:inline-block` }) : null, "Клиент VPN"),
+        el("span", { class: "v", text: s.client || "выключен" }),
+      ),
+      el("div", { class: "r" },
+        el("span", { class: "k", text: "Локация без VPN" }),
+        el("span", { class: "v" }, flagSvg(s.real.cc), `${s.real.city} (${s.real.cc})`),
+      ),
+      el("div", { class: "r" },
+        el("span", { class: "k", text: "Локация с VPN" }),
+        s.vpnLoc ? el("span", { class: "v" }, flagSvg(s.vpnLoc.cc), `${s.vpnLoc.city} (${s.vpnLoc.cc})`) : el("span", { class: "v mut", text: "—" }),
+      ),
+    );
+  });
+  hit.addEventListener("pointerleave", () => { cl.setAttribute("opacity", 0); hideTip(); });
+  svg.append(hit);
+  host.append(svg);
+}
+
+function renderJira() {
+  document.getElementById("jiraPreview").textContent = [
+    "География и VPN за 7 дней (612 проверок):",
+    "• Реальная локация (без VPN): PT Lisbon — 71% (435 пров., 25–29 ноя), ES Madrid — 29% (177 пров., 30 ноя – 1 дек)",
+    "• Страны выхода через VPN: DE Frankfurt — 58% (322 пров.), NL Amsterdam — 24% (134 пров.), FI Helsinki — 18% (101 пров.); без VPN — 9% (55 пров.)",
+    "• Клиенты VPN:",
+    "  – Happ v4.7.2.636 (DE-02): 322 пров. (58%), задержка 148 мс, SVN 15,2 Мбит/с, зелёных 91%",
+    "  – Happ v4.7.2.636 (NL-01): 134 пров. (24%), задержка 192 мс, SVN 5,4 Мбит/с, зелёных 64%",
+    "  – OpenVPN Connect v3.5.0 (DG_FI): 101 пров. (18%), задержка 136 мс, SVN 14,1 Мбит/с, зелёных 96%",
+  ].join("\n");
+}
+
+function applyAll() {
+  document.documentElement.setAttribute("data-theme", curTheme);
+  document.querySelectorAll("#sitSeg button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.sit === curSit)));
+  document.querySelectorAll("#themeSeg button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.th === curTheme)));
+  document.querySelectorAll("#mileSeg button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.ms === curMileStyle)));
+  renderFlyouts();
+  renderHistory();
+  renderJira();
+}
+document.querySelectorAll("#sitSeg button").forEach((b) => b.addEventListener("click", () => { curSit = b.dataset.sit; applyAll(); }));
+document.querySelectorAll("#themeSeg button").forEach((b) => b.addEventListener("click", () => { curTheme = b.dataset.th; applyAll(); }));
+document.querySelectorAll("#mileSeg button").forEach((b) => b.addEventListener("click", () => { curMileStyle = b.dataset.ms; applyAll(); }));
+window.addEventListener("resize", renderHistory);
+applyAll();
+</script>
+</body>
+</html>

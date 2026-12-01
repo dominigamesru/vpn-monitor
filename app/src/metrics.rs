@@ -85,6 +85,15 @@ pub struct Record {
     pub vv: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ul: Option<f64>,
+    /// 0.11.5: реальная локация без VPN (`rc` ISO-2, `rci` город) и локация выхода под VPN (`vc_cc`, `vc_ci`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rc: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rci: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vc_cc: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vc_ci: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -189,7 +198,27 @@ impl Record {
             } else {
                 None
             },
+            rc: None,
+            rci: None,
+            vc_cc: None,
+            vc_ci: None,
         }
+    }
+
+    pub fn with_geo(
+        mut self,
+        real_cc: Option<String>,
+        real_city: Option<String>,
+        vpn_cc: Option<String>,
+        vpn_city: Option<String>,
+    ) -> Self {
+        self.rc = real_cc.filter(|s| !s.is_empty());
+        self.rci = real_city.filter(|s| !s.is_empty());
+        if self.b != "novpn" && self.b != "offline" && self.b != "captive" {
+            self.vc_cc = vpn_cc.filter(|s| !s.is_empty());
+            self.vc_ci = vpn_city.filter(|s| !s.is_empty());
+        }
+        self
     }
 }
 
@@ -245,6 +274,10 @@ impl Store {
         let now = rec.t;
         self.records.push(rec);
         self.trim(now);
+        self.flush(now)
+    }
+
+    fn flush(&self, now: i64) -> Result<(), String> {
         let today = local_day_start(now);
         let day: Vec<Record> = self
             .records
@@ -266,6 +299,54 @@ impl Store {
             "сегодня и 30 полных дней",
             self.records.clone(),
         )
+    }
+
+    /// Дополняет свежую последнюю запись (до 60 с) геолокацией, если фоновый GeoIP-запрос завершился сразу после проверки.
+    pub fn backfill_latest_geo(
+        &mut self,
+        real_cc: Option<&str>,
+        real_city: Option<&str>,
+        vpn_cc: Option<&str>,
+        vpn_city: Option<&str>,
+    ) {
+        let now = now_ms();
+        let Some(last) = self.records.last_mut() else {
+            return;
+        };
+        if now - last.t > 60_000 {
+            return;
+        }
+        let mut changed = false;
+        if last.rc.is_none()
+            && let Some(cc) = real_cc.filter(|s| !s.is_empty())
+        {
+            last.rc = Some(cc.to_string());
+            changed = true;
+        }
+        if last.rci.is_none()
+            && let Some(ci) = real_city.filter(|s| !s.is_empty())
+        {
+            last.rci = Some(ci.to_string());
+            changed = true;
+        }
+        if last.b != "novpn" && last.b != "offline" && last.b != "captive" {
+            if last.vc_cc.is_none()
+                && let Some(cc) = vpn_cc.filter(|s| !s.is_empty())
+            {
+                last.vc_cc = Some(cc.to_string());
+                changed = true;
+            }
+            if last.vc_ci.is_none()
+                && let Some(ci) = vpn_city.filter(|s| !s.is_empty())
+            {
+                last.vc_ci = Some(ci.to_string());
+                changed = true;
+            }
+        }
+        if changed {
+            let t = last.t;
+            let _ = self.flush(t);
+        }
     }
 
     fn write(&self, name: &str, period: &str, records: Vec<Record>) -> Result<(), String> {
@@ -566,6 +647,200 @@ pub fn vpn_clients_text(stats: &[VpnClientStat]) -> String {
     out.join("\n")
 }
 
+/// Сводка по одной гео-точке (реальной или через VPN) за период.
+#[derive(Debug, Clone, Serialize)]
+pub struct GeoPlaceStat {
+    pub country_code: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub city: Option<String>,
+    pub checks: usize,
+    pub share_pct: u32,
+    pub first_ms: i64,
+    pub last_ms: i64,
+}
+
+/// Географическая сводка за период (для Jira и `diagnostics.json`): реальные страны (вкл. поездки) и страны выхода через VPN.
+#[derive(Debug, Clone, Serialize)]
+pub struct GeoSummary {
+    pub total_checks: usize,
+    pub real_places: Vec<GeoPlaceStat>,
+    pub vpn_places: Vec<GeoPlaceStat>,
+    pub no_vpn_checks: usize,
+}
+
+fn collect_places(
+    items: impl Iterator<Item = (String, Option<String>, i64)>,
+    denom: usize,
+) -> Vec<GeoPlaceStat> {
+    struct Acc {
+        checks: usize,
+        first_ms: i64,
+        last_ms: i64,
+    }
+    let mut map: BTreeMap<(String, Option<String>), Acc> = BTreeMap::new();
+    for (cc, city, t) in items {
+        let key = (cc, city);
+        map.entry(key)
+            .and_modify(|a| {
+                a.checks += 1;
+                a.first_ms = a.first_ms.min(t);
+                a.last_ms = a.last_ms.max(t);
+            })
+            .or_insert(Acc {
+                checks: 1,
+                first_ms: t,
+                last_ms: t,
+            });
+    }
+    let d = denom.max(1) as f64;
+    let mut out: Vec<GeoPlaceStat> = map
+        .into_iter()
+        .map(|((country_code, city), a)| GeoPlaceStat {
+            country_code,
+            city,
+            checks: a.checks,
+            share_pct: ((a.checks as f64 / d) * 100.0).round() as u32,
+            first_ms: a.first_ms,
+            last_ms: a.last_ms,
+        })
+        .collect();
+    out.sort_by(|a, b| {
+        b.checks
+            .cmp(&a.checks)
+            .then(a.country_code.cmp(&b.country_code))
+    });
+    out
+}
+
+pub fn geo_summary(records: &[Record]) -> GeoSummary {
+    let total_checks = records.len();
+    let real_total = records.iter().filter(|r| r.rc.is_some()).count();
+    let real_places = collect_places(
+        records
+            .iter()
+            .filter_map(|r| r.rc.as_ref().map(|cc| (cc.clone(), r.rci.clone(), r.t))),
+        real_total,
+    );
+    let vpn_total = records
+        .iter()
+        .filter(|r| r.b != "novpn" && r.vc_cc.is_some())
+        .count();
+    let vpn_places = collect_places(
+        records.iter().filter_map(|r| {
+            if r.b == "novpn" {
+                return None;
+            }
+            r.vc_cc
+                .as_ref()
+                .map(|cc| (cc.clone(), r.vc_ci.clone(), r.t))
+        }),
+        vpn_total,
+    );
+    let no_vpn_checks = records.iter().filter(|r| r.b == "novpn").count();
+    GeoSummary {
+        total_checks,
+        real_places,
+        vpn_places,
+        no_vpn_checks,
+    }
+}
+
+fn short_date_ru(ms: i64) -> String {
+    if ms <= 0 {
+        return String::new();
+    }
+    let local_s = ms / 1000 + crate::log::local_offset_secs();
+    let (_, m, d, _, _, _) = crate::log::civil(local_s);
+    const MON: [&str; 12] = [
+        "янв", "фев", "мар", "апр", "май", "июн", "июл", "авг", "сен", "окт", "ноя", "дек",
+    ];
+    let mn = MON
+        .get((m.saturating_sub(1)) as usize)
+        .copied()
+        .unwrap_or("");
+    format!("{d} {mn}")
+}
+
+fn fmt_place(p: &GeoPlaceStat, with_dates: bool) -> String {
+    let name = match &p.city {
+        Some(ci) if !ci.is_empty() => format!("{} {ci}", p.country_code),
+        _ => p.country_code.clone(),
+    };
+    if with_dates && p.first_ms > 0 && p.last_ms > 0 {
+        let d0 = short_date_ru(p.first_ms);
+        let d1 = short_date_ru(p.last_ms);
+        let span = if d0 == d1 {
+            d0
+        } else {
+            format!("{d0} – {d1}")
+        };
+        format!("{name} — {}% ({} пров., {span})", p.share_pct, p.checks)
+    } else {
+        format!("{name} — {}% ({} пров.)", p.share_pct, p.checks)
+    }
+}
+
+/// Текстовая сводка для Jira за 7 дней: реальные страны (вкл. поездки), страны выхода через VPN и клиенты VPN.
+pub fn geo_and_vpn_text(records: &[Record]) -> String {
+    let g = geo_summary(records);
+    let clients = vpn_clients_summary(records);
+    if g.real_places.is_empty() && g.vpn_places.is_empty() && clients.is_empty() {
+        return String::new();
+    }
+    let mut out = vec![format!(
+        "География и VPN за 7 дней ({} пров.):",
+        g.total_checks
+    )];
+    if !g.real_places.is_empty() {
+        let show_dates = g.real_places.len() > 1;
+        let list: Vec<String> = g
+            .real_places
+            .iter()
+            .map(|p| fmt_place(p, show_dates))
+            .collect();
+        out.push(format!("  Реальная локация (без VPN): {}", list.join(", ")));
+    }
+    if !g.vpn_places.is_empty() || g.no_vpn_checks > 0 {
+        let mut parts: Vec<String> = g.vpn_places.iter().map(|p| fmt_place(p, false)).collect();
+        if g.no_vpn_checks > 0 {
+            let pct =
+                ((g.no_vpn_checks as f64 / g.total_checks.max(1) as f64) * 100.0).round() as u32;
+            parts.push(format!("без VPN — {pct}% ({} пров.)", g.no_vpn_checks));
+        }
+        out.push(format!("  Страны выхода через VPN: {}", parts.join("; ")));
+    }
+    if !clients.is_empty() {
+        let vpn_total: usize = clients.iter().map(|c| c.checks).sum::<usize>().max(1);
+        out.push("  Клиенты VPN:".into());
+        let f = |v: Option<f64>, u: &str| {
+            v.map(|x| format!("{x:.1} {u}"))
+                .unwrap_or_else(|| "—".into())
+        };
+        for s in &clients {
+            let mut label = s.client.clone();
+            if let Some(v) = &s.version {
+                label.push_str(&format!(" v{v}"));
+            }
+            if let Some(p) = &s.profile {
+                label.push_str(&format!(" · профиль «{p}»"));
+            } else if let Some(srv) = &s.server {
+                label.push_str(&format!(" · сервер {srv}"));
+            }
+            let share = ((s.checks as f64 / vpn_total as f64) * 100.0).round() as u32;
+            out.push(format!(
+                "    {} — {}% ({} пров.): задержка {}, SVN {}, плохо {:.0}%",
+                label,
+                share,
+                s.checks,
+                f(s.vpn_ms, "мс"),
+                f(s.svn_mbps, "Мбит/с"),
+                s.bad * 100.0
+            ));
+        }
+    }
+    out.join("\n")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -594,6 +869,10 @@ mod tests {
             vs: None,
             vv: None,
             ul: None,
+            rc: None,
+            rci: None,
+            vc_cc: None,
+            vc_ci: None,
         }
     }
 
@@ -780,5 +1059,50 @@ mod tests {
         assert_eq!(stats[1].bad, 1.0);
         let text = vpn_clients_text(&stats);
         assert!(text.contains("Happ v2.4.1") && text.contains("OpenVPN Connect v3.5.0"));
+    }
+
+    #[test]
+    fn geo_and_vpn_summary_tracks_travel_and_vpn_countries() {
+        let day = 86_400_000i64;
+        let base = 1_764_000_000_000i64;
+        let mut r1 = rec(base);
+        r1.rc = Some("PT".into());
+        r1.rci = Some("Lisbon".into());
+        r1.vc_cc = Some("DE".into());
+        r1.vc_ci = Some("Frankfurt".into());
+        r1.vc = Some("Happ".into());
+        r1.vv = Some("4.7.2".into());
+        r1.vp = Some("DE-02".into());
+
+        let mut r2 = rec(base + 2 * day);
+        r2.rc = Some("ES".into());
+        r2.rci = Some("Madrid".into());
+        r2.vc_cc = Some("NL".into());
+        r2.vc_ci = Some("Amsterdam".into());
+        r2.vc = Some("Happ".into());
+        r2.vv = Some("4.7.2".into());
+        r2.vp = Some("NL-01".into());
+
+        let mut r3 = rec(base + 3 * day);
+        r3.b = "novpn".into();
+        r3.c = "red".into();
+        r3.rc = Some("ES".into());
+        r3.rci = Some("Madrid".into());
+
+        let g = geo_summary(&[r1.clone(), r2.clone(), r3.clone()]);
+        assert_eq!(g.total_checks, 3);
+        assert_eq!(g.real_places.len(), 2);
+        assert_eq!(g.real_places[0].country_code, "ES");
+        assert_eq!(g.real_places[0].checks, 2);
+        assert_eq!(g.real_places[1].country_code, "PT");
+        assert_eq!(g.vpn_places.len(), 2);
+        assert_eq!(g.no_vpn_checks, 1);
+
+        let txt = geo_and_vpn_text(&[r1, r2, r3]);
+        assert!(txt.contains("Реальная локация (без VPN)"));
+        assert!(txt.contains("PT Lisbon") && txt.contains("ES Madrid"));
+        assert!(txt.contains("DE Frankfurt") && txt.contains("NL Amsterdam"));
+        assert!(txt.contains("без VPN"));
+        assert!(txt.contains("Happ v4.7.2"));
     }
 }

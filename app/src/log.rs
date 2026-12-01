@@ -108,7 +108,7 @@ pub fn local_offset_secs() -> i64 {
 }
 
 /// Секунды UNIX → (год, месяц, день, час, минута, секунда), алгоритм Howard Hinnant.
-fn civil(secs: i64) -> (i64, u32, u32, u32, u32, u32) {
+pub fn civil(secs: i64) -> (i64, u32, u32, u32, u32, u32) {
     let days = secs.div_euclid(86_400);
     let rem = secs.rem_euclid(86_400);
     let z = days + 719_468;

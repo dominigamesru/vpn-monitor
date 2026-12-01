@@ -9,7 +9,7 @@ use tao::platform::windows::{WindowBuilderExtWindows, WindowExtWindows};
 use tao::window::{Window, WindowBuilder};
 use wry::{WebContext, WebView, WebViewBuilder};
 
-pub const WIDTH: f64 = 372.0;
+pub const WIDTH: f64 = 446.0;
 const START_HEIGHT: f64 = 480.0;
 
 pub struct Flyout {

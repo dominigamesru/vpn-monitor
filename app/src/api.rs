@@ -900,6 +900,8 @@ fn environment_json(shared: &SharedRef) -> Value {
         office_keys,
         city,
         country_code,
+        vpn_city,
+        vpn_country_code,
         asn,
         world_pref,
         world_eff,
@@ -938,6 +940,8 @@ fn environment_json(shared: &SharedRef) -> Value {
             sh.office_keys.clone(),
             sh.city.clone(),
             sh.country_code.clone(),
+            sh.vpn_city.clone(),
+            sh.vpn_country_code.clone(),
             asn,
             sh.prefs.world_requires_happ,
             world_eff,
@@ -975,6 +979,8 @@ fn environment_json(shared: &SharedRef) -> Value {
         "location": {
             "city": city,
             "country_code": country_code,
+            "vpn_city": vpn_city,
+            "vpn_country_code": vpn_country_code,
             "asn": asn,
             "world_requires_happ_pref": world_pref,
             "world_requires_happ_effective": world_eff,
@@ -1230,10 +1236,9 @@ fn summary(shared: &SharedRef) -> String {
     let week = sh
         .store
         .since(vpn_monitor::metrics::now_ms() - 7 * 86_400_000);
-    let vpn_hist =
-        vpn_monitor::metrics::vpn_clients_text(&vpn_monitor::metrics::vpn_clients_summary(&week));
-    if !vpn_hist.is_empty() {
-        out.push(vpn_hist);
+    let geo_vpn_hist = vpn_monitor::metrics::geo_and_vpn_text(&week);
+    if !geo_vpn_hist.is_empty() {
+        out.push(geo_vpn_hist);
     }
     // Блок «Окружение» — всё необходимое для диагностики без секретов
     out.push("Окружение:".into());
@@ -1245,6 +1250,10 @@ fn summary(shared: &SharedRef) -> String {
     .into_iter()
     .flatten()
     .collect();
+    let vpn_loc_parts: Vec<String> = [sh.vpn_city.clone(), sh.vpn_country_code.clone()]
+        .into_iter()
+        .flatten()
+        .collect();
     let ru_mode = match sh.prefs.world_requires_happ {
         Some(true) => "да (вручную)",
         Some(false) => "нет (вручную)",
@@ -1257,11 +1266,16 @@ fn summary(shared: &SharedRef) -> String {
         }
     };
     out.push(format!(
-        "  Локация: {}; режим «из РФ» для мира: {ru_mode}",
+        "  Локация без VPN: {}; с VPN: {}; режим «из РФ» для мира: {ru_mode}",
         if loc_parts.is_empty() {
             "не определена".into()
         } else {
             loc_parts.join(", ")
+        },
+        if vpn_loc_parts.is_empty() {
+            "выключен / не определена".into()
+        } else {
+            vpn_loc_parts.join(", ")
         }
     ));
     let net_n = &env["network"]["current"];
@@ -1548,6 +1562,8 @@ fn state(shared: &SharedRef) -> Value {
         "gitlab_oauth_configured": s.gitlab_oauth.is_some(),
         "city": sh.city,
         "country_code": sh.country_code,
+        "vpn_city": sh.vpn_city,
+        "vpn_country_code": sh.vpn_country_code,
         "world_requires_happ_effective": sh
             .prefs
             .world_requires_happ
@@ -2019,7 +2035,7 @@ fn support_files(shared: &SharedRef, summary: &str) -> Vec<(String, Vec<u8>)> {
     // состоянием сервисов, диагностикой подключения, сетями за неделю и микроджобами
     let st = state(shared);
     let env = environment_json(shared);
-    let (diag, nets, vpn_clients, custom_targets, jobs) = {
+    let (diag, nets, vpn_clients, geo_week, custom_targets, jobs) = {
         let sh = lock(shared);
         let week = sh
             .store
@@ -2029,6 +2045,7 @@ fn support_files(shared: &SharedRef, summary: &str) -> Vec<(String, Vec<u8>)> {
             serde_json::to_value(vpn_monitor::metrics::networks(&week)).unwrap_or(Value::Null),
             serde_json::to_value(vpn_monitor::metrics::vpn_clients_summary(&week))
                 .unwrap_or(Value::Null),
+            serde_json::to_value(vpn_monitor::metrics::geo_summary(&week)).unwrap_or(Value::Null),
             serde_json::to_value(&sh.prefs.custom_targets).unwrap_or(Value::Null),
             serde_json::to_value(sh.jobs.list()).unwrap_or(Value::Null),
         )
@@ -2042,6 +2059,7 @@ fn support_files(shared: &SharedRef, summary: &str) -> Vec<(String, Vec<u8>)> {
                   "next_check_ms": st["next_check_ms"], "thresholds": st["thresholds"], "intervals": st["intervals"]},
         "diagnostics": diag,
         "custom_targets": custom_targets,
+        "geo_week": geo_week,
         "vpn_clients_week": vpn_clients,
         "networks_week": nets,
         "jobs": jobs,

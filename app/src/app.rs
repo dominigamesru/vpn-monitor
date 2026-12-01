@@ -52,10 +52,15 @@ pub struct Shared {
     pub diag_running: bool,
     /// Выбор сотрудника: вид меню, канал, пауза, уведомления (user.json; до 0.5.3 — prefs.json), v0.5.
     pub prefs: vpn_monitor::prefs::Prefs,
-    /// Город и страна (ISO-2), где нас видит физический интернет (мимо VPN), кешируются по отпечатку сети.
+    /// Реальный город и страна (ISO-2) без VPN (по физическому каналу / последней проверке без VPN).
     pub city: Option<String>,
     pub country_code: Option<String>,
     pub geo_net_fp: String,
+    /// Текущий город и страна выхода под VPN (пусто, когда VPN выключен).
+    pub vpn_city: Option<String>,
+    pub vpn_country_code: Option<String>,
+    pub vpn_geo_key: String,
+    pub vpn_geo_at: Option<std::time::Instant>,
     /// Удалённые настройки (v0.7): номер версии настроек (растёт при каждом применении office.json), какие ключи
     /// пришли из office.json и когда применены.
     pub settings_rev: u64,
@@ -229,7 +234,8 @@ pub fn run(replace: bool, first_run: bool) {
     let init_fp = vpn_monitor::netctx::current().fingerprint;
     let cached_geo = (!init_fp.is_empty())
         .then(|| prefs.geo_cache.get(&init_fp).cloned())
-        .flatten();
+        .flatten()
+        .or_else(|| prefs.last_real_geo.clone());
     let shared: SharedRef = Arc::new(Mutex::new(Shared {
         settings: settings.clone(),
         dir: dir.clone(),
@@ -240,6 +246,10 @@ pub fn run(replace: bool, first_run: bool) {
             .filter(|g| !g.country_code.is_empty())
             .map(|g| g.country_code.clone()),
         geo_net_fp: init_fp,
+        vpn_city: None,
+        vpn_country_code: None,
+        vpn_geo_key: String::new(),
+        vpn_geo_at: None,
         city_at: None,
         announce: vec![],
         announce_file: Default::default(),
@@ -678,33 +688,88 @@ fn spawn_checker(
                 let mut sh = lock(&shared);
                 sh.checking = false;
                 vpn_monitor::progress::end();
+                let now_ms = vpn_monitor::metrics::now_ms();
+                let vpn_active = snap.client.is_some()
+                    && !matches!(
+                        snap.verdict.badge,
+                        vpn_monitor::score::Badge::NoVpn
+                            | vpn_monitor::score::Badge::NoInternet
+                            | vpn_monitor::score::Badge::Captive
+                    );
+                // Обновляем кеш VPN-локации синхронно до записи в историю (если уже знаем этот сервер/профиль)
+                let vpn_key = if vpn_active {
+                    snap.client
+                        .as_ref()
+                        .map(|c| {
+                            format!(
+                                "{}|{}",
+                                c.name,
+                                c.server.as_deref().or(c.profile.as_deref()).unwrap_or("")
+                            )
+                        })
+                        .unwrap_or_default()
+                } else {
+                    String::new()
+                };
+                if !vpn_active {
+                    sh.vpn_city = None;
+                    sh.vpn_country_code = None;
+                    sh.vpn_geo_key.clear();
+                } else if vpn_key != sh.vpn_geo_key {
+                    sh.vpn_geo_key = vpn_key.clone();
+                    sh.vpn_geo_at = None;
+                    if let Some(g) = sh
+                        .prefs
+                        .vpn_geo_cache
+                        .get(&vpn_key)
+                        .filter(|g| g.is_valid() && now_ms - g.updated_ms < 24 * 3_600_000)
+                        .cloned()
+                    {
+                        sh.vpn_city = Some(g.city);
+                        sh.vpn_country_code =
+                            (!g.country_code.is_empty()).then_some(g.country_code);
+                    } else {
+                        sh.vpn_city = None;
+                        sh.vpn_country_code = None;
+                    }
+                }
                 // «после сна» в историю не пишем — это не данные о VPN
-                if !snap.waking
-                    && let Err(e) = sh
-                        .store
-                        .push(Record::from_snapshot(&snap, snap.internet_fresh))
-                {
-                    error!("metrics", "не записать метрики: {e}");
+                if !snap.waking {
+                    let rec = Record::from_snapshot(&snap, snap.internet_fresh).with_geo(
+                        sh.country_code.clone(),
+                        sh.city.clone(),
+                        sh.vpn_country_code.clone(),
+                        sh.vpn_city.clone(),
+                    );
+                    if let Err(e) = sh.store.push(rec) {
+                        error!("metrics", "не записать метрики: {e}");
+                    }
                 }
                 sh.snapshot = Some(snap.clone());
-                // Стабильный город/страна по физическому каналу (мимо VPN):
-                // пока отпечаток сети (SSID+BSSID или шлюз кабеля) не менялся и кеш моложе 7 дней — город не переспрашиваем!
-                let now_ms = vpn_monitor::metrics::now_ms();
+                // 1) Реальная локация (без VPN / по подтверждённому физическому каналу):
+                //    при включённом VPN обновляем только если физ. привязка сработала (иначе держим последнюю реальную страну, чтобы не скакала!).
                 let cache_fresh =
                     !net_fp.is_empty()
                         && sh.prefs.geo_cache.get(&net_fp).is_some_and(|g| {
                             g.is_valid() && now_ms - g.updated_ms < 7 * 86_400_000
                         });
-                let due = !cache_fresh
+                let real_due = !cache_fresh
                     && sh
                         .city_at
                         .is_none_or(|t| t.elapsed() > Duration::from_secs(10 * 60));
-                if due && snap.route.is_some() {
+                if real_due && snap.route.is_some() {
                     sh.city_at = Some(std::time::Instant::now());
                     let sh2 = shared.clone();
                     let fp2 = net_fp.clone();
-                    std::thread::spawn(move || match vpn_monitor::net::geo_direct() {
-                        Ok(g) => {
+                    std::thread::spawn(move || match vpn_monitor::net::geo_direct_checked() {
+                        Ok((g, bound)) => {
+                            if vpn_active && !bound {
+                                info!(
+                                    "geo",
+                                    "физ. привязка недоступна при активном VPN — реальную локацию не перезаписываю"
+                                );
+                                return;
+                            }
                             let mut sh = lock(&sh2);
                             // Защита от скачков CGNAT: если для той же сети уже есть город в том же ASN или /24,
                             // обновляем только timestamp и не даём городу «прыгать»
@@ -722,21 +787,61 @@ fn spawn_checker(
                             }
                             info!(
                                 "geo",
-                                "местоположение (физ. канал): {}, {} (сеть: {})",
+                                "реальная локация (без VPN): {}, {} (сеть: {})",
                                 final_g.city,
                                 final_g.country_code,
                                 if fp2.is_empty() { "—" } else { fp2.as_str() }
                             );
-                            sh.city = Some(final_g.city.clone());
-                            sh.country_code = (!final_g.country_code.is_empty())
+                            let rc = (!final_g.country_code.is_empty())
                                 .then_some(final_g.country_code.clone());
+                            let rci = Some(final_g.city.clone());
+                            sh.city = rci.clone();
+                            sh.country_code = rc.clone();
+                            sh.store
+                                .backfill_latest_geo(rc.as_deref(), rci.as_deref(), None, None);
+                            sh.prefs.last_real_geo = Some(final_g.clone());
                             if !fp2.is_empty() {
                                 sh.prefs.geo_cache.insert(fp2, final_g);
+                            }
+                            let dir = sh.dir.clone();
+                            let _ = sh.prefs.save(&dir);
+                        }
+                        Err(e) => warn!("geo", "реальный город не определён (повторим позже): {e}"),
+                    });
+                }
+                // 2) Локация выхода под VPN (через системный маршрут/туннель): обновляем при включении или смене сервера VPN
+                let vpn_due = vpn_active
+                    && sh.vpn_country_code.is_none()
+                    && sh
+                        .vpn_geo_at
+                        .is_none_or(|t| t.elapsed() > Duration::from_secs(2 * 60));
+                if vpn_due && snap.route.is_some() {
+                    sh.vpn_geo_at = Some(std::time::Instant::now());
+                    let sh2 = shared.clone();
+                    let vk2 = vpn_key.clone();
+                    std::thread::spawn(move || match vpn_monitor::net::geo_via_vpn() {
+                        Ok(g) => {
+                            let mut sh = lock(&sh2);
+                            if sh.vpn_geo_key != vk2 {
+                                return; // VPN уже переключился или выключился
+                            }
+                            info!(
+                                "geo",
+                                "локация с VPN ({vk2}): {}, {}", g.city, g.country_code
+                            );
+                            let vc = (!g.country_code.is_empty()).then_some(g.country_code.clone());
+                            let vci = Some(g.city.clone());
+                            sh.vpn_city = vci.clone();
+                            sh.vpn_country_code = vc.clone();
+                            sh.store
+                                .backfill_latest_geo(None, None, vc.as_deref(), vci.as_deref());
+                            if !vk2.is_empty() {
+                                sh.prefs.vpn_geo_cache.insert(vk2, g);
                                 let dir = sh.dir.clone();
                                 let _ = sh.prefs.save(&dir);
                             }
                         }
-                        Err(e) => warn!("geo", "город не определён (повторим позже): {e}"),
+                        Err(e) => warn!("geo", "локация с VPN не определена: {e}"),
                     });
                 }
             }

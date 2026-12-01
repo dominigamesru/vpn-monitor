@@ -248,35 +248,47 @@ pub fn resolve_physical_v4(host: &str) -> Vec<Ipv4Addr> {
     vec![]
 }
 
-/// Город и страна сотрудника по физическому каналу (мимо VPN): цепочка провайдеров (`ipwho.is` → `ipinfo.io` → `ipapi.co`),
-/// чтобы не упираться в лимит 429 одного `ipapi.co` на 150 пользователях.
-pub fn geo_direct() -> Result<GeoInfo, String> {
-    let (agent, bound) = agent_physical(Duration::from_secs(8));
+fn fetch_geo_with(agent: &ureq::Agent, label: &str) -> Result<GeoInfo, String> {
     let mut errs = vec![];
     // 1. ipwho.is — без ключа, отдаёт city, country_code, country, ip, connection.asn
-    match fetch_geo_ipwhois(&agent) {
+    match fetch_geo_ipwhois(agent) {
         Ok(g) => return Ok(g),
         Err(e) => errs.push(format!("ipwho.is: {e}")),
     }
     // 2. ipinfo.io — стабильный, отдаёт city, country (ISO-2), ip, org (AS...)
-    match fetch_geo_ipinfo(&agent) {
+    match fetch_geo_ipinfo(agent) {
         Ok(g) => return Ok(g),
         Err(e) => errs.push(format!("ipinfo.io: {e}")),
     }
     // 3. ipapi.co — запасной
-    match fetch_geo_ipapi(&agent) {
+    match fetch_geo_ipapi(agent) {
         Ok(g) => return Ok(g),
         Err(e) => errs.push(format!("ipapi.co: {e}")),
     }
-    Err(format!(
-        "geo ({}): {}",
-        if bound {
-            "физ. интерфейс"
-        } else {
-            "обычный"
-        },
-        errs.join("; ")
-    ))
+    Err(format!("geo ({label}): {}", errs.join("; ")))
+}
+
+/// Город и страна сотрудника по физическому каналу (мимо VPN) + флаг `bound_to_physical`.
+pub fn geo_direct_checked() -> Result<(GeoInfo, bool), String> {
+    let (agent, bound) = agent_physical(Duration::from_secs(8));
+    let label = if bound {
+        "физ. интерфейс"
+    } else {
+        "обычный"
+    };
+    fetch_geo_with(&agent, label).map(|g| (g, bound))
+}
+
+/// Город и страна сотрудника по физическому каналу (мимо VPN): цепочка провайдеров (`ipwho.is` → `ipinfo.io` → `ipapi.co`),
+/// чтобы не упираться в лимит 429 одного `ipapi.co` на 150 пользователях.
+pub fn geo_direct() -> Result<GeoInfo, String> {
+    geo_direct_checked().map(|(g, _)| g)
+}
+
+/// Город и страна выхода через системный маршрут (активный VPN-туннель).
+pub fn geo_via_vpn() -> Result<GeoInfo, String> {
+    let agent = agent_no_redirect(Duration::from_secs(8));
+    fetch_geo_with(&agent, "через VPN")
 }
 
 fn clean_str(v: &serde_json::Value, key: &str, max_len: usize) -> String {
