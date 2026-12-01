@@ -399,8 +399,11 @@ pub fn probe_target_with(
         headers.push(("Range".into(), format!("bytes=0-{}", cap - 1)));
         Some(cap)
     } else if t.role == Role::Speed && t.id == "gitlab" {
-        headers.push(("Range".into(), "bytes=0-131071".into()));
-        Some(128 * 1024)
+        // 0.15.2: 128 КБ застревали в TCP slow-start (~2,7 Мбит/с вместо реальных 11–13 Мбит/с);
+        // 1 МБ (как у контроля Confluence vpn-speed) даёт честную скорость и трассировку VPN.
+        let cap = 1024 * 1024;
+        headers.push(("Range".into(), format!("bytes=0-{}", cap - 1)));
+        Some(cap)
     } else if t.role == Role::Custom {
         Some(64 * 1024)
     } else {
