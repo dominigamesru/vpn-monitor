@@ -200,10 +200,16 @@ def detect_flags(issue: dict, diag: dict | None, log_text: str) -> list[str]:
             names = ", ".join(a.get("name", "?") for a in up_vpn)
             flags.append(f"Поднято несколько VPN-адаптеров одновременно ({len(up_vpn)}): {names} — возможен конфликт маршрутов")
 
-        # Проверка на ложный phone на офисном Wi-Fi (172.20.8.0/21 и шлюз != 172.20.10.1)
+        # Проверка на ложный phone на офисном Wi-Fi (172.20.8.0/21 и шлюз != 172.20.10.1),
+        # не трогаем настоящие мобильные хотспоты с маркой смартфона в SSID (POCO, iPhone, Samsung и т.д.)
         pgw = net_env.get("physical_gateway") or {}
         gw = pgw.get("gateway") if isinstance(pgw, dict) else str(pgw or "")
-        if net.get("kind") == "phone" and gw and gw != "172.20.10.1" and not gw.startswith(("192.168.43.", "192.168.42.")):
+        net_name_l = (net.get("name") or "").lower()
+        phone_brand = any(
+            kw in net_name_l
+            for kw in ("iphone", "poco", "xiaomi", "redmi", "galaxy", "samsung", "pixel", "oneplus", "realme", "oppo", "vivo", "huawei", "honor", "android", "phone", "mobile", "hotspot", "модем")
+        )
+        if net.get("kind") == "phone" and not phone_brand and gw and gw != "172.20.10.1" and not gw.startswith(("192.168.43.", "192.168.42.")):
             flags.append(f"Ложное определение «phone» для сети «{net.get('name')}»: физический шлюз {gw} не похож на хотспот телефона")
 
         sig = net.get("signal")
