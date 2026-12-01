@@ -100,11 +100,103 @@ pub fn is_trusted_notify_link(url: &str) -> bool {
     false
 }
 
+/// Кэш подтверждённой офисной корпоративной LAN: `(время подтверждения, имя адаптера, физический шлюз)`.
+/// Подтверждается валидным TLS-подключением к корпоративному HTTPS-хосту (`*.dominigames.com`) на приватный IPv4
+/// напрямую (без VPN) — в публичном Wi‑Fi злоумышленник не подделает валидный TLS-сертификат офиса.
+static OFFICE_LAN_CACHE: OnceLock<std::sync::Mutex<Option<(std::time::Instant, String, String)>>> =
+    OnceLock::new();
+const OFFICE_LAN_TTL: Duration = Duration::from_secs(20 * 60);
+
+fn office_lan_cache_key(adapter_name: &str) -> (String, String) {
+    let gw = crate::diag::physical_gateway()
+        .map(|(_, g, _)| g)
+        .unwrap_or_default();
+    (adapter_name.to_string(), gw)
+}
+
+/// Чистая проверка, что адрес принадлежит приватной RFC 1918 сети (корпоративная LAN, не публичный интернет).
+pub fn is_private_v4(ip: Ipv4Addr) -> bool {
+    ip.is_private()
+}
+
+fn office_lan_cached(adapter_name: &str) -> bool {
+    let (ad, gw) = office_lan_cache_key(adapter_name);
+    let lock = OFFICE_LAN_CACHE.get_or_init(|| std::sync::Mutex::new(None));
+    let guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+    guard
+        .as_ref()
+        .is_some_and(|(at, a, g)| at.elapsed() < OFFICE_LAN_TTL && a == &ad && g == &gw)
+}
+
+fn remember_office_lan(adapter_name: &str) {
+    let (ad, gw) = office_lan_cache_key(adapter_name);
+    let lock = OFFICE_LAN_CACHE.get_or_init(|| std::sync::Mutex::new(None));
+    let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+    *guard = Some((std::time::Instant::now(), ad, gw));
+}
+
+/// Подтверждает, что мы находимся внутри корпоративной LAN офиса (без VPN):
+/// хотя бы один корпоративный HTTPS-сервис из `settings.targets` (`jira`/`confluence` на `*.dominigames.com`)
+/// резолвится в приватный IPv4 через тот же адаптер `adapter_name` и проходит валидную TLS-проверку.
+fn verify_office_lan_tls(adapter_name: &str, settings: &crate::settings::Settings) -> bool {
+    if office_lan_cached(adapter_name) {
+        return true;
+    }
+    let https_hosts: Vec<String> = settings
+        .targets
+        .iter()
+        .filter(|t| t.enabled && t.role == crate::settings::Role::Light)
+        .filter(|t| t.url.starts_with("https://") && is_corporate_url(&t.url))
+        .filter_map(|t| {
+            let u: ureq::http::Uri = t.url.parse().ok()?;
+            Some(format!("https://{}/", u.authority()?))
+        })
+        .collect();
+    let agent = agent_no_redirect(Duration::from_secs(4));
+    for probe_url in https_hosts {
+        let Ok(uri) = probe_url.parse::<ureq::http::Uri>() else {
+            continue;
+        };
+        let Some(host) = uri.host() else {
+            continue;
+        };
+        let port = uri.port_u16().unwrap_or(443);
+        let Ok(addrs) = (host, port).to_socket_addrs() else {
+            continue;
+        };
+        let Some(IpAddr::V4(v4)) = addrs.filter(|a| a.is_ipv4()).map(|a| a.ip()).next() else {
+            continue;
+        };
+        if !is_private_v4(v4) {
+            continue;
+        }
+        let same_adapter =
+            crate::diag::route_for_ip(v4).is_some_and(|a| a.name == adapter_name && !a.vpn_like);
+        if !same_adapter {
+            continue;
+        }
+        // Валидный TLS (PlatformVerifier): в кафе/отеле с подменным DNS рукопожатие провалится
+        if let Ok(resp) = agent.head(&probe_url).call() {
+            let st = resp.status().as_u16();
+            if st < 500 {
+                remember_office_lan(adapter_name);
+                crate::info!(
+                    "net",
+                    "подтверждена корпоративная сеть офиса через HTTPS {host} ({v4}, адаптер «{adapter_name}»)"
+                );
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// Проверка безопасности транспорта перед отправкой корпоративных секретов (AD / PAT / OAuth):
 /// 1. Только корпоративные домены (`*.dominigames.com`).
 /// 2. `https://` — разрешён всегда.
-/// 3. `http://` (SVN) — ТОЛЬКО если маршрут к хосту уже подтверждён через активный туннель VPN (`via_vpn == Some(true)`),
-///    чтобы пароль AD никогда не уходил в открытый интернет / публичный Wi-Fi.
+/// 3. `http://` (SVN) — если маршрут идёт через активный туннель VPN (`via_vpn == Some(true)`),
+///    ИЛИ мы находимся внутри подтверждённой корпоративной LAN офиса (приватный IPv4 + валидный TLS к офисному HTTPS).
+///    В публичном Wi‑Fi / кафе пароль AD по открытому HTTP по-прежнему блокируется (ADR 0019 / 0021).
 pub fn check_credential_transport(
     url: &str,
     settings: &crate::settings::Settings,
@@ -146,6 +238,9 @@ pub fn check_credential_transport(
                 let via_vpn = a.vpn_like
                     && !crate::diag::ignored(&a.name, &a.description, &settings.ignore_adapters);
                 if via_vpn {
+                    return Ok(());
+                }
+                if is_private_v4(ip) && verify_office_lan_tls(&a.name, settings) {
                     return Ok(());
                 }
                 return Err(format!(

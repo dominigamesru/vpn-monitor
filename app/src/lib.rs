@@ -28,6 +28,7 @@ pub mod secrets;
 pub mod security;
 pub mod settings;
 pub mod taskbar_anim;
+pub mod telemetry;
 pub mod update;
 pub mod vpn;
 pub mod zipfile;

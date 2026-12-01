@@ -69,6 +69,8 @@ jobs:
       - name: Тесты и сборка
         if: steps.exists.outputs.skip != 'true'
         working-directory: app
+        env:
+          SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
         run: |
           cargo test
           cargo build --release

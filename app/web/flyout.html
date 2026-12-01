@@ -253,8 +253,8 @@ svg.branchline path { fill: none; stroke-width: 2; }
 .hd .wz-logo { width: 18px; height: 18px; border-radius: 4px; display: block; flex: none; object-fit: contain; }
 .hd .wz-badge { font-size: 10.5px; padding: 1px 6px; border-radius: 5px; background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); font-weight: 600; }
 .wz-wrap { display: grid; gap: 11px; padding-bottom: 4px; }
-.wz-steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
-.wz-step { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--muted); }
+.wz-steps { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: nowrap; }
+.wz-step { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--muted); white-space: nowrap; }
 .wz-step i { width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; font-style: normal; font-size: 11px; font-weight: 700; background: var(--bg-2); color: var(--muted); border: 1px solid var(--line); flex: none; }
 .wz-step.cur { color: var(--ink); font-weight: 600; }
 .wz-step.cur i { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
@@ -307,6 +307,12 @@ svg.branchline path { fill: none; stroke-width: 2; }
 .menu button.danger:hover { background: var(--bad-bg); }
 .menu .pill { font-size: 11px; padding: 1px 7px; border-radius: 999px; background: var(--bg-2); color: var(--muted); font-weight: 600; }
 .menu .pill.on { background: var(--good-bg); color: var(--good); }
+.ai-run { display: inline-flex; align-items: center; color: var(--accent); flex: none; vertical-align: middle; }
+.ai-run svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; display: block; }
+.wz-ai-grid { display: flex; flex-wrap: wrap; gap: 6px; }
+.wz-ai-chip { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg-2); color: var(--ink); font: inherit; font-size: 12.5px; cursor: pointer; }
+.wz-ai-chip[aria-pressed="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--bg-2)); font-weight: 600; }
+.wz-ai-chip .ai-live { font-size: 10px; font-weight: 600; color: var(--good); background: var(--good-bg); padding: 1px 5px; border-radius: 999px; }
 html.fly-hidden * { animation-play-state: paused !important; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 </style>
@@ -556,7 +562,7 @@ function verdict() {
   const idx = sn.score != null ? String(sn.score) : "!";
   if (!r) return { st, idx, scene: st === "good" ? "sleigh" : "tree", title: st === "good" ? pickPhrase("good", "Можно работать") : "Работать тяжело", sub: sn.explain || "" };
   const down = office().filter((t) => !t.ok && !(r.auth_failed || []).includes(t.name)).map((t) => t.name);
-  const world = (sn.targets || []).filter((t) => t.role === "world"), worldDown = world.filter((t) => !t.ok).map((t) => t.name);
+  const world = worldT(), worldDown = world.filter((t) => !t.ok).map((t) => t.name);
   let title, sub, scene = "sleigh";
   if (r.cause === "inet" && r.why === "lat") { scene = "tree"; title = pickPhrase("inet_lat", "Интернет отвечает с задержкой"); sub = `${ms(r.inet_ms.value)} до интернета — VPN и офис медленные из‑за этого. VPN не виноват.`; }
   else if (r.cause === "inet" && r.why === "wifi") { scene = "storm"; const n = NET() || {}; title = pickPhrase("wifi", "Слабый Wi‑Fi — VPN не виноват"); sub = `Сигнал ${n.signal ?? "—"}%${n.band ? " на " + n.band : ""}. Подойдите к роутеру${n.band === "2,4 ГГц" ? " или переключитесь на 5 ГГц" : ""}.`; }
@@ -729,18 +735,40 @@ function svcChip(t) {
       t.error && !t.ok ? h("span", { class: "tm", text: t.error }) : null);
   });
 }
+function aiProcOf(t) {
+  if (t?.local_process) return t.local_process;
+  const cat = (S?.world_catalog || []).find((c) => c.id === t?.id);
+  return cat?.running_process || null;
+}
+function aiRunIcon(proc) {
+  if (!proc) return null;
+  return h("span", { class: "ai-run", title: `Работает локально: ${proc}`, "aria-label": `Работает локально: ${proc}` },
+    sv("svg", { viewBox: "0 0 16 16", "aria-hidden": "true" },
+      sv("rect", { x: 1.5, y: 2.5, width: 13, height: 9, rx: 1.8 }),
+      sv("path", { d: "M5.5 14h5M8 11.5V14" }),
+      sv("circle", { cx: 11.5, cy: 5.5, r: 1.4, fill: "var(--good)", stroke: "none" }),
+    ),
+  );
+}
 function worldChip(t) {
   const st = S?.paused ? "idle" : t.ok ? "good" : t.reachable ? "warn" : "bad";
-  return tip(h("span", {}, h("span", { class: `dot d-${st}` }), t.name, t.via_vpn != null ? h("small", { text: t.via_vpn ? "VPN" : "напрямую" }) : null), () => worldTip(t, st));
+  const proc = aiProcOf(t);
+  return tip(h("span", {}, h("span", { class: `dot d-${st}` }), aiRunIcon(proc), t.name, t.via_vpn != null ? h("small", { text: t.via_vpn ? "VPN" : "напрямую" }) : null), () => worldTip(t, st));
 }
 function worldTip(t, st) {
+  const proc = aiProcOf(t);
   return (
     tipBox(h("div", { class: "row" }, h("span", { class: `dot d-${st}` }), h("span", { class: "big", text: `${t.name} — ${t.ok ? "открывается" : "не открывается"}` })),
-      kv([["задержка", t.reachable ? ms(t.latency) : "—"], ["маршрут", t.via_vpn == null ? "—" : t.via_vpn ? "через VPN" : "напрямую, без VPN"], t.adapter ? ["адаптер", t.adapter] : null]),
+      kv([["задержка", t.reachable ? ms(t.latency) : "—"], ["маршрут", t.via_vpn == null ? "—" : t.via_vpn ? "через VPN" : "напрямую, без VPN"], t.adapter ? ["адаптер", t.adapter] : null, proc ? ["на этом ПК", `работает (${proc})`] : null]),
       !t.ok && t.error ? h("span", { class: "tm", text: t.error }) : t.http === 403 ? h("span", { class: "tm", text: "Отвечает проверкой Cloudflare (HTTP 403) — в браузере откроется." }) : null));
 }
 const office = () => (S?.snapshot?.targets || []).filter((t) => t.role === "light" || t.role === "speed" || t.role === "custom");
-const worldT = () => (S?.snapshot?.targets || []).filter((t) => t.role === "world");
+const worldT = () => {
+  const all = (S?.snapshot?.targets || []).filter((t) => t.role === "world");
+  const vis = S?.world_visible_effective;
+  if (!Array.isArray(vis)) return all;
+  return all.filter((t) => (t.id || "").startsWith("custom_") || vis.includes(t.id));
+};
 
 function tipInet() {
   const r = R(); if (!r) return null; const th = TH();
@@ -882,7 +910,8 @@ const watched = (id) => (S?.jobs || []).some((j) => j.key === id || j.key === `w
 function monTag() { return tip(h("span", { class: "g-mon", "aria-label": "На мониторинге" }, h("i")), () => tipBox(h("span", { text: "На мониторинге: сам проверяю раз в минуту и сообщу, когда заработает." }))); }
 function worldRow(t) {
   const st = S?.paused ? "idle" : t.ok ? "good" : t.reachable ? "warn" : "bad";
-  return tip(h("div", { class: "grow" }, h("span", { class: "nm" }, h("span", { class: `dot d-${st}` }), t.name, t.via_vpn != null ? h("small", { text: t.via_vpn ? "VPN" : "напрямую" }) : null), h("span", { class: "gx", text: t.reachable && t.latency != null ? ms(t.latency) : t.ok ? "" : "нет" })), () => worldTip(t, st));
+  const proc = aiProcOf(t);
+  return tip(h("div", { class: "grow" }, h("span", { class: "nm" }, h("span", { class: `dot d-${st}` }), aiRunIcon(proc), t.name, t.via_vpn != null ? h("small", { text: t.via_vpn ? "VPN" : "напрямую" }) : null), h("span", { class: "gx", text: t.reachable && t.latency != null ? ms(t.latency) : t.ok ? "" : "нет" })), () => worldTip(t, st));
 }
 function officeRow(t) {
   const s = svcOf(t.name), st = S?.paused ? "idle" : s ? s.st : t.ok ? "good" : "bad";
@@ -1079,9 +1108,11 @@ function openPop(anchor, build) {
   m.querySelector("button")?.focus();
 }
 
-// ---------- мастер первого запуска в трее (v0.12) ----------
-const WZ = { step: 1, login: "", pass: "", showPass: false, busy: false, res: null, notify: null, tone: null, taskbarAnim: null, key: "" };
+// ---------- мастер первого запуска в трее (v0.12–0.13) ----------
+const WZ = { step: 1, login: "", pass: "", showPass: false, busy: false, res: null, worldVisible: null, notify: null, tone: null, taskbarAnim: null, key: "" };
 function wzSyncDefaults() {
+  if (!WZ.worldVisible && Array.isArray(S?.world_visible_effective)) WZ.worldVisible = [...S.world_visible_effective];
+  if (!WZ.worldVisible) WZ.worldVisible = ["chatgpt", "claude", "luma"];
   if (!WZ.notify && S?.prefs?.notify) WZ.notify = { vpn: true, auth: true, tickets: true, update: true, slow: false, ...S.prefs.notify };
   if (!WZ.notify) WZ.notify = { vpn: true, auth: true, tickets: true, update: true, slow: false };
   if (WZ.tone == null) WZ.tone = S?.prefs?.tone || "ny";
@@ -1148,7 +1179,7 @@ function wzHeader() {
 }
 function wzFooter() {
   $("#ft").replaceChildren(
-    h("span", { class: "wz-ft-l", text: `Шаг ${WZ.step} из 3` }),
+    h("span", { class: "wz-ft-l", text: `Шаг ${WZ.step} из 4` }),
     h("span", { class: "sp" }),
     h("span", { class: "wz-ft-r", text: "Мастер настройки" }),
     h("button", { class: "wz-quit", type: "button", title: "Закрыть Domini VPN Monitor", text: "Выйти", onclick: () => toApp("quit") }),
@@ -1173,8 +1204,9 @@ async function wzFinish() {
   if (WZ.busy) return;
   WZ.busy = true; WZ.key = ""; render();
   try {
-    await api("/api/prefs", { method: "POST", body: JSON.stringify({ notify: WZ.notify, tone: WZ.tone, taskbar_anim: WZ.taskbarAnim, onboarded: true }) });
-    S.prefs = { ...(S.prefs || {}), notify: { ...WZ.notify }, tone: WZ.tone, taskbar_anim: WZ.taskbarAnim, onboarded: true };
+    await api("/api/prefs", { method: "POST", body: JSON.stringify({ world_visible: WZ.worldVisible, notify: WZ.notify, tone: WZ.tone, taskbar_anim: WZ.taskbarAnim, onboarded: true }) });
+    S.prefs = { ...(S.prefs || {}), world_visible: [...WZ.worldVisible], notify: { ...WZ.notify }, tone: WZ.tone, taskbar_anim: WZ.taskbarAnim, onboarded: true };
+    S.world_visible_effective = [...WZ.worldVisible];
     S.wizard = false;
     WZ.busy = false; WZ.key = "";
     toApp("wizard:done");
@@ -1191,14 +1223,15 @@ function renderWizard() {
   const dock = $("#nyDock"); if (dock) { dock.hidden = true; dock.replaceChildren(); }
   $("#toast").textContent = "";
   const verified = !!(S?.login || WZ.res?.saved);
-  const k = `${WZ.step}|${WZ.busy}|${WZ.showPass}|${verified}|${WZ.res ? JSON.stringify(WZ.res) : ""}|${WZ.tone}|${WZ.taskbarAnim}|${S?.prefs?.theme || ""}`;
+  const aiCat = S?.world_catalog || [];
+  const k = `${WZ.step}|${WZ.busy}|${WZ.showPass}|${verified}|${WZ.res ? JSON.stringify(WZ.res) : ""}|${(WZ.worldVisible || []).join(",")}|${aiCat.map((c) => c.running_process || "").join(",")}|${WZ.tone}|${WZ.taskbarAnim}|${S?.prefs?.theme || ""}`;
   if (k === WZ.key) {
     const bar = $("#root .wz-bgbar");
     if (bar) bar.replaceChildren(...wzBgBarItems());
     return;
   }
   WZ.key = k;
-  const stepNames = ["Вход AD", "Уведомления", "Стиль"];
+  const stepNames = ["Вход AD", "Нейросети", "Уведомления", "Стиль"];
   const stepsEl = h("div", { class: "wz-steps" }, ...stepNames.map((nm, i) => {
     const idx = i + 1, cls = idx < WZ.step ? "done" : idx === WZ.step ? "cur" : "";
     return h("div", { class: `wz-step ${cls}` }, h("i", { text: idx < WZ.step ? "✓" : String(idx) }), h("span", { text: nm }));
@@ -1213,7 +1246,8 @@ function renderWizard() {
       ),
     );
     const loginInp = h("input", { type: "text", autocomplete: "username", placeholder: "i.ivanov", value: WZ.login, disabled: WZ.busy ? "" : null, oninput: (e) => { WZ.login = e.target.value; } });
-    const passInp = h("input", { type: WZ.showPass ? "text" : "password", autocomplete: "current-password", placeholder: "••••••••", value: WZ.pass, disabled: WZ.busy ? "" : null, oninput: (e) => { WZ.pass = e.target.value; } });
+    const passInp = h("input", { type: "password", autocomplete: "current-password", placeholder: "••••••••", value: WZ.pass, disabled: WZ.busy ? "" : null, oninput: (e) => { WZ.pass = e.target.value; } });
+    if (WZ.showPass) passInp.type = "text";
     const form = h("form", { class: "wz-form", onsubmit: wzSubmitLogin },
       h("label", { class: "wz-f" }, "Логин AD", loginInp),
       h("label", { class: "wz-f" }, "Пароль AD",
@@ -1250,6 +1284,38 @@ function renderWizard() {
     form.append(h("div", { class: "wz-actions" }, h("span"), primary));
     wrap.append(form);
   } else if (WZ.step === 2) {
+    const cat = aiCat.length ? aiCat : [
+      { id: "chatgpt", name: "ChatGPT" }, { id: "claude", name: "Claude" }, { id: "luma", name: "Luma" },
+      { id: "gemini", name: "Gemini" }, { id: "glm", name: "GLM" }, { id: "deepseek", name: "DeepSeek" },
+      { id: "kimi", name: "Kimi" }, { id: "grok", name: "Grok" },
+      { id: "midjourney", name: "Midjourney" }, { id: "kling", name: "Kling AI" }, { id: "leonardo", name: "Leonardo AI" },
+    ];
+    const toggleAi = (id) => {
+      const i = WZ.worldVisible.indexOf(id);
+      if (i >= 0) WZ.worldVisible.splice(i, 1);
+      else WZ.worldVisible.push(id);
+      WZ.key = ""; render();
+    };
+    const anyRun = cat.some((c) => c.running_process);
+    wrap.append(
+      h("div", { class: "wz-head" },
+        h("h2", { text: "Какие нейросети показывать в трее?" }),
+        h("p", { text: anyRun ? "В фоне проверяем все, а в трее показываем выбранные. Найденные на этом ПК приложения уже отмечены." : "В фоне проверяем все, а в трее показываем выбранные. Всегда можно поменять в Настройках." }),
+      ),
+      h("div", { class: "wz-ai-grid" }, ...cat.map((c) => {
+        const on = WZ.worldVisible.includes(c.id);
+        return h("button", { class: "wz-ai-chip", type: "button", "aria-pressed": String(on), onclick: () => toggleAi(c.id) },
+          aiRunIcon(c.running_process),
+          h("span", { text: c.name }),
+          c.running_process ? h("span", { class: "ai-live", text: "запущено" }) : null,
+        );
+      })),
+      h("div", { class: "wz-actions" },
+        h("button", { class: "wz-btn ghost", type: "button", text: "← Назад", onclick: () => { WZ.step = 1; WZ.key = ""; render(); } }),
+        h("button", { class: "wz-btn", type: "button", text: "Далее →", onclick: async () => { await api("/api/prefs", { method: "POST", body: JSON.stringify({ world_visible: WZ.worldVisible }) }).catch(() => {}); WZ.step = 3; WZ.key = ""; render(); } }),
+      ),
+    );
+  } else if (WZ.step === 3) {
     const items = [
       ["vpn", "VPN упал и вернулся", "Сообщить, если пропала связь с офисом или миром (после 2 проверок)"],
       ["auth", "Пароль AD не подошёл", "Напомнить обновить пароль после его смены"],
@@ -1268,8 +1334,8 @@ function renderWizard() {
         return h("label", { class: "wz-opt" }, h("div", {}, h("b", { text: title }), h("small", { text: sub })), cb);
       })),
       h("div", { class: "wz-actions" },
-        h("button", { class: "wz-btn ghost", type: "button", text: "← Назад", onclick: () => { WZ.step = 1; WZ.key = ""; render(); } }),
-        h("button", { class: "wz-btn", type: "button", text: "Далее →", onclick: async () => { await api("/api/prefs", { method: "POST", body: JSON.stringify({ notify: WZ.notify }) }).catch(() => {}); WZ.step = 3; WZ.key = ""; render(); } }),
+        h("button", { class: "wz-btn ghost", type: "button", text: "← Назад", onclick: () => { WZ.step = 2; WZ.key = ""; render(); } }),
+        h("button", { class: "wz-btn", type: "button", text: "Далее →", onclick: async () => { await api("/api/prefs", { method: "POST", body: JSON.stringify({ notify: WZ.notify }) }).catch(() => {}); WZ.step = 4; WZ.key = ""; render(); } }),
       ),
     );
   } else {
@@ -1296,7 +1362,7 @@ function renderWizard() {
         animCb,
       ) : null,
       h("div", { class: "wz-actions" },
-        h("button", { class: "wz-btn ghost", type: "button", text: "← Назад", onclick: () => { WZ.step = 2; WZ.key = ""; render(); } }),
+        h("button", { class: "wz-btn ghost", type: "button", text: "← Назад", onclick: () => { WZ.step = 3; WZ.key = ""; render(); } }),
         h("button", { class: "wz-btn", type: "button", disabled: WZ.busy ? "" : null, text: WZ.busy ? "Сохраняю…" : "Готово — начать работу", onclick: wzFinish }),
       ),
     );

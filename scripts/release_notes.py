@@ -41,7 +41,9 @@ def sections(md):
     res = []
     for sec in re.split(r"^## ", md, flags=re.M)[1:]:
         head, _, body = sec.partition("\n")
-        ver, _, title = head.strip().partition(" — ")
+        ver_raw, _, title = head.strip().partition(" — ")
+        # Формат «## 0.12.2 (2026-12-01) — Заголовок» или «## 0.12.2 — Заголовок»
+        ver = re.sub(r"\s+\(\d{4}-\d{2}-\d{2}\)$", "", ver_raw.strip())
         user, *rest = re.split(r"^### ", body, flags=re.M)
         tech = []
         for t in rest:

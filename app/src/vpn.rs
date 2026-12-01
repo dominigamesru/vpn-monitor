@@ -94,6 +94,8 @@ pub fn detect(
     processes: &[String],
 ) -> Option<Client> {
     let both = format!("{adapter} {description}");
+    let both_low = both.to_lowercase();
+    let generic_wintun = both_low.contains("wintun") && !both_low.contains("openvpn");
     let by_adapter: Vec<&VpnClientRule> = rules
         .iter()
         .filter(|r| matches_any(&both, &r.adapters))
@@ -104,13 +106,29 @@ pub fn detect(
             .any(|p| processes.iter().any(|q| q.eq_ignore_ascii_case(p)))
     };
     let rule = match by_adapter.len() {
-        0 => rules.iter().find(|r| running(r))?,
-        1 => by_adapter[0],
-        _ => by_adapter
-            .iter()
-            .copied()
-            .find(|r| running(r))
-            .unwrap_or(by_adapter[0]),
+        0 => rules.iter().find(|r| running(r)),
+        1 if generic_wintun && !running(by_adapter[0]) => rules.iter().find(|r| running(r)),
+        1 => Some(by_adapter[0]),
+        _ => Some(
+            by_adapter
+                .iter()
+                .copied()
+                .find(|r| running(r))
+                .unwrap_or(by_adapter[0]),
+        ),
+    };
+    let Some(rule) = rule else {
+        // Сторонний Wintun-туннель (например, tun_incy) без процесса OpenVPN: называем по имени адаптера, не врём «OpenVPN GUI»
+        if generic_wintun && !adapter.trim().is_empty() {
+            return Some(Client {
+                name: format!("VPN ({})", adapter.trim()),
+                profile: None,
+                adapter: adapter.into(),
+                server: None,
+                version: None,
+            });
+        }
+        return None;
     };
     let mut profile = profile(&rule.name);
     // адрес сервера — по TCP-соединениям процессов клиента (для админов: лог, отчёт, метрики)
@@ -1003,6 +1021,18 @@ mod tests {
             "OpenVPN Data Channel Offload",
             &r,
             &["openvpn-gui.exe".into()],
+        )
+        .unwrap();
+        assert_eq!(c.name, "OpenVPN GUI");
+        // Сторонний Wintun-адаптер (tun_incy) без процесса OpenVPN — не выдаём за OpenVPN GUI
+        let c = detect("tun_incy", "Wintun Tunnel", &r, &[]).unwrap();
+        assert_eq!(c.name, "VPN (tun_incy)");
+        // Настоящий OpenVPN GUI на Wintun — с процессом openvpn.exe определяется как OpenVPN GUI
+        let c = detect(
+            "Local Area Connection",
+            "Wintun Userspace Tunnel",
+            &r,
+            &["openvpn.exe".into()],
         )
         .unwrap();
         assert_eq!(c.name, "OpenVPN GUI");

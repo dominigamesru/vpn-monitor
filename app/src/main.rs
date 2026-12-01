@@ -37,11 +37,10 @@ fn main() {
     let embedded = Settings::embedded();
     let dir = embedded.install_dir();
     std::panic::set_hook(Box::new(|p| {
-        error!(
-            "panic",
-            "{p}\n{}",
-            std::backtrace::Backtrace::force_capture()
-        );
+        let msg = p.to_string();
+        let bt = std::backtrace::Backtrace::force_capture().to_string();
+        error!("panic", "{msg}\n{bt}");
+        vpn_monitor::telemetry::capture_panic(&msg, &bt);
     }));
 
     if has("--check") {

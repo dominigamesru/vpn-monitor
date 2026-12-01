@@ -28,7 +28,7 @@ pub struct TargetRec {
 }
 
 /// Одна проверка.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Record {
     /// Время, мс UNIX.
     pub t: i64,

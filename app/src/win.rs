@@ -218,35 +218,27 @@ pub fn confirm_uninstall() -> bool {
     r == IDYES
 }
 
-/// Синхронно удаляет все файлы настроек, истории, секретов и кэша из папки установки,
-/// чтобы даже мгновенная переустановка через секунду начиналась с чистого листа (мастера).
-pub fn wipe_install_data(dir: &Path) {
-    for name in [
-        "user.json",
-        "prefs.json",
-        "metrics_1d.json",
-        "metrics_7d.json",
-        "metrics_30d.json",
-        "secrets.env",
-        "settings.json",
-        "announce.json",
-        "office.json",
-        "tickets.json",
-        "notify-icon.ico",
-        "vpn-monitor.log.1",
-        "vpn-monitor.log",
-    ] {
-        let _ = std::fs::remove_file(dir.join(name));
-    }
+/// Помечает установку удалённой: сохраняет историю (`metrics_*.json`), заявки (`jira-tickets.json`) и логи,
+/// но ставит `onboarded = false` и `uninstalled = true` в `user.json`, чтобы повторная установка снова
+/// запустила мастер настройки. Кэш `WebView2` и временную иконку удаляем.
+pub fn mark_uninstalled(dir: &Path) {
+    let mut prefs = vpn_monitor::prefs::Prefs::load(dir);
+    prefs.onboarded = false;
+    prefs.uninstalled = true;
+    let _ = prefs.save(dir);
+    let _ = std::fs::remove_file(dir.join("notify-icon.ico"));
     let _ = std::fs::remove_dir_all(dir.join("WebView2"));
 }
 
-/// Запускает скрытый `cmd` с `cwd = %TEMP%` (иначе `cmd` сам держит дескриптор папки и `rmdir` падает!),
-/// который до 10 раз с паузой 1 с пробует удалить всю папку установки после выхода exe.
-pub fn schedule_dir_delete(dir: &Path) {
-    let dir_s = dir.display().to_string();
+/// Запускает скрытый `cmd` с `cwd = %TEMP%`, который после выхода процесса удаляет только исполняемые файлы
+/// (`domini-vpn-monitor.exe`, `domini-vpn-monitor.old.exe`) и остатки кэша `WebView2`, сохраняя историю,
+/// тикеты и настройки с пометкой `uninstalled = true`.
+pub fn schedule_exe_delete(dir: &Path) {
+    let exe = dir.join("domini-vpn-monitor.exe").display().to_string();
+    let old = dir.join("domini-vpn-monitor.old.exe").display().to_string();
+    let wv = dir.join("WebView2").display().to_string();
     let script = format!(
-        "for /l %i in (1,1,10) do (ping -n 2 127.0.0.1 >nul & rmdir /s /q \"{dir_s}\" 2>nul & if not exist \"{dir_s}\" exit /b 0)"
+        "for /l %i in (1,1,10) do (ping -n 2 127.0.0.1 >nul & del /f /q \"{exe}\" \"{old}\" 2>nul & rmdir /s /q \"{wv}\" 2>nul & if not exist \"{exe}\" exit /b 0)"
     );
     let _ = std::process::Command::new("cmd")
         .current_dir(std::env::temp_dir())

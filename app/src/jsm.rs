@@ -76,6 +76,49 @@ fn auth(login: &str, password: &str) -> String {
     )
 }
 
+/// Понятное объяснение сетевой/транспортной ошибки при обращении к Jira (вместо сырого `io: unexpected end of file`).
+pub fn explain_transport(e: &ureq::Error) -> String {
+    match e {
+        ureq::Error::Timeout(_) => {
+            "Jira не ответила вовремя (таймаут) — проверьте, что VPN включён и пропускает трафик."
+                .into()
+        }
+        ureq::Error::HostNotFound => {
+            "Не удалось найти сервер Jira (DNS) — проверьте интернет и VPN.".into()
+        }
+        ureq::Error::ConnectionFailed => {
+            "Не удалось подключиться к Jira — проверьте, что VPN включён и пропускает трафик."
+                .into()
+        }
+        ureq::Error::Tls(_) => {
+            "Ошибка защищённого соединения (TLS) с Jira — возможно, трафик перехватывает VPN или прокси."
+                .into()
+        }
+        ureq::Error::Io(io) => explain_io_kind(io.kind(), &io.to_string()),
+        other => format!("Ошибка связи с Jira: {other}"),
+    }
+}
+
+/// Понятное сообщение для `std::io::ErrorKind` при обрыве соединения с Jira.
+pub fn explain_io_kind(kind: std::io::ErrorKind, raw: &str) -> String {
+    use std::io::ErrorKind::*;
+    match kind {
+        UnexpectedEof | ConnectionReset | ConnectionAborted | BrokenPipe => {
+            "Соединение с Jira оборвалось — скорее всего, VPN сейчас не пропускает трафик или мешает другой VPN-клиент."
+                .into()
+        }
+        ConnectionRefused => {
+            "Не удалось подключиться к Jira — проверьте, что VPN включён и пропускает трафик."
+                .into()
+        }
+        TimedOut => {
+            "Jira не ответила вовремя (таймаут) — проверьте, что VPN включён и пропускает трафик."
+                .into()
+        }
+        _ => format!("Ошибка сети при связи с Jira ({raw}) — проверьте интернет и VPN."),
+    }
+}
+
 fn post(
     agent: &ureq::Agent,
     url: &str,
@@ -93,7 +136,7 @@ fn post(
         .header("X-ExperimentalApi", "opt-in")
         .body(body)
         .map_err(|e| e.to_string())?;
-    let mut resp = agent.run(req).map_err(|e| e.to_string())?;
+    let mut resp = agent.run(req).map_err(|e| explain_transport(&e))?;
     let st = resp.status().as_u16();
     let text = resp.body_mut().read_to_string().unwrap_or_default();
     Ok((st, text))
@@ -191,18 +234,20 @@ pub fn create(
         .unwrap_or_else(|| format!("{}/servicedesk/customer/portal/{}/{key}", p.base, p.desk));
     let mut failed = vec![];
     let mut ids = vec![];
+    let upload_url = format!(
+        "{}/rest/servicedeskapi/servicedesk/{}/attachTemporaryFile",
+        p.base, p.desk
+    );
     for (name, content) in files {
         let boundary = format!("vpnmon{:x}", crate::metrics::now_ms());
-        let r = post(
-            &agent,
-            &format!(
-                "{}/rest/servicedeskapi/servicedesk/{}/attachTemporaryFile",
-                p.base, p.desk
-            ),
-            &auth,
-            &format!("multipart/form-data; boundary={boundary}"),
-            multipart(&boundary, name, content),
-        );
+        let ctype = format!("multipart/form-data; boundary={boundary}");
+        let payload = multipart(&boundary, name, content);
+        let mut r = post(&agent, &upload_url, &auth, &ctype, payload.clone());
+        // На keep-alive прокси/Jira иногда рвут сокет между запросами — один повтор на свежем агенте
+        if r.is_err() || r.as_ref().is_ok_and(|(s, _)| *s >= 500) {
+            let fresh = crate::net::agent_no_redirect(Duration::from_secs(30));
+            r = post(&fresh, &upload_url, &auth, &ctype, payload);
+        }
         let id = r.ok().filter(|(s, _)| *s == 201 || *s == 200).and_then(|(_, t)| {
             serde_json::from_str::<Value>(&t).ok()?["temporaryAttachments"][0]["temporaryAttachmentId"]
                 .as_str()
@@ -294,7 +339,7 @@ pub fn fetch_status(
         .map_err(|e| e.to_string())?;
     let mut resp = crate::net::agent_no_redirect(Duration::from_secs(20))
         .run(req)
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| explain_transport(&e))?;
     let st = resp.status().as_u16();
     let text = resp.body_mut().read_to_string().unwrap_or_default();
     if st != 200 {
@@ -494,5 +539,13 @@ mod tests {
             "Jira ответила 400: Поле обязательно"
         );
         assert!(explain(400, r#"{"errors":{"summary":"нужна тема"}}"#).contains("нужна тема"));
+        let eof = explain_io_kind(std::io::ErrorKind::UnexpectedEof, "unexpected end of file");
+        assert!(eof.contains("Соединение с Jira оборвалось") && eof.contains("VPN"));
+        let rst = explain_io_kind(std::io::ErrorKind::ConnectionReset, "connection reset");
+        assert!(rst.contains("Соединение с Jira оборвалось"));
+        let tm = explain_transport(&ureq::Error::Timeout(ureq::Timeout::Global));
+        assert!(tm.contains("таймаут"));
+        let dns = explain_transport(&ureq::Error::HostNotFound);
+        assert!(dns.contains("DNS"));
     }
 }

@@ -47,12 +47,12 @@ pub fn band_of(channel: u32) -> &'static str {
     }
 }
 
-/// Хотспот телефона: адреса iPhone (`172.20.10.x`), Android Wi‑Fi (`192.168.43.x`), Android USB (`192.168.42.x`) или имя сети.
-pub fn phone_hotspot(ipv4: &[String], ssid: &str) -> bool {
+/// Хотспот телефона: iPhone (`/28`: `172.20.10.2`–`.14`, шлюз `172.20.10.1`), Android Wi‑Fi (`192.168.43.x`),
+/// Android USB (`192.168.42.x`) или имя сети. Проверка шлюза и диапазона `/28` защищает от корпоративных сетей
+/// вроде `172.20.8.0/21` (шлюз `172.20.8.1`, клиент `172.20.10.96`).
+pub fn phone_hotspot_with_gw(ipv4: &[String], gateway: Option<&str>, ssid: &str) -> bool {
     let s = ssid.to_lowercase();
-    ipv4.iter().any(|a| {
-        a.starts_with("172.20.10.") || a.starts_with("192.168.43.") || a.starts_with("192.168.42.")
-    }) || s.contains("iphone")
+    let by_name = s.contains("iphone")
         || s.contains("android")
         || s.contains("galaxy")
         || s.contains("redmi")
@@ -60,7 +60,28 @@ pub fn phone_hotspot(ipv4: &[String], ssid: &str) -> bool {
         || s.contains("xiaomi")
         || s.contains("honor")
         || s.contains("huawei")
-        || s.contains("hotspot")
+        || s.contains("hotspot");
+    if by_name {
+        return true;
+    }
+    let gw = gateway.map(str::trim).filter(|g| !g.is_empty());
+    ipv4.iter().any(|a| {
+        if let Some(rest) = a.strip_prefix("172.20.10.") {
+            let in_iphone_28 = rest.parse::<u8>().is_ok_and(|n| (2..=14).contains(&n));
+            in_iphone_28 && gw.is_none_or(|g| g == "172.20.10.1")
+        } else if a.starts_with("192.168.43.") {
+            gw.is_none_or(|g| g.starts_with("192.168.43."))
+        } else if a.starts_with("192.168.42.") {
+            gw.is_none_or(|g| g.starts_with("192.168.42."))
+        } else {
+            false
+        }
+    })
+}
+
+/// Хотспот телефона без сведений о шлюзе (совместимость).
+pub fn phone_hotspot(ipv4: &[String], ssid: &str) -> bool {
+    phone_hotspot_with_gw(ipv4, None, ssid)
 }
 
 /// Звонок по задержкам серии пингов (мс; `None` — не ответил): разброс (средняя разница соседних) и потери, %.
@@ -172,11 +193,12 @@ pub fn current() -> Net {
         .collect();
     let metered = crate::diag::win::metered();
     let phys = crate::diag::physical_gateway();
+    let phys_gw = phys.as_ref().map(|(_, gw, _)| gw.as_str());
     // Если активный физический маршрут по умолчанию — кабель (Ethernet), он главнее фонового Wi‑Fi!
     if let Some((_, gw, a)) = &phys
         && a.kind.starts_with("кабель")
     {
-        let phone = phone_hotspot(&a.ipv4, &a.name);
+        let phone = phone_hotspot_with_gw(&a.ipv4, Some(gw.as_str()), &a.name);
         return Net {
             kind: if phone { "phone" } else { "cable" }.into(),
             name: if phone {
@@ -190,7 +212,7 @@ pub fn current() -> Net {
         };
     }
     if let Some((ssid, bssid, signal, channel, rx)) = crate::diag::win::wifi() {
-        let phone = phone_hotspot(&ipv4, &ssid);
+        let phone = phone_hotspot_with_gw(&ipv4, phys_gw, &ssid);
         let fp = if bssid.is_empty() || bssid == "00:00:00:00:00:00" {
             format!("wifi:{ssid}")
         } else {
@@ -219,7 +241,7 @@ pub fn current() -> Net {
         .map(|(_, gw, _)| format!("cable:{gw}"))
         .unwrap_or_default();
     Net {
-        kind: if phone_hotspot(&ipv4, "") {
+        kind: if phone_hotspot_with_gw(&ipv4, phys_gw, "") {
             "phone"
         } else if cable {
             "cable"
@@ -306,6 +328,23 @@ mod tests {
     #[test]
     fn hotspot_and_call_and_forecast() {
         assert!(phone_hotspot(&["172.20.10.3".into()], "Home"));
+        assert!(phone_hotspot_with_gw(
+            &["172.20.10.3".into()],
+            Some("172.20.10.1"),
+            "Home"
+        ));
+        // Офисный Wi‑Fi DominiGames-5.0 (172.20.8.0/21, шлюз 172.20.8.1, клиент 172.20.10.96) — не телефон!
+        assert!(!phone_hotspot_with_gw(
+            &["172.20.10.96".into()],
+            Some("172.20.8.1"),
+            "DominiGames-5.0"
+        ));
+        assert!(!phone_hotspot_with_gw(
+            &["172.20.10.5".into()],
+            Some("172.20.8.1"),
+            "DominiGames-5.0"
+        ));
+        assert!(!phone_hotspot(&["172.20.10.96".into()], "DominiGames-5.0"));
         assert!(phone_hotspot(&[], "iPhone Сергея"));
         assert!(!phone_hotspot(&["192.168.1.5".into()], "Rykov_5G"));
         let good =

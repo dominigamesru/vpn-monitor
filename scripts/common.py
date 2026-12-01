@@ -65,10 +65,13 @@ def load_env():
     """.env -> dict; переменные окружения с теми же именами главнее файла (так их задаёт CI)."""
     env = {}
     if ENV_FILE.exists():
-        for line in ENV_FILE.read_text(encoding="utf-8").splitlines():
-            if "=" in line and not line.lstrip().startswith("#"):
-                k, v = line.split("=", 1)
-                env[k.strip()] = v.strip()
+        try:
+            for line in ENV_FILE.read_text(encoding="utf-8").splitlines():
+                if "=" in line and not line.lstrip().startswith("#"):
+                    k, v = line.split("=", 1)
+                    env[k.strip()] = v.strip()
+        except OSError:
+            pass
     env.update({k: v for k, v in os.environ.items() if k in env})
     return env
 
