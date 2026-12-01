@@ -290,14 +290,34 @@ def summarize_metrics(metrics_dir: Path) -> list[str]:
     return lines
 
 
+def _sentry_discover_url(host: str, proj: str, ad_login: str) -> str:
+    q = urllib.parse.quote(f"user.display:{ad_login}", safe="")
+    return (
+        f"https://{host}/organizations/sentry/explore/discover/homepage/"
+        f"?dataset=errors&field=title&field=project&field=user.display&field=timestamp"
+        f"&name=All%20Errors&project={proj}&query={q}&queryDataset=error-events"
+        f"&sort=-timestamp&statsPeriod=14d&yAxis=count%28%29"
+    )
+
+
 def sentry_user_url(diag: dict | None) -> str | None:
     """Ссылка на события пользователя в Sentry (из diagnostics.json или по SENTRY_DSN из .env — без секретного ключа)."""
     if not diag:
         return None
     env = diag.get("environment") or {}
     app_env = env.get("app") or {}
-    if app_env.get("sentry_url"):
-        return str(app_env["sentry_url"])
+    raw = str(app_env.get("sentry_url") or "").strip()
+    if raw:
+        u = urllib.parse.urlsplit(raw)
+        if u.path.rstrip("/") == "/issues" and u.hostname:
+            qs = urllib.parse.parse_qs(u.query)
+            proj = (qs.get("project") or [""])[0]
+            qval = (qs.get("query") or [""])[0]
+            user = qval.split(":", 1)[1].strip() if ":" in qval else ""
+            if proj and user:
+                host = f"{u.hostname}:{u.port}" if u.port else u.hostname
+                return _sentry_discover_url(host, proj, user)
+        return raw
     ad_login = (env.get("os") or {}).get("ad_login") or (diag.get("app") or {}).get("login") or ""
     ad_login = str(ad_login).strip()
     if not ad_login:
@@ -310,8 +330,7 @@ def sentry_user_url(diag: dict | None) -> str | None:
     if not u.hostname or not proj.isdigit():
         return None
     host = f"{u.hostname}:{u.port}" if u.port else u.hostname
-    q = urllib.parse.quote(f"user.username:{ad_login}", safe="")
-    return f"https://{host}/issues/?project={proj}&query={q}"
+    return _sentry_discover_url(host, proj, ad_login)
 
 
 def build_summary_md(key: str, url: str, issue: dict, diag: dict | None, log_text: str, metrics_lines: list[str], saved_files: list[str], flags: list[str]) -> str:
