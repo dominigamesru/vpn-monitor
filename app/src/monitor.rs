@@ -713,15 +713,18 @@ impl Monitor {
                 && r.reachable
                 && r.via_vpn != Some(false)
         }) || light.iter().any(|r| r.reachable);
+        let svn_eff = median(&self.r_svn);
         let gitlab_fast = targets.iter().any(|r| {
             r.target_id == "gitlab"
                 && r.ok
                 && r.via_vpn == Some(true)
-                && r.mbps
-                    .is_some_and(|m| m >= self.settings.thresholds.svn_good_mbps)
+                && crate::route::is_vpn_service_outlier(
+                    svn_eff,
+                    r.mbps,
+                    self.settings.thresholds.svn_good_mbps,
+                )
         });
-        let svn_median_low =
-            median(&self.r_svn).is_some_and(|m| m < self.settings.thresholds.svn_good_mbps);
+        let svn_median_low = svn_eff.is_some_and(|m| m < self.settings.thresholds.svn_good_mbps);
         let need_corp_alt = online
             && !gitlab_fast
             && vpn_up
@@ -744,7 +747,11 @@ impl Monitor {
                 .find(|r| r.target_id == tid && r.ok && r.via_vpn != Some(false))
         {
             t.mbps = Some(mbps);
-            corp_alt_fast = mbps >= self.settings.thresholds.svn_good_mbps;
+            corp_alt_fast = crate::route::is_vpn_service_outlier(
+                svn_eff,
+                Some(mbps),
+                self.settings.thresholds.svn_good_mbps,
+            );
         }
         let route = online.then(|| {
             let office: Vec<(String, crate::route::Svc, bool)> = targets
@@ -765,9 +772,14 @@ impl Monitor {
                     )
                 })
                 .collect();
+            // 0.15.3: единые правила скорости для всех офисных сервисов с замером (Confluence, GitLab, SVN)
             let extra_speeds: Vec<(String, f64, Option<bool>)> = targets
                 .iter()
-                .filter(|r| r.role == Some(Role::Speed) && r.target_id != "svn" && r.ok)
+                .filter(|r| {
+                    matches!(r.role, Some(Role::Light) | Some(Role::Speed))
+                        && r.target_id != "svn"
+                        && r.ok
+                })
                 .filter_map(|r| r.mbps.map(|m| (r.name.clone(), m, r.via_vpn)))
                 .collect();
             let (inet, inet_ms, vpn, svn) = (

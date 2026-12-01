@@ -901,9 +901,18 @@ fn spawn_checker(
                 }
                 // Быстрая диагностика «что изменилось» (работало → перестало) по истории за 7 дней (до записи новой точки)
                 let week_recs = sh.store.since(now_ms - 7 * 86_400_000);
-                let now_bad = snap.verdict.color == vpn_monitor::score::Color::Red
+                let is_svn_slow = snap
+                    .route
+                    .as_ref()
+                    .is_some_and(|r| r.cause == Some("office") && r.why == Some("svn_slow"));
+                let now_bad = (snap.verdict.color == vpn_monitor::score::Color::Red
+                    && !is_svn_slow)
                     || matches!(snap.verdict.badge, vpn_monitor::score::Badge::NoVpn);
-                let now_vpn_lbl = snap.client.as_ref().map(|c| c.full_label(false));
+                // Сравниваем клиента VPN без версии (как в `rec_vpn_name`), чтобы не было ложных «переключились на v3.9.0»
+                let now_vpn_lbl = snap.client.as_ref().map(|c| match c.place() {
+                    Some(p) if !p.is_empty() => format!("{} · {p}", c.name),
+                    _ => c.name.clone(),
+                });
                 let now_net_name = snap.net.as_ref().map_or("", |n| n.name.as_str());
                 let fake_broken = snap.targets.iter().any(|t| t.fake_ip && !t.ok);
                 let now_degraded = snap.verdict.color != vpn_monitor::score::Color::Green
@@ -922,14 +931,84 @@ fn spawn_checker(
                     now_bad,
                     fake_broken,
                 );
+                // 0.15.3: собираем сработавшие правила и выданные советы → в лог и структурированно в метрики (для пост-анализа)
+                let world_catalog_ids: Vec<String> = sh
+                    .settings
+                    .targets
+                    .iter()
+                    .filter(|t| {
+                        t.enabled
+                            && t.role == vpn_monitor::settings::Role::World
+                            && !t.id.starts_with("custom_")
+                    })
+                    .map(|t| t.id.clone())
+                    .collect();
+                let running_ai = vpn_monitor::prefs::detect_local_ai_apps_with_targets(
+                    &vpn_monitor::vpn::processes(),
+                    &sh.settings.targets,
+                );
+                let world_visible_effective = vpn_monitor::prefs::effective_world_visible(
+                    sh.prefs.world_visible.as_deref(),
+                    &running_ai,
+                    &world_catalog_ids,
+                );
+                let adv_items = vpn_monitor::advice::advice_detailed_with_context(
+                    snap.route.as_ref(),
+                    &snap.targets,
+                    snap.client
+                        .as_ref()
+                        .map(|c| c.name.as_str())
+                        .unwrap_or("клиент VPN"),
+                    matches!(snap.verdict.badge, vpn_monitor::score::Badge::Captive),
+                    snap.net.as_ref().map(|n| n.kind.as_str()),
+                    Some(&world_visible_effective),
+                    sh.degraded_for_min,
+                );
+                let mut rules: Vec<String> = Vec::new();
+                let mut advices: Vec<String> = Vec::new();
+                if let Some(r) = &snap.route
+                    && let Some(c) = r.cause
+                {
+                    rules.push(match r.why {
+                        Some(w) => format!("cause:{c}/{w}"),
+                        None => format!("cause:{c}"),
+                    });
+                }
+                if let Some(d) = &sh.what_changed {
+                    rules.push(format!("what_changed:{}", d.kind));
+                    if d.kind != "same_env_drop" {
+                        advices.push(format!("{} {}", d.summary, d.action));
+                    }
+                }
+                for item in adv_items {
+                    rules.push(format!("advice:{}", item.rule));
+                    if !advices.iter().any(|x| x == &item.text) {
+                        advices.push(item.text);
+                    }
+                }
+                if !rules.is_empty() || !advices.is_empty() {
+                    info!(
+                        "advice",
+                        "правила: [{}]; советы ({}): {}",
+                        rules.join(", "),
+                        advices.len(),
+                        if advices.is_empty() {
+                            "нет".to_string()
+                        } else {
+                            advices.join(" | ")
+                        }
+                    );
+                }
                 // «после сна» и во время мастера настройки в историю не пишем — это не данные о VPN
                 if !snap.waking && sh.prefs.onboarded {
-                    let rec = Record::from_snapshot(&snap, snap.internet_fresh).with_geo(
-                        sh.country_code.clone(),
-                        sh.city.clone(),
-                        sh.vpn_country_code.clone(),
-                        sh.vpn_city.clone(),
-                    );
+                    let rec = Record::from_snapshot(&snap, snap.internet_fresh)
+                        .with_geo(
+                            sh.country_code.clone(),
+                            sh.city.clone(),
+                            sh.vpn_country_code.clone(),
+                            sh.vpn_city.clone(),
+                        )
+                        .with_advice(rules, advices);
                     if let Err(e) = sh.store.push(rec) {
                         error!("metrics", "не записать метрики: {e}");
                     }

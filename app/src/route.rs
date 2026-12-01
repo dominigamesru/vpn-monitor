@@ -140,6 +140,26 @@ fn rank(s: St) -> f64 {
     }
 }
 
+/// Проверяет, сильно ли быстрее другой сервис внутри того же VPN (`alt_vpn_mbps`) по сравнению с SVN:
+/// если оба сервиса под VPN просели или скорости похожи — виноват сам VPN (`false`);
+/// если другой сервис под VPN держит норму (`>= good_mbps`) и минимум вдвое быстрее SVN — тормозит именно сервер SVN (`true`).
+pub fn is_vpn_service_outlier(
+    svn_mbps: Option<f64>,
+    alt_vpn_mbps: Option<f64>,
+    good_mbps: f64,
+) -> bool {
+    let Some(alt) = alt_vpn_mbps else {
+        return false;
+    };
+    if alt < good_mbps {
+        return false;
+    }
+    match svn_mbps {
+        Some(svn) => alt >= svn * 2.0,
+        None => true,
+    }
+}
+
 pub fn evaluate(i: &Input, th: &Thresholds) -> Route {
     let inet = Metric::from(i.inet_mbps);
     let inet_ms = Metric::from(i.inet_ms);
@@ -658,6 +678,52 @@ mod tests {
             headline(&r, "OpenVPN"),
             "Jira не отвечает — остальное работает"
         );
+    }
+
+    #[test]
+    fn vpn_speed_comparison_separates_vpn_from_single_service() {
+        // Реальные замеры заказчика 2 декабря (00:51, 00:56, 01:05, 01:09):
+        // 00:51: SVN 1.85, Confluence 2.31 — похожи и оба ниже нормы → виноват VPN
+        assert!(!is_vpn_service_outlier(Some(1.85), Some(2.31), 8.0));
+        // 00:56: SVN 0.98, Confluence 1.83 — оба красные → виноват VPN
+        assert!(!is_vpn_service_outlier(Some(0.98), Some(1.83), 8.0));
+        // 01:09: SVN 1.1, Confluence 2.7 — оба просели → виноват VPN
+        assert!(!is_vpn_service_outlier(Some(1.1), Some(2.7), 8.0));
+        // Похожие скорости возле порога (6.0 vs 8.5, разница 1.4×) → не обвиняем сервер SVN
+        assert!(!is_vpn_service_outlier(Some(6.0), Some(8.5), 8.0));
+        // 01:05: SVN 1.9, Confluence 9.92 — Confluence ≥ 8 и в 5× быстрее → виноват сервер SVN
+        assert!(is_vpn_service_outlier(Some(1.9), Some(9.92), 8.0));
+        // 21:19: SVN 4.5, Confluence 11.94 — ≥ 8 и 2.65× быстрее → виноват сервер SVN
+        assert!(is_vpn_service_outlier(Some(4.5), Some(11.94), 8.0));
+
+        // Единые пороги скорости для SVN и Confluence: в 00:56 оба красные (1.0 и 1.8)
+        let o = vec![
+            ("Confluence".to_string(), Svc::Up, false),
+            ("Jira".into(), Svc::Up, false),
+            ("SVN".into(), Svc::Up, true),
+        ];
+        let extra = vec![("Confluence".to_string(), 1.83, Some(true))];
+        let r = evaluate(
+            &Input {
+                inet_mbps: &[110.0],
+                inet_ms: &[40.0],
+                vpn_ms: &[140.0],
+                svn_mbps: &[0.98],
+                vpn_up: true,
+                office: &o,
+                svn_server_suspect: is_vpn_service_outlier(Some(0.98), Some(1.83), 8.0),
+                extra_speeds: &extra,
+            },
+            &th(),
+        );
+        assert_eq!((r.cause, r.why), (Some("vpn"), Some("speed")));
+        assert_eq!(r.st_vpn, St::Bad);
+        assert_eq!(
+            r.services[0].st,
+            St::Bad,
+            "Confluence 1,83 Мбит/с — красный, как и SVN"
+        );
+        assert_eq!(r.services[2].st, St::Bad);
     }
 
     #[test]

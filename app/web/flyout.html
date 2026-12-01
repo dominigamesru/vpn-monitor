@@ -465,12 +465,17 @@ const ICON = {
 const icon = (name) => sv("svg", { viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": "1.8", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }, sv("path", { d: ICON[name] }));
 
 // ---------- подсказки ----------
-let tips = [];
+let tips = [], lastRenderSig = "", pendingRender = false;
+const anyTipOpen = () => tips.some((t) => t?.state?.isVisible);
 const tipBox = (...kids) => h("div", { class: "tip" }, ...kids);
 const kv = (pairs) => h("div", { class: "kv" }, ...pairs.filter(Boolean).flatMap(([k, v]) => [h("span", { class: "tm", text: k }), h("span", { text: v })]));
 function tip(el, fn) {
   if (!fn || !hasTippy) return el;
-  tips.push(window.tippy(el, { content: "", theme: "vpn", delay: [150, 0], maxWidth: 320, appendTo: document.body, onShow(i) { const c = fn(); if (!c) return false; window.tippy.hideAll({ exclude: i, duration: 0 }); i.setContent(c); } }));
+  tips.push(window.tippy(el, {
+    content: "", theme: "vpn", delay: [150, 0], maxWidth: 320, appendTo: document.body,
+    onShow(i) { const c = fn(); if (!c) return false; window.tippy.hideAll({ exclude: i, duration: 0 }); i.setContent(c); },
+    onHidden() { if (pendingRender && !anyTipOpen()) { pendingRender = false; render(true); } },
+  }));
   return el;
 }
 function spark(vals) {
@@ -485,7 +490,7 @@ function spark(vals) {
 const raw3 = (m, f) => m?.raw?.length ? h("span", { class: "tm", text: `проверки: ${m.raw.map(f).join(" · ")} → медиана ${f(m.value)}` }) : null;
 const clientName = () => S?.snapshot?.client?.name || "VPN";
 // адрес сервера — только для админов (лог, отчёт); сотруднику — название, версия и профиль (0.11.1)
-const clientFull = () => { const c = S?.snapshot?.client; return c ? [c.name, c.version ? `v${c.version}` : "", c.profile || ""].filter(Boolean).join(" · ") : "клиент VPN не определён"; };
+const clientFull = () => { const c = S?.snapshot?.client; return c ? [c.name, c.version ? `v${c.version}` : "", c.profile || ""].filter(Boolean).join(" · ") : ""; };
 
 // ---------- состояние: вывод ----------
 const PHRASES = {
@@ -742,7 +747,7 @@ function renderNyDock() {
   }
   dock.title = "Новогодний режим · нажмите для новой фразы (переключатель — в Настройках)";
 }
-$("#nyDock").addEventListener("click", () => { phraseNonce += 1; render(); });
+$("#nyDock").addEventListener("click", () => { phraseNonce += 1; render(true); });
 
 const svcOf = (name) => R()?.services?.find((x) => x.name === name);
 function corpAltTarget() {
@@ -811,13 +816,14 @@ function tipInet() {
 }
 function tipVpn() {
   const r = R(); if (!r) return null;
-  if (r.vpn.value == null) return tipBox(h("div", { class: "big", text: "VPN не подключён" }), h("span", { class: "tm", text: `${clientFull()}: офис не отвечает через туннель.` }));
+  const cf = clientFull();
+  if (r.vpn.value == null) return tipBox(h("div", { class: "big", text: "VPN не подключён" }), h("span", { class: "tm", text: cf ? `${cf}: офис не отвечает через туннель.` : "Офис не отвечает через туннель." }));
   const alt = corpAltTarget();
   return tipBox(h("div", { class: "big", text: `VPN: средняя задержка ${ms(r.vpn.value)}` }),
     kv([["норма", `до ${ms(TH().vpn_good_ms)}`], B()?.latency_ms != null ? ["обычно у вас", ms(B().latency_ms)] : null, ["из них интернет", ms(r.inet_ms.value)], r.inet_ms.value != null ? ["добавляет VPN", ms(Math.max(0, r.vpn.value - r.inet_ms.value))] : null, alt ? [`${alt.name} (через VPN)`, `↓${mbps(alt.mbps)}`] : null]),
     spark(r.vpn.raw), raw3(r.vpn, ms),
     r.why === "svn_slow" ? h("span", { text: "Туннель в порядке — контрольный замер через VPN быстрый, тормозит сам сервер SVN." }) : null,
-    h("span", { class: "tm", text: clientFull() }));
+    cf ? h("span", { class: "tm", text: cf }) : null);
 }
 function tipSvn() {
   const r = R(); if (!r) return null; const th = TH();
@@ -935,7 +941,7 @@ function viewRoute() {
   ) : null;
   return [...annBlocks(), verdictBlock(), ...notes(), h("div", { class: "route" },
     hop("inet", P(r?.st_inet), "Интернет", h("div", { class: "ds", text: latBad ? `задержка ${ms(r.inet_ms.value)}` : S?.snapshot?.internet?.physical_bound ? "напрямую (физ. канал)" : "без VPN" }), inetVal, r ? (latBad ? "медленно отвечает" : `задержка ${ms(r.inet_ms.value)}`) : "", tipInet),
-    hop("vpn", P(r?.st_vpn), "VPN", h("div", { class: "ds", text: clientFull(), title: clientFull() }), r?.vpn.value == null ? "нет" : ms(r.vpn.value), r?.vpn.value == null ? (r?.why === "stall" ? "не пропускает" : "не подключён") : B()?.latency_ms != null ? `обычно ${ms(B().latency_ms)}` : `норма до ${ms(TH().vpn_good_ms)}`, tipVpn, r?.because_vpn),
+    hop("vpn", P(r?.st_vpn), "VPN", clientFull() ? h("div", { class: "ds", text: clientFull(), title: clientFull() }) : null, r?.vpn.value == null ? "нет" : ms(r.vpn.value), r?.vpn.value == null ? (r?.why === "stall" ? "не пропускает" : "не подключён") : B()?.latency_ms != null ? `обычно ${ms(B().latency_ms)}` : `норма до ${ms(TH().vpn_good_ms)}`, tipVpn, r?.because_vpn),
     hop("office", P(r?.st_office), "Офис", h("div", { class: "svc" }, ...office().map(svcChip)), r?.svn.value == null ? "—" : `↓${mbps(r.svn.value)}`, r?.svn.value == null ? "" : B()?.speed_mbps != null ? `SVN · обычно ${num(B().speed_mbps, 1)}` : `SVN · комфортно от ${num(TH().svn_good_mbps)}`, tipSvn, r?.because_office),
     worldHop)];
 }
@@ -1003,12 +1009,20 @@ function notes() {
 const THEMES = [["", "как в системе", "auto"], ["light", "светлая", "sun"], ["dark", "тёмная", "moon"]];
 function applyTheme() { const t = S?.prefs?.theme || ""; if (t) document.documentElement.setAttribute("data-theme", t); else document.documentElement.removeAttribute("data-theme"); }
 function toast(text, keep) { const t = $("#toast"); t.textContent = text; clearTimeout(toast.t); if (!keep) toast.t = setTimeout(() => { t.textContent = ""; }, 3500); }
-async function checkUpdates() {
+let verClickTimer = null;
+async function checkUpdates(applyIfAvailable = false) {
   toast("Проверяю обновления…", true);
-  try { const r = await api("/api/update", { method: "POST", body: "{}" });
+  try {
+    const r = await api("/api/update", { method: "POST", body: "{}" });
     if (r.error) toast(`Не проверить: ${r.error}`);
-    else if (r.available) toast(`Доступна ${r.latest} — поставится сама в ближайшие минуты`);
-    else toast(`У вас последняя версия ${r.current}${r.channel === "beta" ? " (бета)" : ""}`);
+    else if (r.available) {
+      if (applyIfAvailable) {
+        await api("/api/update", { method: "POST", body: JSON.stringify({ install: true }) });
+        toast(`Запустил обновление до ${r.latest}…`, true);
+      } else {
+        toast(`Доступна ${r.latest} — поставится сама в ближайшие минуты`);
+      }
+    } else toast(`У вас последняя версия ${r.current}${r.channel === "beta" ? " (бета)" : ""}`);
   } catch { toast("Приложение не ответило"); }
 }
 async function checkNow() { toast("Проверяю VPN…"); await api("/api/check", { method: "POST", body: "{}" }); setTimeout(refresh, 400); }
@@ -1068,15 +1082,20 @@ function secBlock1B() {
 
 function header() {
   const sn = S?.snapshot, beta = S?.prefs?.channel === "beta" || /-/.test(S?.version || "");
-  const ver = tip(h("span", { class: "lnk", role: "button", tabindex: "0", text: `v${(S?.version || "").replace(/-.*/, "")}`, onclick: checkUpdates, onkeydown: (e) => e.key === "Enter" && checkUpdates() }), () =>
+  const ver = tip(h("span", {
+    class: "lnk", role: "button", tabindex: "0", text: `v${(S?.version || "").replace(/-.*/, "")}`,
+    onclick: () => { clearTimeout(verClickTimer); verClickTimer = setTimeout(() => { verClickTimer = null; checkUpdates(false); }, 260); },
+    ondblclick: (e) => { e.preventDefault(); clearTimeout(verClickTimer); verClickTimer = null; checkUpdates(true); },
+    onkeydown: (e) => e.key === "Enter" && checkUpdates(false),
+  }), () =>
     tipBox(h("div", { class: "big", text: `Версия ${S?.version}${beta ? ", канал «Бета»" : ""}` }), kv([["обновлено", day(S?.updated_ms)], S?.latest && S.latest !== S.version ? ["доступна", S.latest] : null]), h("span", { class: "tm", text: "Нажмите — проверить обновления" })));
   const when = sn ? tip(h("span", { class: S?.checking ? "lnk busy" : "lnk", role: "button", tabindex: "0", "aria-busy": S?.checking ? "true" : "false", text: hhmm(sn.at), onclick: checkNow, onkeydown: (e) => e.key === "Enter" && checkNow() }), () =>
     tipBox(h("div", { class: "big", text: `Проверено в ${hms(sn.at)}` }), kv([["вид", sn.full ? "полная, со скачиванием" : sn.lite ? "без скачивания" : "лёгкая"], sn.took_ms ? ["заняла", `${num(sn.took_ms / 1000, 1)} с`] : null]), h("span", { class: "tm", text: "Нажмите — проверить сейчас" }))) : null;
   const ti = Math.max(0, THEMES.findIndex(([k]) => k === (S?.prefs?.theme || "")));
-  const themeBtn = h("button", { class: "ib", type: "button", "aria-label": `Тема: ${THEMES[ti][1]}`, title: `Тема: ${THEMES[ti][1]} — нажмите, чтобы сменить`, onclick: async () => { const next = THEMES[(ti + 1) % THEMES.length][0]; S.prefs.theme = next; applyTheme(); render(); await api("/api/prefs", { method: "POST", body: JSON.stringify({ theme: next }) }); } }, icon(THEMES[ti][2]));
+  const themeBtn = h("button", { class: "ib", type: "button", "aria-label": `Тема: ${THEMES[ti][1]}`, title: `Тема: ${THEMES[ti][1]} — нажмите, чтобы сменить`, onclick: async () => { const next = THEMES[(ti + 1) % THEMES.length][0]; S.prefs.theme = next; applyTheme(); render(true); await api("/api/prefs", { method: "POST", body: JSON.stringify({ theme: next }) }); } }, icon(THEMES[ti][2]));
   const VIEWS = [["route", "маршрут", "vRoute"], ["dash", "приборная панель", "vDash"], ["strip", "лента часа", "vStrip"]];
   const vi = Math.max(0, VIEWS.findIndex(([k]) => k === view));
-  const viewBtn = h("button", { class: "ib", type: "button", "aria-label": `Вид меню: ${VIEWS[vi][1]}`, title: `Вид: ${VIEWS[vi][1]} — нажмите, чтобы сменить`, onclick: async () => { const next = VIEWS[(vi + 1) % VIEWS.length][0]; S.prefs.view = next; render(); await api("/api/prefs", { method: "POST", body: JSON.stringify({ view: next }) }); } }, icon(VIEWS[vi][2]));
+  const viewBtn = h("button", { class: "ib", type: "button", "aria-label": `Вид меню: ${VIEWS[vi][1]}`, title: `Вид: ${VIEWS[vi][1]} — нажмите, чтобы сменить`, onclick: async () => { const next = VIEWS[(vi + 1) % VIEWS.length][0]; S.prefs.view = next; render(true); await api("/api/prefs", { method: "POST", body: JSON.stringify({ view: next }) }); } }, icon(VIEWS[vi][2]));
   const secSt = S?.security?.status || "idle";
   const shieldBtn = S?.prefs?.security_tray_shield ? tip(h("button", { class: `sec-shield ${secSt}`, type: "button", "aria-label": `Защита ПК: ${S?.security?.title || "нет данных"}`, onclick: () => toApp("open:security") }, shieldSvg(secSt)), secTipBox) : null;
   $("#hd").replaceChildren(...[shieldBtn, h("b", { text: "Domini VPN" }), ver, beta ? h("span", { class: "beta", text: "бета" }) : null, h("span", { class: "sp" }), when, viewBtn, themeBtn].filter(Boolean));
@@ -1099,7 +1118,7 @@ function header() {
       kv([
         ["Локация без VPN", realTxt ? `${realTxt}${S?.country_code && S.country_code !== realTxt ? ` (${S.country_code})` : ""}` : "не определена"],
         ["Локация с VPN", vpnOn ? (vpnTxt ? `${vpnTxt}${S?.vpn_country_code && S.vpn_country_code !== vpnTxt ? ` (${S.vpn_country_code})` : ""}` : "определяется…") : "VPN выключен"],
-        vpnOn ? ["Клиент VPN", clientFull()] : null,
+        vpnOn && clientFull() ? ["Клиент VPN", clientFull()] : null,
       ]),
     ));
     locSub.replaceChildren(inner);
@@ -1425,17 +1444,35 @@ function renderWizard() {
 }
 
 // ---------- отрисовка ----------
-function render() {
-  tips.splice(0).forEach((t) => t.destroy());
+function renderSig() {
+  return JSON.stringify([
+    S?.version, S?.latest, S?.installing, S?.login, S?.paused, S?.checking, S?.wizard,
+    S?.country_code, S?.city, S?.vpn_country_code, S?.vpn_city,
+    S?.prefs, S?.announce, S?.jobs, S?.security?.checked_at_ms, S?.security?.status,
+    S?.snapshot, H.length ? H[H.length - 1]?.t : 0, H.length,
+    phraseNonce, secDrawerOpen,
+  ]);
+}
+function render(force = false) {
   applyTheme();
-  if (S?.wizard) { renderWizard(); return; }
+  if (S?.wizard) { tips.splice(0).forEach((t) => t.destroy()); lastRenderSig = ""; pendingRender = false; renderWizard(); return; }
+  const pg = S?.checking ? S.progress : null;
+  const sig = renderSig();
+  if (!force) {
+    document.querySelectorAll("#root .hop[data-k]").forEach((x) => x.classList.toggle("chk", !!pg?.active?.includes(x.dataset.k)));
+    progressToast(pg);
+    if (sig === lastRenderSig) return;
+    if (anyTipOpen()) { pendingRender = true; return; }
+  }
+  lastRenderSig = sig;
+  pendingRender = false;
+  tips.splice(0).forEach((t) => t.destroy());
   WZ.key = "";
   view = S?.prefs?.view || "route";
   if (view === "gauge" || view === "panel") view = "dash";
   header();
   $("#root").replaceChildren(...({ route: viewRoute, dash: viewDash, strip: viewStrip }[view] || viewRoute)().filter(Boolean));
   // 0.9.5: ход проверки — моргают узлы, где сейчас идёт проба; шаг — в полосе микроуведомлений
-  const pg = S?.checking ? S.progress : null;
   document.querySelectorAll("#root .hop[data-k]").forEach((x) => x.classList.toggle("chk", !!pg?.active?.includes(x.dataset.k)));
   progressToast(pg);
   // 0.9.5: мир — всегда ветка: напрямую — от «Интернета», через VPN — от «VPN» (иначе цепочка «Офис → Мир» врёт)
@@ -1471,7 +1508,7 @@ async function refresh() {
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") { if (popFor) closePop(); else toApp("hide"); } });
 $("#scrim").addEventListener("click", closePop);
 window.vpnmon = {
-  shown: () => { flyVisible = true; document.documentElement.classList.remove("fly-hidden"); closePop(); lastH = 0; refresh(); },
+  shown: () => { flyVisible = true; document.documentElement.classList.remove("fly-hidden"); closePop(); lastH = 0; lastRenderSig = ""; refresh(); },
   hidden: () => { flyVisible = false; clearTimeout(timer); document.documentElement.classList.add("fly-hidden"); closePop(); },
 };
 refresh();

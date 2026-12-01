@@ -40,7 +40,27 @@ fn rec_vpn_name(r: &Record) -> String {
         }
         return vc.clone();
     }
-    r.vpn.clone().unwrap_or_default()
+    strip_vpn_version(r.vpn.as_deref().unwrap_or(""))
+}
+
+/// Убирает версию клиента (`v3.9.0`, `v4.7.2.636`) из метки VPN-клиента перед сравнением.
+fn strip_vpn_version(s: &str) -> String {
+    s.split(" · ")
+        .map(str::trim)
+        .filter(|part| {
+            !part.is_empty()
+                && !(part.starts_with('v')
+                    && part.as_bytes().get(1).is_some_and(u8::is_ascii_digit))
+        })
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
+/// Один выданный совет вместе с кодом сработавшего правила (для лога и метрик пост-анализа).
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct AdviceItem {
+    pub rule: &'static str,
+    pub text: String,
 }
 
 /// Сравнивает текущую проблемную проверку с последним моментом в истории, когда офис работал стабильно.
@@ -63,9 +83,9 @@ pub fn what_changed(
     })?;
     let when = fmt_hhmm_ms(last_good.t);
     let lg_net = last_good.net.clone().unwrap_or_default();
-    let lg_vpn = rec_vpn_name(last_good);
+    let lg_vpn = strip_vpn_version(&rec_vpn_name(last_good));
     let cur_net = now_net.trim().to_string();
-    let cur_vpn = now_vpn.unwrap_or("").trim().to_string();
+    let cur_vpn = strip_vpn_version(now_vpn.unwrap_or(""));
     let same_net = !lg_net.is_empty() && !cur_net.is_empty() && lg_net == cur_net;
 
     let (kind, summary, action) = if same_net && lg_vpn.is_empty() && !cur_vpn.is_empty() {
@@ -183,7 +203,7 @@ pub fn advice(
 }
 
 /// Советы с полным контекстом (v0.14): учитывают тип сети (`wifi`/`cable`/`phone`), список видимых нейросетей
-/// и длительность текущей деградации `degraded_for_min` (совет «обратитесь в поддержку» — только при >= 30 мин).
+/// и длительность текущей деградации `degraded_for_min` (порог 30 мин, без упоминания числа минут в тексте совета).
 pub fn advice_with_context(
     route: Option<&Route>,
     targets: &[ProbeResult],
@@ -193,9 +213,36 @@ pub fn advice_with_context(
     visible_world_ids: Option<&[String]>,
     degraded_for_min: u64,
 ) -> Vec<String> {
+    advice_detailed_with_context(
+        route,
+        targets,
+        client,
+        captive,
+        net_kind,
+        visible_world_ids,
+        degraded_for_min,
+    )
+    .into_iter()
+    .map(|x| x.text)
+    .collect()
+}
+
+/// Советы вместе с кодами сработавших правил (v0.15.3 — для лога и структурированных метрик пост-анализа).
+pub fn advice_detailed_with_context(
+    route: Option<&Route>,
+    targets: &[ProbeResult],
+    client: &str,
+    captive: bool,
+    net_kind: Option<&str>,
+    visible_world_ids: Option<&[String]>,
+    degraded_for_min: u64,
+) -> Vec<AdviceItem> {
     let mut out = vec![];
     if captive {
-        out.push("Откройте браузер и войдите на странице Wi‑Fi (отель, кафе) — до этого VPN не подключится.".into());
+        out.push(AdviceItem {
+            rule: "captive_portal",
+            text: "Откройте браузер и войдите на странице Wi‑Fi (отель, кафе) — до этого VPN не подключится.".into(),
+        });
         return out;
     }
     let office: Vec<&ProbeResult> = targets
@@ -207,14 +254,20 @@ pub fn advice_with_context(
             .as_deref()
             .is_some_and(|e| e.contains("подставной адрес DNS"))
     }) {
-        out.push(format!(
-            "{client} отдаёт подставной адрес DNS — туннель не пропускает трафик. Отключите и снова подключите профиль."
-        ));
+        out.push(AdviceItem {
+            rule: "fake_dns",
+            text: format!(
+                "{client} отдаёт подставной адрес DNS — туннель не пропускает трафик. Отключите и снова подключите профиль."
+            ),
+        });
     } else if office.iter().all(|t| !t.ok) && office.iter().any(|t| t.fake_ip) && !office.is_empty()
     {
-        out.push(format!(
-            "{client} перехватывает запросы (fake-ip), но не пропускает трафик — проверьте или перезапустите {client} (особенно если вы в офисе)."
-        ));
+        out.push(AdviceItem {
+            rule: "fake_ip_stall",
+            text: format!(
+                "{client} перехватывает запросы (fake-ip), но не пропускает трафик — проверьте или перезапустите {client} (особенно если вы в офисе)."
+            ),
+        });
     }
     let auth: Vec<&str> = office
         .iter()
@@ -222,35 +275,44 @@ pub fn advice_with_context(
         .map(|t| t.name.as_str())
         .collect();
     if !auth.is_empty() {
-        out.push(format!(
-            "{} не принимает вход — возможно, сменился пароль AD. Войдите заново в «Настройках».",
-            auth.join(", ")
-        ));
+        out.push(AdviceItem {
+            rule: "auth_failed",
+            text: format!(
+                "{} не принимает вход — возможно, сменился пароль AD. Войдите заново в «Настройках».",
+                auth.join(", ")
+            ),
+        });
     }
     if let Some(r) = route {
         if r.cause == Some("vpn")
             && (r.why == Some("speed") || r.why == Some("lat"))
             && degraded_for_min >= SUPPORT_ADVICE_MIN_MINUTES
         {
-            // Совет про переподключение / смену сервера — только когда деградация держится >= 30 мин,
-            // без рекомендации писать в поддержку.
-            out.push(format!(
-                "Просадка держится уже {degraded_for_min} мин — попробуйте переподключить VPN или выбрать другой сервер."
-            ));
+            // Порог 30 мин оставляем для защиты от коротких лагов, но длительность в минутах в тексте не пишем.
+            out.push(AdviceItem {
+                rule: "vpn_slow_persistent",
+                text: "Попробуйте переподключить VPN или выбрать другой сервер.".into(),
+            });
         }
         if r.cause == Some("inet") {
-            let msg = match net_kind {
-                Some("cable") => {
-                    "Причина — интернет: проверьте кабель, роутер или провайдера (VPN не виноват)."
-                }
-                Some("phone") => {
-                    "Причина — мобильный интернет: сигнал нестабилен, по возможности перейдите на Wi‑Fi."
-                }
-                _ => {
-                    "Причина — интернет: подойдите ближе к роутеру, переключитесь на 5 ГГц или подождите."
-                }
+            let (rule, msg) = match net_kind {
+                Some("cable") => (
+                    "inet_slow_cable",
+                    "Причина — интернет: проверьте кабель, роутер или провайдера (VPN не виноват).",
+                ),
+                Some("phone") => (
+                    "inet_slow_phone",
+                    "Причина — мобильный интернет: сигнал нестабилен, по возможности перейдите на Wi‑Fi.",
+                ),
+                _ => (
+                    "inet_slow_wifi",
+                    "Причина — интернет: подойдите ближе к роутеру, переключитесь на 5 ГГц или подождите.",
+                ),
             };
-            out.push(msg.into());
+            out.push(AdviceItem {
+                rule,
+                text: msg.into(),
+            });
         }
     }
     let closed: Vec<&str> = targets
@@ -268,10 +330,13 @@ pub fn advice_with_context(
         .map(|t| t.name.as_str())
         .collect();
     if !closed.is_empty() {
-        out.push(format!(
-            "{} закрыт напрямую — включите VPN для мира (например, Happ).",
-            closed.join(", ")
-        ));
+        out.push(AdviceItem {
+            rule: "world_geo_blocked",
+            text: format!(
+                "{} закрыт напрямую — включите VPN для мира (например, Happ).",
+                closed.join(", ")
+            ),
+        });
     }
     out
 }
@@ -457,8 +522,8 @@ mod tests {
             a_short.is_empty(),
             "не ждали советов при 10 мин лаге: {a_short:?}"
         );
-        // 35 мин просадки → совет про переподключение / смену сервера появился (и не зовёт писать в поддержку)
-        let a_long = advice_with_context(
+        // 35 мин просадки → совет про переподключение / смену сервера появился (без упоминания минут и без поддержки)
+        let a_long = advice_detailed_with_context(
             Some(&r_vpn_slow),
             &[ds_closed],
             "OpenVPN",
@@ -470,8 +535,38 @@ mod tests {
         assert!(
             a_long
                 .iter()
-                .any(|x| x.contains("35 мин") && x.contains("другой сервер"))
+                .any(|x| x.rule == "vpn_slow_persistent" && x.text.contains("другой сервер"))
         );
-        assert!(a_long.iter().all(|x| !x.contains("поддержк")));
+        assert!(
+            a_long
+                .iter()
+                .all(|x| !x.text.contains("поддержк") && !x.text.contains("мин"))
+        );
+    }
+
+    #[test]
+    fn what_changed_ignores_vpn_client_version() {
+        let prev = Record {
+            t: 1_796_161_860_000,
+            c: "green".into(),
+            b: "score".into(),
+            s: Some(90),
+            net: Some("Sergio POCO F7 Pro".into()),
+            vc: Some("OpenVPN Connect".into()),
+            ..Default::default()
+        };
+        let d = what_changed(
+            std::slice::from_ref(&prev),
+            "Sergio POCO F7 Pro",
+            Some("OpenVPN Connect · v3.9.0"),
+            true,
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            d.kind, "same_env_drop",
+            "версия VPN-клиента не должна считаться сменой VPN: {d:?}"
+        );
+        assert_eq!(d.now_vpn, "OpenVPN Connect");
     }
 }
