@@ -142,7 +142,7 @@ fn rank(s: St) -> f64 {
 
 /// Проверяет, сильно ли быстрее другой сервис внутри того же VPN (`alt_vpn_mbps`) по сравнению с SVN:
 /// если оба сервиса под VPN просели или скорости похожи — виноват сам VPN (`false`);
-/// если другой сервис под VPN держит норму (`>= good_mbps`) и минимум вдвое быстрее SVN — тормозит именно сервер SVN (`true`).
+/// если другой сервис под VPN держит норму (`>= good_mbps`) и существенно быстрее SVN (`>= 1.5×`, либо уверенно `>= 1.25×` нормы и `>= 1.4×` SVN) — тормозит именно сервер SVN (`true`).
 pub fn is_vpn_service_outlier(
     svn_mbps: Option<f64>,
     alt_vpn_mbps: Option<f64>,
@@ -155,7 +155,7 @@ pub fn is_vpn_service_outlier(
         return false;
     }
     match svn_mbps {
-        Some(svn) => alt >= svn * 2.0,
+        Some(svn) => alt >= svn * 1.5 || (alt >= good_mbps * 1.25 && alt >= svn * 1.4),
         None => true,
     }
 }
@@ -689,8 +689,11 @@ mod tests {
         assert!(!is_vpn_service_outlier(Some(0.98), Some(1.83), 8.0));
         // 01:09: SVN 1.1, Confluence 2.7 — оба просели → виноват VPN
         assert!(!is_vpn_service_outlier(Some(1.1), Some(2.7), 8.0));
-        // Похожие скорости возле порога (6.0 vs 8.5, разница 1.4×) → не обвиняем сервер SVN
-        assert!(!is_vpn_service_outlier(Some(6.0), Some(8.5), 8.0));
+        // Похожие скорости возле порога (6.5 vs 8.5, разница 1.31×) → не обвиняем сервер SVN
+        assert!(!is_vpn_service_outlier(Some(6.5), Some(8.5), 8.0));
+        // 02:24: SVN 6.65 (медиана ~7), Confluence 13.28 (1.99×) → туннель быстрый, виноват сервер SVN
+        assert!(is_vpn_service_outlier(Some(6.65), Some(13.28), 8.0));
+        assert!(is_vpn_service_outlier(Some(7.0), Some(13.0), 8.0));
         // 01:05: SVN 1.9, Confluence 9.92 — Confluence ≥ 8 и в 5× быстрее → виноват сервер SVN
         assert!(is_vpn_service_outlier(Some(1.9), Some(9.92), 8.0));
         // 21:19: SVN 4.5, Confluence 11.94 — ≥ 8 и 2.65× быстрее → виноват сервер SVN

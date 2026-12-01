@@ -822,7 +822,8 @@ function tipVpn() {
   return tipBox(h("div", { class: "big", text: `VPN: средняя задержка ${ms(r.vpn.value)}` }),
     kv([["норма", `до ${ms(TH().vpn_good_ms)}`], B()?.latency_ms != null ? ["обычно у вас", ms(B().latency_ms)] : null, ["из них интернет", ms(r.inet_ms.value)], r.inet_ms.value != null ? ["добавляет VPN", ms(Math.max(0, r.vpn.value - r.inet_ms.value))] : null, alt ? [`${alt.name} (через VPN)`, `↓${mbps(alt.mbps)}`] : null]),
     spark(r.vpn.raw), raw3(r.vpn, ms),
-    r.why === "svn_slow" ? h("span", { text: "Туннель в порядке — контрольный замер через VPN быстрый, тормозит сам сервер SVN." }) : null,
+    r.why === "svn_slow" ? h("span", { text: "Туннель в порядке — контрольный замер через VPN быстрый, тормозит сам сервер SVN." })
+      : r.cause === "vpn" && r.why === "speed" ? h("span", { text: "Задержка в норме, но скорость через VPN ниже комфортной." }) : null,
     cf ? h("span", { class: "tm", text: cf }) : null);
 }
 function tipSvn() {
@@ -941,7 +942,7 @@ function viewRoute() {
   ) : null;
   return [...annBlocks(), verdictBlock(), ...notes(), h("div", { class: "route" },
     hop("inet", P(r?.st_inet), "Интернет", h("div", { class: "ds", text: latBad ? `задержка ${ms(r.inet_ms.value)}` : S?.snapshot?.internet?.physical_bound ? "напрямую (физ. канал)" : "без VPN" }), inetVal, r ? (latBad ? "медленно отвечает" : `задержка ${ms(r.inet_ms.value)}`) : "", tipInet),
-    hop("vpn", P(r?.st_vpn), "VPN", clientFull() ? h("div", { class: "ds", text: clientFull(), title: clientFull() }) : null, r?.vpn.value == null ? "нет" : ms(r.vpn.value), r?.vpn.value == null ? (r?.why === "stall" ? "не пропускает" : "не подключён") : B()?.latency_ms != null ? `обычно ${ms(B().latency_ms)}` : `норма до ${ms(TH().vpn_good_ms)}`, tipVpn, r?.because_vpn),
+    hop("vpn", P(r?.st_vpn), "VPN", clientFull() ? h("div", { class: "ds", text: clientFull(), title: clientFull() }) : null, r?.vpn.value == null ? "нет" : ms(r.vpn.value), r?.vpn.value == null ? (r?.why === "stall" ? "не пропускает" : "не подключён") : r?.cause === "vpn" && r?.why === "speed" ? "режет скорость" : B()?.latency_ms != null ? `обычно ${ms(B().latency_ms)}` : `норма до ${ms(TH().vpn_good_ms)}`, tipVpn, r?.because_vpn),
     hop("office", P(r?.st_office), "Офис", h("div", { class: "svc" }, ...office().map(svcChip)), r?.svn.value == null ? "—" : `↓${mbps(r.svn.value)}`, r?.svn.value == null ? "" : B()?.speed_mbps != null ? `SVN · обычно ${num(B().speed_mbps, 1)}` : `SVN · комфортно от ${num(TH().svn_good_mbps)}`, tipSvn, r?.because_office),
     worldHop)];
 }
