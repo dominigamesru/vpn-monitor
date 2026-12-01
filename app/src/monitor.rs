@@ -566,7 +566,10 @@ impl Monitor {
             }
         }
 
-        let running_ai = crate::prefs::detect_local_ai_apps(&crate::vpn::processes());
+        let running_ai = crate::prefs::detect_local_ai_apps_with_targets(
+            &crate::vpn::processes(),
+            &self.settings.targets,
+        );
         let targets: Vec<ProbeResult> = self
             .settings
             .targets
@@ -643,16 +646,10 @@ impl Monitor {
             verdict.color = score::Color::Gray;
             verdict.explain = "проверяю после сна — сеть ещё поднимается".into();
         }
-        // v0.9: сеть и звонок — до маршрута: слабый Wi‑Fi уточняет причину «интернет»
+        // v0.9 / v0.14: сеть и звонок — 8 TCP-замеров к прямому интернету мимо VPN (туда, куда идут звонки)
         let net = net_now;
         let call = if online {
-            light.first().and_then(|r| {
-                self.settings
-                    .targets
-                    .iter()
-                    .find(|t| t.id == r.target_id)
-                    .and_then(|t| call_pings(&t.url))
-            })
+            call_pings(&self.settings.internet.check_hosts)
         } else {
             None
         };
@@ -730,7 +727,10 @@ impl Monitor {
                     && r.reachable
                     && r.via_vpn != Some(false)
             }) || light.iter().any(|r| r.reachable);
-            // Кросс-проверка SVN vs GitLab: только если GitLab идёт ЧЕРЕЗ ТОТ ЖЕ VPN (а не напрямую мимо OpenVPN!)
+            // Кросс-проверка SVN vs другой корпоративный сервер внутри того же VPN:
+            // 1) GitLab, если он идёт через VPN;
+            // 2) Контрольный замер статики Confluence/Jira (до 512 КБ без авторизации) — запускается ТОЛЬКО когда
+            //    SVN просел ниже нормы, чтобы честно отличить «тупит сервер SVN» от «VPN режет скорость».
             let gitlab_fast = targets.iter().any(|r| {
                 r.target_id == "gitlab"
                     && r.ok
@@ -738,6 +738,12 @@ impl Monitor {
                     && r.mbps
                         .is_some_and(|m| m >= self.settings.thresholds.svn_good_mbps)
             });
+            let corp_alt_fast = if !gitlab_fast && vpn_up && svn_dropped && lite.is_none() {
+                probe_corp_alt_speed(&self.settings, &secrets)
+                    .is_some_and(|m| m >= self.settings.thresholds.svn_good_mbps)
+            } else {
+                false
+            };
             let (inet, inet_ms, vpn, svn) = (
                 Vec::from(self.r_inet.clone()),
                 Vec::from(self.r_inet_ms.clone()),
@@ -752,7 +758,7 @@ impl Monitor {
                     svn_mbps: &svn,
                     vpn_up,
                     office: &office,
-                    svn_server_suspect: gitlab_fast,
+                    svn_server_suspect: gitlab_fast || corp_alt_fast,
                 },
                 &self.settings.thresholds,
             )
@@ -918,34 +924,141 @@ fn drops_in_hour(d: &mut VecDeque<Instant>) -> u32 {
     d.len() as u32
 }
 
-/// Серия TCP-соединений до сервиса офиса (v0.9): 8 штук через 120 мс, без данных — разброс задержки и потери для
-/// «можно ли звонить». ~1–2 с; не ответил — потеря.
-fn call_pings(url: &str) -> Option<crate::netctx::Call> {
-    use std::net::{TcpStream, ToSocketAddrs};
-    let rest = url.split_once("://")?.1;
-    let host = rest.split(['/', '?']).next()?;
-    let (h, port) = match host.rsplit_once(':') {
-        Some((h, p)) => (h, p.parse().ok()?),
-        None => (host, if url.starts_with("https") { 443 } else { 80 }),
+/// Контрольный замер скорости скачивания внутри того же VPN по статическому JS-бандлу Confluence или Jira
+/// (без паролей, до 512 КБ). Запускается только когда SVN упал ниже нормы, чтобы отличить тормоза сервера SVN
+/// от ограничения канала самим VPN. Ссылка на бандл извлекается динамически из `/login.action` / `/login.jsp`
+/// и кэшируется на 24 часа.
+fn probe_corp_alt_speed(settings: &Settings, secrets: &Secrets) -> Option<f64> {
+    use std::io::Read;
+    use std::sync::Mutex;
+    static CACHE: Mutex<Option<(Instant, String, String)>> = Mutex::new(None);
+    let cached = CACHE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .filter(|(t, _, _)| t.elapsed() < Duration::from_secs(24 * 3600))
+        .map(|(_, label, url)| (label.clone(), url.clone()));
+
+    let agent = crate::net::agent(Duration::from_secs(8));
+    let mut use_conf_auth = false;
+    let (label, asset_url) = if let Some(u) = settings
+        .vpn_speed_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| s.starts_with("https://"))
+    {
+        use_conf_auth = true;
+        ("Confluence vpn-speed".to_string(), u.to_string())
+    } else {
+        match cached {
+            Some(pair) => pair,
+            None => {
+                // Ищем базовые URL Confluence / Jira из настроек
+                let mut found = None;
+                for (tid, page) in [("confluence", "/login.action"), ("jira", "/login.jsp")] {
+                    let Some(t) = settings.targets.iter().find(|t| t.id == tid && t.enabled) else {
+                        continue;
+                    };
+                    let Some((scheme, rest)) = t.url.split_once("://") else {
+                        continue;
+                    };
+                    let host = rest.split('/').next().unwrap_or("");
+                    if host.is_empty() {
+                        continue;
+                    }
+                    let base = format!("{scheme}://{host}");
+                    let Ok(mut resp) = agent.get(&format!("{base}{page}")).call() else {
+                        continue;
+                    };
+                    let html = resp.body_mut().read_to_string().unwrap_or_default();
+                    let best_path = html
+                        .split(['"', '\''])
+                        .filter(|s| {
+                            s.starts_with("/s/") && s.ends_with(".js") && s.contains("batch")
+                        })
+                        .max_by_key(|s| s.len())
+                        .map(str::to_string);
+                    if let Some(p) = best_path {
+                        found = Some((format!("{} статика", t.name), format!("{base}{p}")));
+                        break;
+                    }
+                }
+                let pair = found?;
+                *CACHE.lock().unwrap_or_else(|e| e.into_inner()) =
+                    Some((Instant::now(), pair.0.clone(), pair.1.clone()));
+                pair
+            }
+        }
     };
-    let addr = (h, port).to_socket_addrs().ok()?.next()?;
-    // 0.9.11: подставной адрес (Happ, fake-ip) — TCP доходит только до своего туннеля на этом компьютере: задержка ~1 мс
-    // и «потери» ничего не говорят о звонке (заказчик 03.11: «связь рвётся» при оценке 99). Не меряем.
-    if crate::probe::is_fake_ip(&addr) {
-        info!(
-            "check",
-            "звонок: через подставной адрес туннеля не измерить — пропускаю"
-        );
+
+    let mut req = agent
+        .get(&asset_url)
+        .header("Accept-Encoding", "identity")
+        .header("Range", "bytes=0-1048575");
+    if use_conf_auth && crate::net::is_corporate_url(&asset_url) {
+        let a = crate::probe::auth(crate::settings::AuthKind::Confluence, secrets);
+        for (k, v) in a.headers {
+            req = req.header(&k, &v);
+        }
+    }
+    let Ok(mut resp) = req.call() else {
+        return None;
+    };
+    let ct = resp
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_lowercase();
+    if resp.status().as_u16() >= 400 || (use_conf_auth && ct.contains("text/html")) {
+        *CACHE.lock().unwrap_or_else(|e| e.into_inner()) = None;
         return None;
     }
-    let mut pings = vec![];
-    for i in 0..5 {
+    let mut reader = resp.body_mut().as_reader().take(1024 * 1024);
+    let mut first = [0u8; 1];
+    if reader.read(&mut first).ok()? == 0 {
+        return None;
+    }
+    let t0 = Instant::now();
+    let mut buf = [0u8; 32 * 1024];
+    let mut bytes = 1usize;
+    while let Ok(n) = reader.read(&mut buf) {
+        if n == 0 {
+            break;
+        }
+        bytes += n;
+    }
+    let secs = t0.elapsed().as_secs_f64();
+    if bytes < 64 * 1024 || secs <= 0.005 {
+        return None;
+    }
+    let mbps = (bytes as f64 * 8.0) / 1_000_000.0 / secs;
+    info!(
+        "probe",
+        "Контроль VPN ({label} статика): {mbps:.2} Мбит/с ({:.0} КБ за {secs:.2} с)",
+        bytes as f64 / 1024.0
+    );
+    Some(mbps)
+}
+
+/// Серия TCP-соединений до прямого интернета (v0.14): 8 штук через 120 мс мимо VPN (`IP_UNICAST_IF`) —
+/// туда, куда реально идут звонки (Meet / Zoom / Telegram / Pachca). Медиана разностей отсекает разовые выбросы.
+fn call_pings(hosts: &[String]) -> Option<crate::netctx::Call> {
+    use std::net::ToSocketAddrs;
+    let target = hosts.first().map(String::as_str).unwrap_or("1.1.1.1:443");
+    let addr = target
+        .to_socket_addrs()
+        .ok()?
+        .find(|x| x.is_ipv4())
+        .or_else(|| target.to_socket_addrs().ok()?.next())?;
+    let mut pings = Vec::with_capacity(8);
+    for i in 0..8 {
         if i > 0 {
             std::thread::sleep(Duration::from_millis(120));
         }
         let t = Instant::now();
         pings.push(
-            TcpStream::connect_timeout(&addr, Duration::from_secs(1))
+            crate::net::connect_physical_tcp(addr, Duration::from_secs(1))
                 .ok()
                 .map(|_| t.elapsed().as_secs_f64() * 1000.0),
         );

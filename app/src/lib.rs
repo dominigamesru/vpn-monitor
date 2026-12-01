@@ -3,12 +3,14 @@
 
 pub mod advice;
 pub mod announce;
+pub mod bundle;
 pub mod creds;
 pub mod diag;
 pub mod gitlab;
 pub mod icon;
 pub mod jobs;
 pub mod jsm;
+pub mod ldap;
 pub mod log;
 pub mod login;
 pub mod mcp;

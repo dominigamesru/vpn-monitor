@@ -398,6 +398,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("ticket", help="Ключ заявки (ITS-423) или полная ссылка Jira / Service Desk")
     ap.add_argument("--no-attachments", action="store_true", help="Не скачивать вложения")
+    ap.add_argument("--no-open", action="store_true", help="Не подгружать тикет в локальный #admin")
     ap.add_argument("--out", default="", help="Куда сохранить (по умолчанию reports/tickets/<KEY>)")
     args = ap.parse_args()
 
@@ -456,9 +457,23 @@ def main():
                         for member in zf.infolist():
                             if member.is_dir():
                                 continue
+                            mraw = zf.read(member)
                             mname = safe_name(Path(member.filename).name)
-                            (metrics_dir / mname).write_bytes(zf.read(member))
-                    info(f"Распакован архив {fname} -> {metrics_dir.relative_to(common.ROOT)}")
+                            mlow = mname.lower()
+                            if mlow == "diagnostics.json":
+                                (out_dir / "diagnostics.json").write_bytes(mraw)
+                                try:
+                                    diag_data = json.loads(mraw.decode("utf-8"))
+                                except (UnicodeDecodeError, json.JSONDecodeError):
+                                    pass
+                            elif mlow.endswith(".log"):
+                                (out_dir / mname).write_bytes(mraw)
+                                log_text = mraw.decode("utf-8", errors="replace")
+                            elif mlow in ("summary.txt", "manifest.json"):
+                                (out_dir / mname).write_bytes(mraw)
+                            else:
+                                (metrics_dir / mname).write_bytes(mraw)
+                    info(f"Распакован пакет {fname} -> {out_dir.relative_to(common.ROOT)}")
                 except zipfile.BadZipFile:
                     warn(f"Не удалось распаковать {fname} как ZIP")
 
@@ -482,6 +497,30 @@ def main():
             detail(ml)
 
     ok(f"Сводка сохранена: {summary_path}")
+    if not args.no_open:
+        try:
+            payload = json.dumps({
+                "path": str(out_dir.resolve()),
+                "ticket_key": key,
+                "ticket_url": browse_url,
+                "title": f"{key}: {f.get('summary') or ''}".strip(": "),
+                "open_browser": True,
+            }).encode("utf-8")
+            req = urllib.request.Request(
+                "http://127.0.0.1:5151/api/admin/inspect",
+                data=payload,
+                method="POST",
+                headers={"Content-Type": "application/json", "X-Domini-VPN-Monitor": "1"},
+            )
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                body = json.loads(resp.read().decode("utf-8"))
+                if body.get("ok"):
+                    ok(f"Открыто в локальном #admin: {body.get('url')}")
+        except urllib.error.HTTPError as e:
+            if e.code == 403:
+                detail("Локальный #admin закрыт (права администратора AD ещё не подтверждены через LDAP — выполните vpn_admin_check).")
+        except Exception:
+            pass
     info("Напоминание: reports/tickets/ содержит данные сотрудника (в .gitignore, не коммитить в публичный репо).")
 
 

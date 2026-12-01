@@ -3,447 +3,456 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Как устроен VPN Monitor</title>
-<meta name="description" content="Domini VPN Monitor: что проверяет, как называет причину, где что лежит. Схема — сверху, подробности — по клику.">
+<title>Архитектура опросов — Domini VPN Monitor</title>
+<meta name="description" content="Как работают опросы Domini VPN Monitor: фазы цикла, протоколы, WinAPI, обход VPN, кэши, потоки и границы безопасности.">
 <style>
-/* Токены — палитра окна приложения (скилл web-ui): холодные чернила, статусы норма / так себе / плохо. */
-:root{--bg:#eef1f5;--surface:#fff;--surface-2:#f3f5f8;--ink:#15202e;--muted:#5a6b80;--line:#e2e7ee;--axis:#c9d2dd;--accent:#2f5bea;
-  --good:#1f9d55;--warn:#c98a00;--bad:#d6453d;--idle:#8b9bb0;--good-bg:#e6f5ec;--warn-bg:#fbf2dc;--bad-bg:#fbe7e5;
-  --tip-bg:#15202e;--tip-ink:#f3f6fa;--shadow:0 18px 50px rgba(21,32,46,.18);--font:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;--mono:"Cascadia Mono",Consolas,monospace}
-@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0d131b;--surface:#161f2a;--surface-2:#1f2935;--ink:#e6edf5;--muted:#8d9db2;--line:#263342;--axis:#34445a;--accent:#6f93ff;
-  --good:#3cc274;--warn:#e8b23a;--bad:#f0675e;--idle:#7d8ca0;--good-bg:#173226;--warn-bg:#352a12;--bad-bg:#3a1d1c;--tip-bg:#e6edf5;--tip-ink:#0d131b;--shadow:0 18px 50px rgba(0,0,0,.5)}}
-:root[data-theme="dark"]{--bg:#0d131b;--surface:#161f2a;--surface-2:#1f2935;--ink:#e6edf5;--muted:#8d9db2;--line:#263342;--axis:#34445a;--accent:#6f93ff;
-  --good:#3cc274;--warn:#e8b23a;--bad:#f0675e;--idle:#7d8ca0;--good-bg:#173226;--warn-bg:#352a12;--bad-bg:#3a1d1c;--tip-bg:#e6edf5;--tip-ink:#0d131b;--shadow:0 18px 50px rgba(0,0,0,.5)}
-*{box-sizing:border-box}
-html{-webkit-text-size-adjust:100%}
-body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 var(--font)}
-main{max-width:1120px;margin:0 auto;padding:28px 16px 64px}
-h1{font-size:28px;line-height:1.2;margin:0 0 6px;font-weight:650;letter-spacing:-.01em}
-h2{font-size:19px;margin:44px 0 6px;font-weight:650}
-h3{font-size:15px;margin:18px 0 6px}
-p{max-width:72ch;margin:6px 0}
-.lead{color:var(--muted);font-size:16px;max-width:66ch}
-code{font-family:var(--mono);font-size:.88em;background:var(--surface-2);padding:1px 5px;border-radius:5px;overflow-wrap:anywhere}
-a{color:var(--accent)}
-.muted{color:var(--muted)}
-.top{display:flex;gap:16px;align-items:flex-start;justify-content:space-between;flex-wrap:wrap}
-.ib{width:36px;height:36px;border-radius:10px;border:0;background:var(--surface-2);color:var(--muted);display:grid;place-items:center;cursor:pointer;flex:none}
-.ib:hover{color:var(--ink)}
-.ib svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+:root {
+  --bg: #eef1f5; --surface: #ffffff; --surface-2: #f3f5f8; --ink: #15202e; --muted: #5a6b80; --line: #e2e7ee; --axis: #c9d2dd;
+  --accent: #2f5bea; --accent-bg: rgba(47, 91, 234, .10);
+  --good: #1f9d55; --warn: #c98a00; --bad: #d6453d; --idle: #8b9bb0;
+  --good-bg: #e6f5ec; --warn-bg: #fbf2dc; --bad-bg: #fbe7e5; --idle-bg: #edf0f4;
+  --s1: #2a78d6; --s2: #eb6834; --s3: #1baf7a;
+  --font: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --mono: "Cascadia Mono", Consolas, ui-monospace, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #0d131b; --surface: #161f2a; --surface-2: #1f2935; --ink: #e6edf5; --muted: #8d9db2; --line: #263342; --axis: #34445a;
+  --accent: #6f93ff; --accent-bg: rgba(111, 147, 255, .14);
+  --good: #3cc274; --warn: #e8b23a; --bad: #f0675e; --idle: #7d8ca0;
+  --good-bg: #153122; --warn-bg: #352a12; --bad-bg: #3a1d1c; --idle-bg: #1f2935;
+  --s1: #3987e5; --s2: #d95926; --s3: #199e70; color-scheme: dark;
+} }
+:root[data-theme="dark"] {
+  --bg: #0d131b; --surface: #161f2a; --surface-2: #1f2935; --ink: #e6edf5; --muted: #8d9db2; --line: #263342; --axis: #34445a;
+  --accent: #6f93ff; --accent-bg: rgba(111, 147, 255, .14);
+  --good: #3cc274; --warn: #e8b23a; --bad: #f0675e; --idle: #7d8ca0;
+  --good-bg: #153122; --warn-bg: #352a12; --bad-bg: #3a1d1c; --idle-bg: #1f2935;
+  --s1: #3987e5; --s2: #d95926; --s3: #199e70; color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 14.5px/1.55 var(--font); font-feature-settings: "tnum" 1; }
+main { max-width: 1140px; margin: 0 auto; padding: 24px 16px 64px; }
+h1 { font-size: 26px; line-height: 1.2; margin: 0; font-weight: 700; letter-spacing: -.01em; }
+h2 { font-size: 18px; margin: 34px 0 8px; font-weight: 650; }
+h3 { font-size: 14.5px; margin: 0 0 6px; font-weight: 650; }
+p { margin: 6px 0; max-width: 78ch; }
+code { font-family: var(--mono); font-size: .86em; background: var(--surface-2); padding: 1px 5px; border-radius: 5px; border: 1px solid var(--line); }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+.arch-top { display: flex; gap: 14px; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; margin-bottom: 18px; }
+.arch-lead { color: var(--muted); font-size: 15px; margin-top: 4px; }
+.arch-actions { display: flex; gap: 8px; align-items: center; }
+.arch-btn { font: inherit; font-size: 13px; font-weight: 600; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 9px; padding: 7px 12px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; text-decoration: none; }
+.arch-btn:hover { border-color: var(--axis); text-decoration: none; }
+.arch-btn.primary { background: var(--accent-bg); border-color: var(--accent); color: var(--accent); }
+.arch-card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 18px; margin-top: 14px; }
+.arch-sub { color: var(--muted); font-size: 13px; margin: 0 0 12px; }
+.arch-pills { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
+.arch-pill { font: inherit; font-size: 13px; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface-2); color: var(--ink); cursor: pointer; }
+.arch-pill[aria-pressed="true"] { background: var(--accent-bg); border-color: var(--accent); color: var(--accent); font-weight: 600; }
 
-/* ---------- схема ---------- */
-.board{margin-top:22px;background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:18px}
-.layer{display:grid;gap:10px;align-items:stretch}
-.layer-name{font-size:12.5px;color:var(--muted);margin:0 0 8px}
-.see{grid-template-columns:repeat(4,1fr)}
-.core{margin:14px 0}
-.links{grid-template-columns:1fr auto 1fr auto 1fr auto 1fr}
-.node{font:inherit;color:inherit;text-align:left;background:var(--surface-2);border:1px solid var(--line);border-radius:12px;padding:12px 14px;cursor:pointer;position:relative;
-  transition:border-color .15s,background-color .15s}
-.node:hover{border-color:var(--axis)}
-.node b{display:block;font-size:15px}
-.node span{display:block;font-size:13px;color:var(--muted);margin-top:2px}
-.node::after{content:"";position:absolute;right:12px;top:14px;width:7px;height:7px;border-right:1.6px solid var(--muted);border-bottom:1.6px solid var(--muted);transform:rotate(-45deg);opacity:.7}
-.node.core-node{background:transparent;border-style:dashed;border-color:var(--axis);text-align:center}
-.node.core-node::after{display:none}
-.node.core-node b{font-size:16px}
-.down{display:flex;justify-content:space-around;color:var(--axis);font-size:18px;line-height:1;margin:6px 0;user-select:none}
-.arrow{align-self:center;color:var(--axis);font-size:20px;user-select:none}
-.side{margin-top:14px;display:grid;grid-template-columns:1fr 1fr;gap:10px}
-/* статус звена в примере */
-.node[data-st]{border-width:1.5px}
-.node[data-st="good"]{border-color:var(--good);background:var(--good-bg)}
-.node[data-st="warn"]{border-color:var(--warn);background:var(--warn-bg)}
-.node[data-st="bad"]{border-color:var(--bad);background:var(--bad-bg)}
-.node .st{display:none;margin-top:6px;font-size:12.5px;font-weight:600}
-.node[data-st] .st{display:block}
-.node[data-st="good"] .st{color:var(--good)}.node[data-st="warn"] .st{color:var(--warn)}.node[data-st="bad"] .st{color:var(--bad)}
+/* Конвейер опроса (5 фаз) */
+.arch-pipe { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; position: relative; }
+.arch-stage { background: var(--surface-2); border: 1.5px solid var(--line); border-radius: 12px; padding: 12px; display: grid; gap: 8px; align-content: start; transition: border-color .15s, background .15s; }
+.arch-stage.hl-good { border-color: var(--good); background: var(--good-bg); }
+.arch-stage.hl-warn { border-color: var(--warn); background: var(--warn-bg); }
+.arch-stage.hl-bad { border-color: var(--bad); background: var(--bad-bg); }
+.arch-stage.hl-accent { border-color: var(--accent); background: var(--accent-bg); }
+.arch-stage-hd { display: flex; align-items: center; gap: 7px; }
+.arch-num { width: 22px; height: 22px; border-radius: 50%; background: var(--surface); border: 1px solid var(--line); font-size: 11.5px; font-weight: 700; display: grid; place-items: center; flex: none; }
+.arch-stage-title { font-weight: 650; font-size: 13.5px; line-height: 1.25; }
+.arch-stage-meta { font-size: 11.5px; color: var(--muted); }
+.arch-items { list-style: none; padding: 0; margin: 0; display: grid; gap: 5px; font-size: 12.5px; }
+.arch-items li { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; }
+.arch-items b { display: block; font-size: 12.5px; }
+.arch-items span { color: var(--muted); font-size: 11.5px; display: block; }
+.arch-tag { display: inline-block; font-size: 10.5px; font-weight: 600; padding: 1px 6px; border-radius: 5px; background: var(--surface-2); color: var(--muted); margin-top: 3px; }
+.arch-tag.vpn { background: rgba(42, 120, 214, .14); color: var(--s1); }
+.arch-tag.phys { background: rgba(27, 175, 122, .14); color: var(--s3); }
+.arch-tag.win { background: rgba(235, 104, 52, .14); color: var(--s2); }
+.arch-tag.ldap { background: var(--accent-bg); color: var(--accent); }
 
-.try{margin-top:16px;border-top:1px solid var(--line);padding-top:14px;display:grid;gap:10px}
-.chips{display:flex;flex-wrap:wrap;gap:6px}
-.chip{font:inherit;font-size:13.5px;border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:999px;padding:5px 12px;cursor:pointer}
-.chip[aria-pressed="true"]{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent);font-weight:600}
-.verdict{display:flex;gap:12px;align-items:center;background:var(--surface-2);border-radius:12px;padding:10px 14px}
-.score{min-width:40px;height:40px;border-radius:10px;display:grid;place-items:center;font-weight:700;font-variant-numeric:tabular-nums;color:#fff;background:var(--idle)}
-.score.good{background:var(--good)}.score.warn{background:var(--warn)}.score.bad{background:var(--bad)}
-.verdict b{display:block}.verdict span{font-size:13px;color:var(--muted)}
+.arch-trace { margin-top: 12px; padding: 12px 14px; border-radius: 10px; background: var(--surface-2); border-left: 4px solid var(--accent); display: grid; gap: 4px; font-size: 13.5px; }
+.arch-trace.good { border-left-color: var(--good); }
+.arch-trace.warn { border-left-color: var(--warn); }
+.arch-trace.bad { border-left-color: var(--bad); }
+.arch-trace b { font-size: 14px; }
+.arch-trace small { color: var(--muted); font-size: 12.5px; }
 
-/* ---------- шаги, раскрывашки ---------- */
-ol.steps{list-style:none;padding:0;margin:12px 0 0;counter-reset:s;display:grid;gap:8px}
-ol.steps>li{counter-increment:s}
-details{background:var(--surface);border:1px solid var(--line);border-radius:12px}
-details>summary{list-style:none;cursor:pointer;padding:12px 44px 12px 16px;position:relative}
-details>summary::-webkit-details-marker{display:none}
-details>summary::after{content:"";position:absolute;right:18px;top:19px;width:7px;height:7px;border-right:1.6px solid var(--muted);border-bottom:1.6px solid var(--muted);transform:rotate(45deg);transition:transform .15s}
-details[open]>summary::after{transform:rotate(-135deg);top:22px}
-ol.steps summary{padding-left:52px}
-ol.steps summary::before{content:counter(s);position:absolute;left:14px;top:11px;width:26px;height:26px;border-radius:50%;background:var(--surface-2);display:grid;place-items:center;font-size:13px;font-weight:650;color:var(--muted)}
-summary b{font-weight:600}
-summary .muted{display:block;font-size:13.5px}
-.inner{padding:0 16px 14px;border-top:1px solid var(--line)}
-ol.steps .inner{padding-left:52px}
-.inner ul{padding-left:18px;margin:8px 0}.inner li{margin:4px 0}
+/* Топология 2 каналов (SVG-блок) */
+.arch-topo { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 14px; align-items: stretch; }
+.arch-svg-box { background: var(--surface-2); border: 1px solid var(--line); border-radius: 12px; padding: 12px; display: grid; place-items: center; overflow-x: auto; }
+.arch-svg-box svg { width: 100%; max-width: 640px; height: auto; display: block; }
+.arch-legend { display: grid; gap: 8px; align-content: start; }
+.arch-leg-item { background: var(--surface-2); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+.arch-leg-item b { font-size: 13px; display: flex; align-items: center; gap: 6px; }
+.arch-leg-item p { font-size: 12.5px; color: var(--muted); margin: 4px 0 0; }
+.arch-dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; flex: none; }
 
-table{border-collapse:collapse;width:100%;font-size:14px;margin:8px 0}
-th,td{text-align:left;padding:7px 10px;border-bottom:1px solid var(--line);vertical-align:top}
-th{color:var(--muted);font-weight:600;font-size:13px}
-td:first-child{white-space:nowrap}
-.tbl{overflow-x:auto}
-.num{font-variant-numeric:tabular-nums}
-.grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
+/* Таблица технологий */
+.arch-tbl-wrap { overflow-x: auto; }
+.arch-tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
+.arch-tbl th, .arch-tbl td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.arch-tbl th { color: var(--muted); font-size: 12px; font-weight: 600; white-space: nowrap; }
+.arch-tbl td:first-child { font-weight: 600; white-space: nowrap; }
 
-/* ---------- расширенные подсказки к терминам ---------- */
-.term{border-bottom:1px dotted var(--muted);cursor:help;position:relative}
-.term .tip{position:absolute;left:0;bottom:calc(100% + 8px);width:min(300px,80vw);background:var(--tip-bg);color:var(--tip-ink);font-size:13px;line-height:1.45;padding:9px 11px;border-radius:10px;
-  box-shadow:var(--shadow);opacity:0;visibility:hidden;transition:opacity .12s;z-index:5;pointer-events:none;font-weight:400}
-.term:hover .tip,.term:focus .tip,.term:focus-within .tip{opacity:1;visibility:visible}
+/* Сетка потоков и границ */
+.arch-grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 14px; }
+.arch-grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 12px; }
+.arch-box { background: var(--surface-2); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+.arch-box ul { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 4px; font-size: 13px; }
+.arch-box li span { color: var(--muted); }
+.arch-kpi { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
+.arch-kpi div { background: var(--surface-2); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; min-width: 145px; flex: 1; }
+.arch-kpi b { display: block; font-size: 16px; }
+.arch-kpi span { font-size: 12px; color: var(--muted); }
 
-/* ---------- модальное окно ---------- */
-dialog{border:0;padding:0;border-radius:16px;background:var(--surface);color:var(--ink);box-shadow:var(--shadow);width:min(640px,calc(100vw - 32px));max-height:calc(100vh - 48px)}
-dialog::backdrop{background:rgba(13,19,27,.45)}
-.dlg-head{display:flex;align-items:flex-start;gap:12px;padding:18px 18px 8px 20px;position:sticky;top:0;background:var(--surface)}
-.dlg-head h3{margin:0;font-size:18px;flex:1}
-.dlg-body{padding:0 20px 20px}
-.dlg-body ul{padding-left:18px}.dlg-body li{margin:4px 0}
-.adr{font-size:13px;color:var(--muted);margin-top:12px}
-
-@media (max-width:820px){.see{grid-template-columns:1fr 1fr}.links{grid-template-columns:1fr}.links .arrow{transform:rotate(90deg);justify-self:center;margin:-4px 0}.side,.grid2{grid-template-columns:1fr}.down{display:none}}
-@media (max-width:420px){.see{grid-template-columns:1fr}td:first-child{white-space:normal}h1{font-size:24px}}
-@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+@media (max-width: 960px) {
+  .arch-pipe { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .arch-topo, .arch-grid2, .arch-grid3 { grid-template-columns: 1fr; }
+}
+@media (max-width: 560px) {
+  .arch-pipe { grid-template-columns: 1fr; }
+  .arch-tbl td:first-child { white-space: normal; }
+  h1 { font-size: 22px; }
+}
 </style>
 </head>
 <body>
 <main>
-<div class="top">
-  <div>
-    <h1>Как устроен VPN Monitor</h1>
-    <p class="lead">Приложение в трее Windows раз в 1–3 минуты проверяет путь от ноутбука до офиса и в мир. Если работать
-    нельзя, оно называет причину: интернет, VPN или сервис. Схема — ниже, подробности — по клику на любой блок.</p>
-  </div>
-  <button class="ib" id="themeBtn" type="button" aria-label="Тема"></button>
-</div>
-
-<!-- ======================= СХЕМА ======================= -->
-<section class="board" aria-label="Схема">
-  <p class="layer-name">Что видит сотрудник</p>
-  <div class="layer see">
-    <button class="node" data-open="tray"><b>Иконка в трее</b><span>оценка 1–99 и цвет; подсказка при наведении</span></button>
-    <button class="node" data-open="flyout"><b>Меню у иконки</b><span>маршрут, цифры, советы — по клику</span></button>
-    <button class="node" data-open="window"><b>Окно в браузере</b><span>Сейчас, История, Настройки, AI-агент</span></button>
-    <button class="node" data-open="agent"><b>AI-агент</b><span>Claude спрашивает «что с VPN?»</span></button>
-  </div>
-  <div class="down" aria-hidden="true"><span>↕</span><span>↕</span><span>↕</span><span>↕</span></div>
-  <div class="layer core">
-    <button class="node core-node" data-open="core"><b>Приложение на ноутбуке</b><span>проверка → маршрут → причина → оценка; общее состояние и локальный API <code>127.0.0.1:5151</code></span></button>
-  </div>
-  <p class="layer-name">Куда ходит проверка — звенья по порядку</p>
-  <div class="layer links" id="route">
-    <button class="node" data-open="inet" data-link="inet"><b>Интернет</b><span>скорость и задержка канала</span><span class="st"></span></button>
-    <span class="arrow" aria-hidden="true">→</span>
-    <button class="node" data-open="vpn" data-link="vpn"><b>VPN</b><span>клиент, профиль, задержка до офиса</span><span class="st"></span></button>
-    <span class="arrow" aria-hidden="true">→</span>
-    <button class="node" data-open="office" data-link="office"><b>Офис</b><span>Confluence, Jira, SVN, GitLab</span><span class="st"></span></button>
-    <span class="arrow" aria-hidden="true">→</span>
-    <button class="node" data-open="world" data-link="world"><b>Мир</b><span>ChatGPT, Claude, Luma</span><span class="st"></span></button>
-  </div>
-  <div class="side">
-    <button class="node" data-open="releases"><b>GitHub Releases</b><span>новые версии и настройки офиса — раз в 5 минут</span></button>
-    <button class="node" data-open="secrets"><b>Учётная запись AD</b><span>Диспетчер учётных данных Windows, не в файлах</span></button>
-  </div>
-
-  <div class="try">
-    <p class="layer-name" style="margin:0">Попробуйте: как приложение называет причину</p>
-    <div class="chips" role="group" aria-label="Ситуация">
-      <button class="chip" data-case="ok" aria-pressed="true">Всё хорошо</button>
-      <button class="chip" data-case="inet">Плохой интернет</button>
-      <button class="chip" data-case="vpnspeed">VPN режет скорость</button>
-      <button class="chip" data-case="vpnoff">VPN выключен</button>
-      <button class="chip" data-case="auth">Сменился пароль AD</button>
-      <button class="chip" data-case="jira">Jira не отвечает</button>
+  <div class="arch-top">
+    <div>
+      <h1>Архитектура опросов Domini VPN Monitor</h1>
+      <p class="arch-lead">Как приложение за один цикл отличает проблемы интернета, туннеля VPN и офисных сервисов — какие протоколы, WinAPI и потоки работают внутри, без прав администратора.</p>
     </div>
-    <div class="verdict" aria-live="polite"><div class="score" id="vScore">–</div><div><b id="vHead"></b><span id="vWhy"></span></div></div>
+    <div class="arch-actions">
+      <a class="arch-btn" id="backAdmin" href="/#admin" hidden>← Раздел #admin</a>
+      <a class="arch-btn primary" id="linkHeur" href="/admin/heuristics" hidden>Эвристики и советы</a>
+      <button class="arch-btn" id="themeBtn" type="button">Тема: авто</button>
+    </div>
   </div>
-</section>
 
-<!-- ======================= ЦИКЛ ======================= -->
-<h2>Одна проверка</h2>
-<p class="muted">Каждые 3 минуты, когда всё хорошо, и каждую минуту, когда нет. Ещё — по кнопке «Проверить», после
-сна и при смене сети. Раскройте шаг, чтобы увидеть, что внутри.</p>
-<ol class="steps">
-  <li><details><summary><b>Найти VPN</b><span class="muted">какой клиент и профиль ведут в офис</span></summary><div class="inner">
-    <ul>
-      <li>По маршруту до адреса офиса выясняем сетевой адаптер, по адаптеру и процессу — клиента: Happ, OpenVPN Connect и
-        другие из списка <code>vpn_clients</code> в настройках.</li>
-      <li>Профиль читаем из конфигов клиента, <b>только название</b>. Адреса и ключи профиля не читаем и не пишем.</li>
-      <li>Tailscale, WSL, Hyper-V, VirtualBox и похожие — не VPN в офис (<code>ignore_adapters</code>).</li>
-      <li>Адаптера нет — «VPN выключен», но офис и мир всё равно проверяем: вдруг сотрудник в офисе.</li>
-    </ul></div></details></li>
-  <li><details><summary><b>Опросить сервисы — параллельно</b><span class="muted">лёгкие пробы, скорость, интернет, мир</span></summary><div class="inner">
-    <div class="tbl"><table>
-      <tr><th>Проба</th><th>Что делает</th><th>Как часто</th></tr>
-      <tr><td>Лёгкая: Confluence, Jira</td><td>DNS → TCP → HTTP → вход AD; проверка, что адрес DNS не подставной (клиент VPN отдаёт <code>1.2.3.4</code>)</td><td>каждая проверка</td></tr>
-      <tr><td><span class="term" tabindex="0">svn info<span class="tip" role="tooltip">Запрос PROPFIND с Depth 0 к репозиторию — ровно то, что делает команда <code>svn info</code>. Показывает, отвечает ли SVN как SVN и за сколько. Установленный svn не нужен.</span></span></td><td>PROPFIND к репозиторию SVN с тем же входом</td><td>каждая проверка</td></tr>
-      <tr><td>Скорость: SVN, GitLab</td><td>скачивание пробного файла, Мбит/с</td><td>каждая проверка; большой файл — раз в 30 мин</td></tr>
-      <tr><td>Интернет</td><td>TCP до <code>1.1.1.1</code>, <code>8.8.8.8</code>; скачивание с <code>proof.ovh.net</code> до 8 с</td><td>задержка — всегда, скорость — раз в 15 мин</td></tr>
-      <tr><td>Мир: ChatGPT, Claude, Luma</td><td>открывается ли и каким путём: через VPN или напрямую; HTTP 403 — «закрыт для вашей страны»</td><td>каждая проверка</td></tr>
-    </table></div>
-    <p class="muted">Ошибка — тоже результат: таймаут, отказ, 401, подставной DNS записываются как причина пробы.</p></div></details></li>
-  <li><details><summary><b>Посчитать статусы звеньев</b><span class="muted">медиана трёх последних проверок против порогов</span></summary><div class="inner">
-    <p>Каждое звено сравнивается с порогами по <span class="term" tabindex="0">медиане трёх<span class="tip" role="tooltip">Средняя из трёх последних проверок по величине. Один случайный выпад не перекрашивает иконку, а держащаяся проблема видна со второй проверки. В истории цифры хранятся как есть.</span></span> последних проверок:</p>
-    <div class="tbl"><table class="num">
-      <tr><th>Звено</th><th>Норма</th><th>Так себе</th><th>Плохо</th></tr>
-      <tr><td>Интернет, скорость</td><td>≥ 8 Мбит/с</td><td>2–8</td><td>&lt; 2</td></tr>
-      <tr><td>Интернет, задержка</td><td>≤ 1000 мс</td><td>1000–3000</td><td>&gt; 3000</td></tr>
-      <tr><td>VPN, задержка до офиса</td><td>≤ 300 мс</td><td>300–700</td><td>&gt; 700</td></tr>
-      <tr><td>SVN, скорость</td><td>≥ 8 Мбит/с</td><td>2–8</td><td>&lt; 2</td></tr>
-    </table></div>
-    <p class="muted">Пороги — в <code>settings.json</code> (<code>thresholds</code>); офис может поменять их без релиза через удалённые
-    настройки. Нижняя граница нормы интернета равна норме SVN, иначе «SVN в норме, интернет плохой» было бы противоречием.</p></div></details></li>
-  <li><details><summary><b>Назвать причину</b><span class="muted">первое звено не в норме; что ниже — «из‑за него»</span></summary><div class="inner">
-    <ul>
-      <li>Идём по маршруту <b>интернет → VPN → офис</b>. Причина — первое звено, которое не в норме.</li>
-      <li>Звенья ниже, которые хуже из‑за него, помечаются «из‑за интернета» или «из‑за VPN» и в причину не попадают:
-        медленный SVN при медленном интернете — не вина VPN.</li>
-      <li>Вывод — одна фраза с действием: «VPN медленный — переподключите Happ», «Пароль AD не подошёл — войдите заново».</li>
-      <li>Цвет иконки — по худшему звену.</li>
-    </ul></div></details></li>
-  <li><details><summary><b>Оценка 1–99 и своя норма</b><span class="muted">одно число и «обычно X» рядом с цифрами</span></summary><div class="inner">
-    <ul>
-      <li><b>Оценка</b> складывается из звеньев, каждое учитывается один раз. Медленный SVN не роняет её трижды:
-        через скорость, долю канала и стабильность.</li>
-      <li><b>Своя норма</b> — медианы за неделю для этого клиента и профиля VPN: «VPN 240 мс — обычно 205». Число без сравнения
-        ничего не говорит.</li>
-      <li><b>Советы</b> — по известным причинам: подставной DNS → переподключить профиль, 401 → войти заново, Wi‑Fi со входом →
-        открыть браузер, мир закрыт напрямую → включить весь трафик через VPN.</li>
-    </ul></div></details></li>
-  <li><details><summary><b>Показать и записать</b><span class="muted">иконка, подсказка, уведомление, история, лог</span></summary><div class="inner">
-    <ul>
-      <li>Иконка и многострочная подсказка трея (Windows режет её до 127 символов).</li>
-      <li><b>Уведомление</b> — только при смене состояния, которое держится; одно и то же — не чаще раза в 30 минут.
-        Сон ноутбука, пауза и смена сети не дают ложной тревоги: после сна 2 минуты тишины.</li>
-      <li>История — <code>metrics_1d.json</code> (сутки) и <code>metrics_7d.json</code> (неделя): одна запись — одна проверка.</li>
-      <li>Лог <code>vpn-monitor.log</code>: каждое решение, которое не видно снаружи, — одной строкой; без секретов. Больше 5 МБ — в <code>.log.1</code>.</li>
-    </ul></div></details></li>
-</ol>
+  <div class="arch-kpi">
+    <div><b>1 бинарник (Rust)</b><span>~3,7 МБ, без рантаймов и прав админа</span></div>
+    <div><b>0 фоновых WebView2</b><span>Меню выгружается через 30 с после закрытия</span></div>
+    <div><b>2 сетевых пути</b><span>Офис через VPN · Интернет строго через физ. адаптер</span></div>
+    <div><b>100% локально</b><span><code>domini-vpn.localhost:5151</code>, секреты в WinCred</span></div>
+  </div>
 
-<!-- ======================= ФОН ======================= -->
-<h2>В фоне, отдельно от проверки</h2>
-<div class="grid2">
-  <details><summary><b>Обновление</b><span class="muted">раз в 5 минут, ставится само</span></summary><div class="inner">
-    <ul>
-      <li>Читает <code>latest/latest.version</code> (бета-канал — <code>beta/latest.version</code>). Версия другая — скачивает exe,
-        сверяет <code>sha256</code>.</li>
-      <li>Запущенный exe переименовывает в <code>.old.exe</code>, новый кладёт на его место — путь не меняется, иконка в трее остаётся
-        на виду.</li>
-      <li>Последняя версия старше своей — это откат, его тоже ставим.</li>
-    </ul></div></details>
-  <details><summary><b>Удалённые настройки</b><span class="muted">office.json раз в 5 минут, без перезапуска</span></summary><div class="inner">
-    <ul>
-      <li><code>office.json</code> в релизе <code>latest</code> накладывается поверх своих настроек: объекты — по ключам,
-        сервисы (<code>targets</code>) — по <code>id</code>.</li>
-      <li>Применяется к следующей проверке; в «Настройках» видно, какие ключи и когда пришли.</li>
-      <li>Файла нет (404) — работаем на своих настройках, в лог пишем только смену ошибки.</li>
-    </ul></div></details>
-  <details><summary><b>Город</b><span class="muted">раз в 6 часов, когда есть интернет</span></summary><div class="inner">
-    <p>Город в шапке меню и в сводке для поддержки — по внешнему адресу. Отдельный поток, проверку не задерживает.</p></div></details>
-  <details><summary><b>Диагностика подключения</b><span class="muted">по запросу из «Настроек» или агента</span></summary><div class="inner">
-    <p>Для каждого сервиса: все адреса DNS, подставной ли адрес, через какой адаптер идёт маршрут, TCP, HTTP-код, вход —
-    и что сделать. Отчёт уходит в сводку для поддержки.</p></div></details>
-</div>
+  <!-- 1. Интерактивный конвейер одного цикла проверки -->
+  <section class="arch-card">
+    <h2>1. Конвейер одного цикла опроса</h2>
+    <p class="arch-sub">Выберите реальную ситуацию — схема подсветит, какие звенья сработали и как формируется итоговый вердикт.</p>
+    <div class="arch-pills" id="scPills" role="group" aria-label="Сценарии опроса"></div>
+    <div class="arch-pipe" id="pipe">
+      <div class="arch-stage" data-st="1">
+        <div class="arch-stage-hd"><span class="arch-num">1</span><span class="arch-stage-title">Параллельные пробы</span></div>
+        <div class="arch-stage-meta"><code>std::thread::scope</code></div>
+        <ul class="arch-items">
+          <li><b>Офис (Light + Speed)</b><span>Confluence, Jira, SVN (<code>Range</code> + <code>PROPFIND</code>), GitLab</span><span class="arch-tag vpn">через VPN / Office LAN</span></li>
+          <li><b>Мир (11 AI + custom)</b><span>ChatGPT, Claude, Gemini, GLM… оценка <code>world_is_ok()</code></span><span class="arch-tag phys">напрямую / Happ</span></li>
+          <li><b>Коннект интернета</b><span>TCP <code>1.1.1.1:443</code>, <code>8.8.8.8:443</code></span><span class="arch-tag phys">IP_UNICAST_IF</span></li>
+        </ul>
+      </div>
+      <div class="arch-stage" data-st="2">
+        <div class="arch-stage-hd"><span class="arch-num">2</span><span class="arch-stage-title">Повтор и защита</span></div>
+        <div class="arch-stage-meta">ADR 0017 · ADR 0021</div>
+        <ul class="arch-items">
+          <li><b>Ретрай 3..6 с</b><span>Один повтор при DNS/TCP/Timeout; 1-й провал не шумит</span><span class="arch-tag vpn">drops_hour</span></li>
+          <li><b>Office LAN TLS</b><span>Приватный IP + валидный TLS к Jira/Confluence → HTTP SVN ок</span><span class="arch-tag phys">кэш 20 мин</span></li>
+          <li><b>Замер канала (DL/UL)</b><span>Последовательно, <code>speed.cloudflare.com</code> (раз в 60 мин или при падении SVN)</span><span class="arch-tag phys">IP_UNICAST_IF</span></li>
+        </ul>
+      </div>
+      <div class="arch-stage" data-st="3">
+        <div class="arch-stage-hd"><span class="arch-num">3</span><span class="arch-stage-title">Контекст Windows</span></div>
+        <div class="arch-stage-meta">без UAC и без спавна cmd</div>
+        <ul class="arch-items">
+          <li><b>Маршрут и адаптеры</b><span><code>GetBestInterfaceEx</code> + <code>GetAdaptersAddresses</code></span><span class="arch-tag win">IP Helper</span></li>
+          <li><b>Wi‑Fi / Хотспот / Лимит</b><span><code>WlanApi</code> (SSID, BSSID, %) + <code>NetworkInformation</code></span><span class="arch-tag win">WinAPI / WinRT</span></li>
+          <li><b>Звонок (8× TCP)</b><span>8 замеров к <code>1.1.1.1:443</code> мимо VPN → медиана джиттера + потери</span><span class="arch-tag phys">samples_ms</span></li>
+          <li><b>Процессы VPN и AI</b><span><code>ToolHelp32</code> → адаптеры и <code>settings.json → processes</code></span><span class="arch-tag win">ToolHelp32</span></li>
+        </ul>
+      </div>
+      <div class="arch-stage" data-st="4">
+        <div class="arch-stage-hd"><span class="arch-num">4</span><span class="arch-stage-title">Модель и эвристики</span></div>
+        <div class="arch-stage-meta">чистые функции</div>
+        <ul class="arch-items">
+          <li><b>Маршрут (<code>route.rs</code>)</b><span>Медиана 3 проверок; виновник — первое звено не в норме</span></li>
+          <li><b>Оценка (<code>score.rs</code>)</b><span>01–99: надбавка VPN, доля канала, стабильность, своя норма</span></li>
+          <li><b>Советы + Diff</b><span><code>advice.rs</code> + <code>what_changed</code> по 7-дневной истории</span></li>
+        </ul>
+      </div>
+      <div class="arch-stage" data-st="5">
+        <div class="arch-stage-hd"><span class="arch-num">5</span><span class="arch-stage-title">Доставка и хранение</span></div>
+        <div class="arch-stage-meta">UI · API · MCP · Support</div>
+        <ul class="arch-items">
+          <li><b>Трей + WebView2</b><span>Иконка-светофор, меню по клику (выгрузка через 30 с)</span></li>
+          <li><b>HTTP API + MCP</b><span><code>domini-vpn.localhost:5151</code>, <code>POST /mcp</code>, <code>#admin</code></span><span class="arch-tag ldap">LDAPv3 админы</span></li>
+          <li><b>История + Jira + Sentry</b><span><code>metrics_{1,7,30}d.json</code>, единый <code>bundle.zip</code>, Envelope v7</span></li>
+        </ul>
+      </div>
+    </div>
+    <div class="arch-trace" id="traceBox"></div>
+  </section>
 
-<!-- ======================= ФАЙЛЫ ======================= -->
-<h2>Где что лежит</h2>
-<p class="muted">Папка установки — <code>%LOCALAPPDATA%\DominiVPNMonitor</code>. Права администратора не нужны.</p>
-<div class="tbl"><table>
-  <tr><th>Файл</th><th>Что в нём</th></tr>
-  <tr><td><code>domini-vpn-monitor.exe</code></td><td>приложение; путь не меняется никогда — по нему Windows помнит иконку в трее</td></tr>
-  <tr><td><code>settings.json</code></td><td>настройки версии: сервисы, пороги, интервалы, клиенты VPN</td></tr>
-  <tr><td><code>user.json</code></td><td>выбор сотрудника: вид меню, тема меню и окна, канал обновлений, пауза, уведомления</td></tr>
-  <tr><td><code>metrics_1d.json</code>, <code>metrics_7d.json</code></td><td>история проверок за сутки и неделю</td></tr>
-  <tr><td><code>vpn-monitor.log</code></td><td>лог для поддержки, без паролей и токенов</td></tr>
-  <tr><td><code>WebView2\</code></td><td>служебная папка браузера меню; кода в ней нет, страницы встроены в exe</td></tr>
-  <tr><td><span class="term" tabindex="0">Диспетчер учётных данных<span class="tip" role="tooltip">Хранилище Windows с шифрованием DPAPI, привязанное к пользователю Windows. Там логин и пароль AD и токен GitLab. В файлы и в лог они не попадают.</span></span></td><td>логин и пароль AD, токен GitLab — не в папке установки</td></tr>
-</table></div>
-<p class="muted">Все JSON обратно совместимы: поля только добавляются, незнакомые терпятся — файл от новой версии читает старая,
-и наоборот.</p>
+  <!-- 2. Как разделяются трафик интернета и туннеля -->
+  <section class="arch-card">
+    <h2>2. Почему замер интернета не врёт при включённом VPN</h2>
+    <p class="arch-sub">Ключевой механизм приложения — принудительная привязка сокета к физическому интерфейсу (<code>IP_UNICAST_IF</code>) при замере интернета и звонка.</p>
+    <div class="arch-topo">
+      <div class="arch-svg-box">
+        <svg viewBox="0 0 640 245" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Схема разделения трафика через VPN и физический интерфейс">
+          <defs>
+            <marker id="arB" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M1 1l8 4-8 4z" fill="var(--s1)"/></marker>
+            <marker id="arG" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M1 1l8 4-8 4z" fill="var(--s3)"/></marker>
+            <marker id="arM" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M1 1l8 4-8 4z" fill="var(--muted)"/></marker>
+          </defs>
+          <!-- Приложение -->
+          <rect x="12" y="82" width="136" height="80" rx="12" fill="var(--surface)" stroke="var(--accent)" stroke-width="1.8"/>
+          <text x="80" y="114" text-anchor="middle" fill="var(--ink)" font-size="13" font-weight="700">VPN Monitor</text>
+          <text x="80" y="133" text-anchor="middle" fill="var(--muted)" font-size="11">ureq + TcpStream</text>
+          <text x="80" y="148" text-anchor="middle" fill="var(--muted)" font-size="10.5">PlatformVerifier TLS</text>
 
-<!-- ======================= РЕШЕНИЯ ======================= -->
-<h2>Почему так</h2>
-<details><summary><b>Решения (ADR)</b><span class="muted">11 записей: что выбрали и почему — для разработчиков</span></summary><div class="inner">
-<div class="tbl"><table>
-  <tr><td><a href="adr/0001-rust.md">0001</a></td><td>Rust: один exe без рантайма, запускается без прав администратора</td></tr>
-  <tr><td><a href="adr/0002-metrics-log-and-replay.md">0002</a></td><td>метрики в файлах рядом с exe, их можно переиграть</td></tr>
-  <tr><td><a href="adr/0004-delivery-github-releases.md">0004</a></td><td>поставка через GitHub Releases, публикует CI</td></tr>
-  <tr><td><a href="adr/0005-window-in-browser.md">0005</a></td><td>окно — страница в браузере на локальном порту</td></tr>
-  <tr><td><a href="adr/0006-ad-login-credential-manager.md">0006</a></td><td>вход логином AD, пароль — в Диспетчере учётных данных</td></tr>
-  <tr><td><a href="adr/0007-stable-exe-path-and-release-assets.md">0007</a></td><td>постоянный путь exe и имена файлов в релизе</td></tr>
-  <tr><td><a href="adr/0008-semver-channels.md">0008</a></td><td>semver: стабильный и бета-канал</td></tr>
-  <tr><td><a href="adr/0009-route-model-median-of-three.md">0009</a></td><td>модель маршрута, медиана трёх, причина — первое звено</td></tr>
-  <tr><td><a href="adr/0010-tray-menu-webview2.md">0010</a></td><td>меню у иконки на WebView2</td></tr>
-  <tr><td><a href="adr/0011-remote-settings-office-json.md">0011</a></td><td>удалённые настройки <code>office.json</code></td></tr>
-  <tr><td><a href="adr/0012-local-mcp-server.md">0012</a></td><td>локальный MCP-сервер для AI-агента</td></tr>
-</table></div></div></details>
-<p class="muted" style="margin-top:16px">Ещё: <a href="app.md">docs/app.md</a> — что умеет каждая версия;
-<a href="ux/scenarios.md">сценарии и состояния</a>; <a href="screens.html">галерея экранов</a>.</p>
+          <!-- Ветка 1: Туннель VPN -->
+          <path d="M148 102 C190 102 190 48 228 48" fill="none" stroke="var(--s1)" stroke-width="2" marker-end="url(#arB)"/>
+          <rect x="232" y="18" width="174" height="60" rx="10" fill="var(--surface)" stroke="var(--s1)" stroke-width="1.5"/>
+          <text x="319" y="42" text-anchor="middle" fill="var(--ink)" font-size="12.5" font-weight="650">VPN-туннель</text>
+          <text x="319" y="59" text-anchor="middle" fill="var(--muted)" font-size="10.5">OpenVPN / Happ / Wintun</text>
+          <text x="319" y="72" text-anchor="middle" fill="var(--s1)" font-size="10">системный маршрут ОС</text>
+
+          <path d="M406 48 L454 48" fill="none" stroke="var(--s1)" stroke-width="2" marker-end="url(#arB)"/>
+          <rect x="458" y="14" width="170" height="68" rx="10" fill="var(--surface)" stroke="var(--line)" stroke-width="1.5"/>
+          <text x="543" y="36" text-anchor="middle" fill="var(--ink)" font-size="12" font-weight="650">Офис (.corp) + LDAP</text>
+          <text x="543" y="53" text-anchor="middle" fill="var(--muted)" font-size="10.5">Jira · Confluence · SVN</text>
+          <text x="543" y="68" text-anchor="middle" fill="var(--muted)" font-size="10.5">ldap://172.20.8.19:389</text>
+
+          <!-- Ветка 2: Мир -->
+          <path d="M148 122 L228 122" fill="none" stroke="var(--muted)" stroke-width="1.6" stroke-dasharray="5 3" marker-end="url(#arM)"/>
+          <rect x="232" y="96" width="174" height="52" rx="10" fill="var(--surface)" stroke="var(--line)" stroke-width="1.5"/>
+          <text x="319" y="118" text-anchor="middle" fill="var(--ink)" font-size="12" font-weight="650">Маршрут по ОС</text>
+          <text x="319" y="135" text-anchor="middle" fill="var(--muted)" font-size="10.5">via_vpn = GetBestInterfaceEx</text>
+
+          <path d="M406 122 L454 122" fill="none" stroke="var(--muted)" stroke-width="1.6" stroke-dasharray="5 3" marker-end="url(#arM)"/>
+          <rect x="458" y="96" width="170" height="52" rx="10" fill="var(--surface)" stroke="var(--line)" stroke-width="1.5"/>
+          <text x="543" y="118" text-anchor="middle" fill="var(--ink)" font-size="12" font-weight="650">Мир (11 AI) + GitLab</text>
+          <text x="543" y="135" text-anchor="middle" fill="var(--muted)" font-size="10.5">ChatGPT · Claude · Gemini…</text>
+
+          <!-- Ветка 3: Физический интерфейс мимо VPN -->
+          <path d="M148 142 C190 142 190 198 228 198" fill="none" stroke="var(--s3)" stroke-width="2.2" marker-end="url(#arG)"/>
+          <rect x="232" y="166" width="174" height="64" rx="10" fill="var(--surface)" stroke="var(--s3)" stroke-width="1.6"/>
+          <text x="319" y="189" text-anchor="middle" fill="var(--ink)" font-size="12.5" font-weight="650">Физический адаптер</text>
+          <text x="319" y="206" text-anchor="middle" fill="var(--muted)" font-size="10.5">Wi‑Fi / Ethernet (шлюз физ.)</text>
+          <text x="319" y="220" text-anchor="middle" fill="var(--s3)" font-size="10" font-weight="600">setsockopt(IP_UNICAST_IF)</text>
+
+          <path d="M406 198 L454 198" fill="none" stroke="var(--s3)" stroke-width="2.2" marker-end="url(#arG)"/>
+          <rect x="458" y="166" width="170" height="64" rx="10" fill="var(--surface)" stroke="var(--line)" stroke-width="1.5"/>
+          <text x="543" y="188" text-anchor="middle" fill="var(--ink)" font-size="12" font-weight="650">Прямой интернет</text>
+          <text x="543" y="205" text-anchor="middle" fill="var(--muted)" font-size="10.5">1.1.1.1 (пинг + звонок 8×)</text>
+          <text x="543" y="220" text-anchor="middle" fill="var(--muted)" font-size="10.5">Cloudflare DL/UL · Geo без VPN</text>
+        </svg>
+      </div>
+      <div class="arch-legend">
+        <div class="arch-leg-item">
+          <b><span class="arch-dot" style="background:var(--s3)"></span>Прямой физический канал</b>
+          <p>Даже при full-tunnel VPN (Happ) сокет с <code>IP_UNICAST_IF</code> и привязкой к IP физического адаптера уходит прямо в Wi‑Fi/кабель. Так мы честно измеряем потолок канала, реальную задержку интернета, геолокацию до VPN и качество звонков.</p>
+        </div>
+        <div class="arch-leg-item">
+          <b><span class="arch-dot" style="background:var(--s1)"></span>Замер через VPN и fake-ip</b>
+          <p>У Happ DNS возвращает <code>198.18.x.x</code> / <code>1.2.3.4</code> (fake-ip): локальный TCP connect завершается за ~1 мс. Для таких целей метрика задержки берётся не по TCP, а по <code>server_ms</code> (keep-alive HTTP) или <code>ttfb_ms</code>.</p>
+        </div>
+        <div class="arch-leg-item">
+          <b><span class="arch-dot" style="background:var(--accent)"></span>Защита пароля AD на HTTP SVN</b>
+          <p>SVN работает по <code>http://</code>. Приложение отправляет пароль AD только если маршрут к IP SVN идёт через VPN <b>или</b> подтверждён валидным TLS-хэндшейком к корпоративным Jira/Confluence на приватном IP офиса (ADR 0019 + 0021).</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3. Матрица технологий и интервалов -->
+  <section class="arch-card">
+    <h2>3. Технологии, протоколы и расписание опросов</h2>
+    <p class="arch-sub">Каждый опрос использует минимальный трафик и случайный личный сдвиг (<code>slot</code>), чтобы сотни сотрудников не били в серверы одновременно.</p>
+    <div class="arch-tbl-wrap">
+      <table class="arch-tbl">
+        <thead>
+          <tr><th>Подсистема</th><th>Протокол / API / Технология</th><th>Трафик и маршрут</th><th>Интервал</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Офис: Confluence / Jira</td>
+            <td><code>ureq</code> HTTPS + Windows <code>PlatformVerifier</code>, Basic AD / PAT, повторный keep-alive GET для чистого <code>server_ms</code></td>
+            <td>~1 КБ, через VPN или Office LAN</td>
+            <td>15 мин (зелёный) / 10 мин (тревога)</td>
+          </tr>
+          <tr>
+            <td>Офис: SVN</td>
+            <td>HTTP <code>Range</code> (512 КБ лёгкая / 2 МБ полная) + <code>PROPFIND Depth: 0</code> (как <code>svn info</code>, скорость мелких операций <code>оп/с</code>)</td>
+            <td>0,5–2 МБ, только VPN или проверенный офис; откл. на лимитной сети</td>
+            <td>Лёгкая каждый цикл, полная раз в 30 мин</td>
+          </tr>
+          <tr>
+            <td>Мир (11 AI-сервисов)</td>
+            <td>HTTPS GET (до 10 с, без кредов AD), единая проверка <code>world_is_ok()</code> (Cloudflare 403 challenge = ок)</td>
+            <td>Заголовки/страница, маршрут ОС (фиксируем <code>via_vpn</code>)</td>
+            <td>Каждый цикл (все 11 в фоне)</td>
+          </tr>
+          <tr>
+            <td>Интернет (DL / UL)</td>
+            <td>TCP <code>1.1.1.1:443</code> + HTTPS <code>speed.cloudflare.com/__down</code> (4 МБ) и <code>/__up</code> через <code>IP_UNICAST_IF</code></td>
+            <td>Строго физический интерфейс мимо VPN</td>
+            <td>Пинг каждый цикл; скорость раз в 60 мин или при падении SVN</td>
+          </tr>
+          <tr>
+            <td>Качество звонка</td>
+            <td>8× TCP connect к <code>1.1.1.1:443</code> (пауза 120 мс) через физ. интерфейс → медиана соседних разностей + потери + <code>samples_ms</code></td>
+            <td>Только SYN/ACK (~0 КБ), мимо VPN</td>
+            <td>Каждый цикл (при наличии интернета)</td>
+          </tr>
+          <tr>
+            <td>Лёгкий пинг и микроджобы</td>
+            <td>TCP/HEAD без скачивания, сторож упавших целей (<code>jobs.rs</code>) — при восстановлении сразу триггерит полную проверку</td>
+            <td>Минимум байт</td>
+            <td>120 с (если не зелёный) / 60 с (сторож цели)</td>
+          </tr>
+          <tr>
+            <td>Сеть, VPN и процессы</td>
+            <td>WinAPI <code>GetBestInterfaceEx</code>, <code>GetAdaptersAddresses</code>, <code>WlanApi</code>, <code>CreateToolhelp32Snapshot</code>, <code>NetworkInformation</code></td>
+            <td>Локально, без сети и без UAC</td>
+            <td>Каждый цикл + кэш 15 с для UI</td>
+          </tr>
+          <tr>
+            <td>Защита ПК (Security)</td>
+            <td>WSC / Defender, реестр CFA/UAC, BitLocker, профили Firewall, Windows Update (read-only)</td>
+            <td>Локально, отдельный фоновый поток</td>
+            <td>Через 5 мин после старта и раз в 6 ч</td>
+          </tr>
+          <tr>
+            <td>Админ-права (AD LDAP)</td>
+            <td>Свой чистый <code>LDAPv3</code>-клиент (BER, Simple Bind AD + <code>LDAP_MATCHING_RULE_IN_CHAIN</code> по <code>AG_vpn-monitor-admins</code>)</td>
+            <td><code>ldap://172.20.8.19:389</code> (внутри VPN/офиса)</td>
+            <td>Через 2 мин после старта, раз в 24 ч, или явно из MCP</td>
+          </tr>
+          <tr>
+            <td>Локальный сервер и MCP</td>
+            <td><code>tiny_http</code> (поток на запрос, лимит 32), <code>domini-vpn.localhost:5151</code>, Streamable HTTP <code>POST /mcp</code> (JSON-RPC 2.0)</td>
+            <td>Только <code>127.0.0.1</code>, защита <code>Host</code> + <code>X-Domini-VPN-Monitor</code> + <code>X-Domini-Token</code></td>
+            <td>Постоянно (UI WebView2 выгружается через 30 с простоя)</td>
+          </tr>
+          <tr>
+            <td>Обновления, анонсы, Sentry</td>
+            <td>GitHub Releases (<code>latest.version</code>, <code>announce.json</code>), Jira Service Desk REST API (единый <code>bundle.zip</code>), Sentry Envelope v7</td>
+            <td>HTTPS, очистка секретов перед отправкой</td>
+            <td>Обновления раз в 15 мин; тикеты Jira раз в 15 мин</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- 4. Потоки и границы безопасности -->
+  <div class="arch-grid2">
+    <section class="arch-card" style="margin-top:0">
+      <h3>Потоки процесса (без блокировки UI)</h3>
+      <div class="arch-box">
+        <ul>
+          <li><b>Главный поток (UI/Tray):</b> <code>tao</code> + <code>tray-icon</code>, ленивое создание <code>WebView2</code> по клику и выгрузка через 30 с после скрытия (~19 МБ RAM в фоне).</li>
+          <li><b>Фоновый цикл мониторинга:</b> расписание проверок, ретраи, микроджобы, уведомления, LDAP-проверка прав админа.</li>
+          <li><b>HTTP-сервер (<code>api.rs</code>):</b> каждый запрос в своём потоке (до 32 одновременно) — долгая диагностика или Jira не вешают меню и <code>/api/state</code>.</li>
+          <li><b>Отдельные воркеры:</b> проверка обновлений, опрос статусов заявок Jira, сбор защиты ПК, отправка событий Sentry.</li>
+        </ul>
+      </div>
+    </section>
+    <section class="arch-card" style="margin-top:0">
+      <h3>Где что хранится и границы безопасности</h3>
+      <div class="arch-box">
+        <ul>
+          <li><b>Windows Credential Manager:</b> пароль AD и PAT (<code>DominiVPNMonitor/*</code>) — никогда не пишутся в JSON, логи, пакеты и Sentry.</li>
+          <li><b><code>%LOCALAPPDATA%\DominiVPNMonitor</code>:</b> <code>user.json</code> (предпочтения), <code>metrics_{1,7,30}d.json</code>, <code>jira-tickets.json</code>, <code>vpn-monitor.log</code> — сохраняются при удалении с флагом <code>uninstalled</code>.</li>
+          <li><b>Только в памяти (RAM):</b> сессионный <code>X-Domini-Token</code>, статус <code>is_admin</code> (из LDAP) и загруженные в <code>#admin</code> пакеты диагностики.</li>
+          <li><b>Защита локального API:</b> строгая проверка <code>Host</code>, <code>Origin</code>, <code>X-Domini-VPN-Monitor: 1</code>, <code>X-Domini-Token</code>, CSP без CDN и <code>Cache-Control: no-store</code>.</li>
+        </ul>
+      </div>
+    </section>
+  </div>
 </main>
-
-<!-- ======================= ОКНА «ПОД КАПОТОМ» ======================= -->
-<dialog id="dlg" aria-labelledby="dlgTitle">
-  <div class="dlg-head"><h3 id="dlgTitle"></h3><button class="ib" id="dlgClose" type="button" aria-label="Закрыть"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
-  <div class="dlg-body" id="dlgBody"></div>
-</dialog>
-
-<template id="t-tray" data-title="Иконка в трее">
-  <ul>
-    <li>Собачка Domini слева снизу, плашка статуса справа сверху: оценка числом, «!» — VPN выключен, синяя точка — идёт проверка.</li>
-    <li>Подсказка при наведении — несколько строк: вывод, цифры звеньев, время проверки. Windows режет её до 127 символов.</li>
-    <li>Уведомления Windows — по правилам: только смена состояния, которое держится; одно и то же — не чаще раза в 30 минут.</li>
-    <li>Одна копия на пользователя: новая просит старую закрыться.</li>
-  </ul>
-  <p class="adr">Код: <code>icon.rs</code>, <code>notify.rs</code>, <code>win.rs</code></p>
-</template>
-<template id="t-flyout" data-title="Меню у иконки">
-  <ul>
-    <li>Своё окно на WebView2 вместо системного списка — открывается левым и правым кликом, как панель Wi‑Fi, и прячется, когда теряет фокус.</li>
-    <li>Шапка: город, версия (клик — проверить обновления), время проверки (клик — проверить сейчас), вид меню, тема.</li>
-    <li>Три вида: маршрут, приборная панель, лента. Ниже — советы, учётная запись и кнопки.</li>
-    <li>Страница встроена в exe и отдаётся локальным API с <code>no-store</code> — новая версия видна сразу.</li>
-  </ul>
-  <p class="adr">Решение: <a href="adr/0010-tray-menu-webview2.md">ADR 0010</a>. Код: <code>flyout.rs</code>, <code>app/web/flyout.html</code></p>
-</template>
-<template id="t-window" data-title="Окно в браузере">
-  <ul>
-    <li>Адрес <code>http://127.0.0.1:5151</code>; если порт занят — следующий, до 5160. Слушает только этот компьютер.</li>
-    <li>Вкладки: <b>Сейчас</b> (вывод, каналы, сервисы), <b>История</b> (сутки и неделя, итог недели), <b>Настройки</b> (вход AD,
-      диагностика, лог, запрос в поддержку), <b>AI-агент</b>, <b>Что нового</b> (клик по версии).</li>
-    <li>Тема окна своя, отдельно от меню.</li>
-    <li>Работает без сети: всё встроено, ничего не грузится из интернета — окно нужно именно когда сеть лежит.</li>
-  </ul>
-  <p class="adr">Решение: <a href="adr/0005-window-in-browser.md">ADR 0005</a>. Код: <code>api.rs</code>, <code>app/web/index.html</code></p>
-</template>
-<template id="t-agent" data-title="AI-агент (MCP)">
-  <ul>
-    <li><code>POST /mcp</code> на том же порту — MCP поверх HTTP, JSON-RPC 2.0. Подключение: <code>claude mcp add --transport http vpn-monitor http://127.0.0.1:5151/mcp</code>.</li>
-    <li>Инструменты: <code>vpn_status</code>, <code>vpn_history</code>, <code>vpn_check</code>, <code>vpn_report</code>, <code>vpn_diagnostics</code>; ресурсы <code>vpn://status</code>, <code>vpn://report.html</code>.</li>
-    <li>Запросы со сторонних сайтов не принимаются: <code>Origin</code> — только локальный. Паролей и токенов в ответах нет.</li>
-  </ul>
-  <p class="adr">Решение: <a href="adr/0012-local-mcp-server.md">ADR 0012</a>. Код: <code>mcp.rs</code></p>
-</template>
-<template id="t-core" data-title="Приложение на ноутбуке">
-  <p>Один exe на Rust. Внутри несколько потоков вокруг общего состояния:</p>
-  <ul>
-    <li><b>Проверка</b> — цикл раз в 1–3 минуты: пробы → маршрут → причина → оценка → запись. Первая — через 2 секунды после запуска.</li>
-    <li><b>Трей</b> — иконка, подсказка, уведомления, меню.</li>
-    <li><b>Локальный API</b> — окно, меню и AI-агент читают одно и то же состояние. Меняющие запросы — <code>POST</code> с заголовком
-      <code>X-Domini-VPN-Monitor: 1</code>, чужой <code>Host</code> не принимается.</li>
-    <li><b>Фон</b> — обновление, удалённые настройки, город.</li>
-  </ul>
-  <div class="tbl"><table>
-    <tr><th>Адрес</th><th>Что</th></tr>
-    <tr><td><code>GET /api/state</code></td><td>всё состояние: вывод, звенья, сервисы, пороги</td></tr>
-    <tr><td><code>GET /api/history</code></td><td>история за час, сутки, неделю</td></tr>
-    <tr><td><code>GET /api/summary</code></td><td>сводка для поддержки текстом</td></tr>
-    <tr><td><code>POST /api/check</code></td><td>проверить сейчас</td></tr>
-    <tr><td><code>GET /api/help</code></td><td>все адреса с примерами</td></tr>
-  </table></div>
-  <p class="adr">Код: <code>app.rs</code>, <code>monitor.rs</code>, <code>route.rs</code>, <code>api.rs</code></p>
-</template>
-<template id="t-inet" data-title="Интернет">
-  <ul>
-    <li>Задержка — TCP до <code>1.1.1.1:443</code> и <code>8.8.8.8:443</code>, каждая проверка.</li>
-    <li>Скорость — скачивание <code>proof.ovh.net/files/10Mb.dat</code> до 8 секунд, раз в 15 минут.</li>
-    <li>Норма: скорость ≥ 8 Мбит/с, задержка ≤ 1000 мс. Плохо: &lt; 2 Мбит/с или &gt; 3000 мс.</li>
-    <li>Интернет плохой — вывод «Медленный интернет — VPN в порядке», а VPN и офис ниже помечаются «из‑за интернета».</li>
-    <li>Wi‑Fi со входом (отель, кафе) распознаётся отдельно: совет — открыть браузер и войти.</li>
-  </ul>
-</template>
-<template id="t-vpn" data-title="VPN">
-  <ul>
-    <li>Клиент — по адаптеру и процессу; профиль — только название из конфигов клиента.</li>
-    <li>Задержка до офиса через туннель: норма ≤ 300 мс, плохо &gt; 700 мс. Отдельный статус «задержка VPN» — только по задержке.</li>
-    <li>VPN режет скорость, если SVN медленный при нормальном интернете: «SVN качает медленно — режет VPN».</li>
-    <li>Подставной адрес DNS (клиент VPN отдаёт <code>1.2.3.4</code>) — туннель не пропускает трафик; совет — переподключить профиль.</li>
-  </ul>
-  <p class="adr">Код: <code>vpn.rs</code>, <code>route.rs</code></p>
-</template>
-<template id="t-office" data-title="Офис">
-  <div class="tbl"><table>
-    <tr><th>Сервис</th><th>Проба</th><th>Вход</th></tr>
-    <tr><td>Confluence</td><td>лёгкая: страница</td><td>AD</td></tr>
-    <tr><td>Jira</td><td>лёгкая: <code>/rest/api/2/myself</code></td><td>AD</td></tr>
-    <tr><td>SVN</td><td>скорость: файл + <code>svn info</code></td><td>AD</td></tr>
-    <tr><td>GitLab</td><td>скорость: файл через API</td><td>токен только на чтение</td></tr>
-  </table></div>
-  <ul>
-    <li>401 — «Пароль AD не подошёл — войдите заново»; в «Настройках» видно, какой сервис принял вход, какой нет.</li>
-    <li>Один сервис не отвечает, остальные работают — причина в сервисе, не в VPN: «Jira не отвечает — остальное работает».</li>
-  </ul>
-</template>
-<template id="t-world" data-title="Мир">
-  <ul>
-    <li>ChatGPT, Claude, Luma: открывается ли и каким путём — через VPN или напрямую.</li>
-    <li>HTTP 403 напрямую — «закрыт для вашей страны»; совет — включить в клиенте VPN весь трафик через туннель.</li>
-    <li>В офисе VPN тоже нужен — для доступа в мир; офисные сервисы изнутри работают без него.</li>
-  </ul>
-</template>
-<template id="t-releases" data-title="GitHub Releases">
-  <ul>
-    <li>Релиз «Domini VPN Monitor vX.Y.Z»: <code>domini-vpn-monitor.exe</code> (бета — <code>-beta.exe</code>), <code>settings.json</code>, <code>sha256</code> и
-      <code>vpn-monitor.exe</code> для копий до 0.5.4.</li>
-    <li>Релиз <code>latest</code> хранит <code>latest.version</code> и <code>office.json</code>; релиз <code>beta</code> — версию для бета-канала.</li>
-    <li>Публикует CI, когда в <code>main</code> приходит новая версия; опубликованный релиз не перезаписывается. Откат — workflow <code>promote</code>.</li>
-    <li>Версии: <code>0.7.1</code> — стабильная (оба канала), <code>0.7.1-beta.1</code> — только бета.</li>
-  </ul>
-  <p class="adr">Решения: <a href="adr/0004-delivery-github-releases.md">ADR 0004</a>, <a href="adr/0008-semver-channels.md">0008</a>, <a href="adr/0011-remote-settings-office-json.md">0011</a></p>
-</template>
-<template id="t-secrets" data-title="Учётная запись AD">
-  <ul>
-    <li>Сотрудник входит логином и паролем AD в «Настройках». Приложение проверяет их на Jira, Confluence и SVN и только при успехе сохраняет.</li>
-    <li>Хранилище — Диспетчер учётных данных Windows (шифрование DPAPI, привязка к пользователю Windows).</li>
-    <li>Токен GitLab — только на чтение, выдаётся по тому же входу.</li>
-    <li>Пароли и токены не попадают ни в файлы, ни в лог, ни в сводку, ни в ответы агенту.</li>
-  </ul>
-  <p class="adr">Решение: <a href="adr/0006-ad-login-credential-manager.md">ADR 0006</a>. Код: <code>login.rs</code>, <code>creds.rs</code></p>
-</template>
-
 <script>
-// Тема: как в системе → светлая → тёмная; выбор помнит браузер
-const THEMES = [["", "как в системе", "M12 3a9 9 0 1 0 0 18zM12 3a9 9 0 0 1 0 18"], ["light", "светлая", "M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10zM12 1v2M12 21v2M4.2 4.2l1.4 1.4M18.4 18.4l1.4 1.4M1 12h2M21 12h2M4.2 19.8l1.4-1.4M18.4 5.6l1.4-1.4"], ["dark", "тёмная", "M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"]];
-const NS = "http://www.w3.org/2000/svg", root = document.documentElement, tb = document.getElementById("themeBtn");
-let theme = ""; try { theme = localStorage.getItem("arch-theme") || ""; } catch {}
-function applyTheme() { if (theme) root.setAttribute("data-theme", theme); else root.removeAttribute("data-theme");
-  const i = Math.max(0, THEMES.findIndex(([k]) => k === theme)); tb.title = `Тема: ${THEMES[i][1]}`; tb.setAttribute("aria-label", `Тема: ${THEMES[i][1]}`);
-  const s = document.createElementNS(NS, "svg"); s.setAttribute("viewBox", "0 0 24 24"); s.setAttribute("aria-hidden", "true"); const p = document.createElementNS(NS, "path"); p.setAttribute("d", THEMES[i][2]); s.append(p); tb.replaceChildren(s); }
-tb.addEventListener("click", () => { const i = THEMES.findIndex(([k]) => k === theme); theme = THEMES[(i + 1) % THEMES.length][0]; try { localStorage.setItem("arch-theme", theme); } catch {} applyTheme(); });
+"use strict";
+const THEMES = [["", "авто"], ["light", "светлая"], ["dark", "тёмная"]];
+let ti = 0;
+function applyTheme() {
+  const v = THEMES[ti][0];
+  if (v) document.documentElement.setAttribute("data-theme", v);
+  else document.documentElement.removeAttribute("data-theme");
+  document.getElementById("themeBtn").textContent = "Тема: " + THEMES[ti][1];
+}
+document.getElementById("themeBtn").addEventListener("click", () => { ti = (ti + 1) % THEMES.length; applyTheme(); });
+if (location.protocol.startsWith("http")) {
+  document.getElementById("backAdmin").hidden = false;
+  document.getElementById("linkHeur").hidden = false;
+}
+
+const SCENARIOS = [
+  {
+    id: "ok", label: "Дом + Happ (норма)", cls: "good",
+    hl: { 1: "hl-good", 2: "hl-good", 3: "hl-good", 4: "hl-good", 5: "hl-good" },
+    title: "Всё зелёное (оценка ~90) — офис и мир работают",
+    detail: "Фаза 1: офис отвечает через Happ (server_ms ~140 мс при fake-ip), интернет через IP_UNICAST_IF = 100 Мбит/с. Фаза 3: 8× TCP к 1.1.1.1 → джиттер 12 мс, 0% потерь. Фаза 4: доля канала и надбавка в норме → зелёная плитка в трее."
+  },
+  {
+    id: "office_direct", label: "Офис без VPN", cls: "good",
+    hl: { 1: "hl-good", 2: "hl-accent", 3: "hl-good", 4: "hl-good", 5: "hl-good" },
+    title: "Офисная сеть подтверждена по TLS — VPN не требуется",
+    detail: "Фаза 2 (ADR 0021): физ. адаптер в приватной подсети (172.20.x.x), Jira/Confluence проходят валидный TLS напрямую → кэш офисной LAN на 20 мин разрешает HTTP SVN без VPN. Фаза 3: шлюз 172.20.8.1 отсекает ложный iPhone-хотспот."
+  },
+  {
+    id: "office_conflict", label: "Лишний VPN в офисе (ITS-423)", cls: "bad",
+    hl: { 1: "hl-bad", 2: "hl-warn", 3: "hl-warn", 4: "hl-bad", 5: "hl-accent" },
+    title: "Сторонний Wintun-туннель сломал офис → сработало «Что изменилось»",
+    detail: "Фаза 1: все цели рвутся на TLS/EOF через fake-ip. Фаза 3: Wintun без OpenVPN показан честно как «VPN (tun_*)». Фаза 4: what_changed сравнивает с 7-дневной историей («в этой сети работало без VPN») и мягко советует проверить туннель."
+  },
+  {
+    id: "hotspot", label: "Хотспот телефона (POCO)", cls: "warn",
+    hl: { 1: "hl-good", 2: "hl-accent", 3: "hl-warn", 4: "hl-warn", 5: "hl-warn" },
+    title: "Режим без скачивания + устойчивая оценка звонка",
+    detail: "Фаза 3: SSID «POCO» распознан как телефон → скачивание больших файлов отключено (экономия трафика). Звонок (8× TCP к 1.1.1.1) берёт медиану разностей, поэтому одиночный всплеск радиомодуля не вызывает ложного «связь рвётся»."
+  },
+  {
+    id: "vpn_slow", label: "VPN режет скорость SVN", cls: "warn",
+    hl: { 1: "hl-warn", 2: "hl-accent", 3: "hl-good", 4: "hl-warn", 5: "hl-warn" },
+    title: "Интернет 120 Мбит/с (зелёный), SVN 3 Мбит/с → виноват VPN",
+    detail: "Фаза 2: при падении SVN ниже 8 Мбит/с немедленно делается контрольный замер интернета мимо VPN (IP_UNICAST_IF). Фаза 4: интернет в норме, SVN медленный → причина «vpn (speed)», в трее совет переподключить клиент."
+  },
+  {
+    id: "admin_triage", label: "Разбор тикета в #admin + LDAP", cls: "good",
+    hl: { 3: "hl-accent", 5: "hl-accent" },
+    title: "Админ подтверждён через LDAPv3 → пакет открывается в модалке",
+    detail: "Через 2 мин после старта (или по MCP vpn_admin_check) LDAPv3 проверяет AG_vpn-monitor-admins на 172.20.8.19:389. Скилл triage-ticket скачивает vpn-monitor-bundle.zip из Jira и вызывает vpn_inspect_bundle → браузер открывает domini-vpn.localhost:5151/#admin с модалкой."
+  }
+];
+
+const pills = document.getElementById("scPills");
+const trace = document.getElementById("traceBox");
+function pickScenario(id) {
+  const sc = SCENARIOS.find((s) => s.id === id) || SCENARIOS[0];
+  pills.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.id === sc.id)));
+  document.querySelectorAll("#pipe .arch-stage").forEach((el) => {
+    el.classList.remove("hl-good", "hl-warn", "hl-bad", "hl-accent");
+    const c = sc.hl[el.dataset.st];
+    if (c) el.classList.add(c);
+  });
+  trace.className = "arch-trace " + sc.cls;
+  const b = document.createElement("b"); b.textContent = sc.title;
+  const sm = document.createElement("small"); sm.textContent = sc.detail;
+  trace.replaceChildren(b, sm);
+}
+for (const sc of SCENARIOS) {
+  const b = document.createElement("button");
+  b.type = "button"; b.className = "arch-pill"; b.dataset.id = sc.id; b.textContent = sc.label;
+  b.addEventListener("click", () => pickScenario(sc.id));
+  pills.append(b);
+}
+pickScenario("ok");
 applyTheme();
-
-// Окна «под капотом»
-const dlg = document.getElementById("dlg");
-document.querySelectorAll("[data-open]").forEach((b) => b.addEventListener("click", () => {
-  const t = document.getElementById("t-" + b.dataset.open); if (!t) return;
-  document.getElementById("dlgTitle").textContent = t.dataset.title; document.getElementById("dlgBody").replaceChildren(t.content.cloneNode(true));
-  dlg.showModal(); }));
-document.getElementById("dlgClose").addEventListener("click", () => dlg.close());
-dlg.addEventListener("click", (e) => { if (e.target === dlg) dlg.close(); });
-
-// Пример: ситуация → статусы звеньев и вывод (тексты — как в приложении, route.rs)
-const CASES = {
-  ok:       { st: { inet: ["good", "8,4 Мбит/с · 60 мс"], vpn: ["good", "205 мс"], office: ["good", "SVN 12,6 Мбит/с"], world: ["good", "через VPN"] }, score: 92, c: "good", head: "Можно работать", why: "Все звенья в норме." },
-  inet:     { st: { inet: ["bad", "1,4 Мбит/с"], vpn: ["warn", "из‑за интернета"], office: ["warn", "из‑за интернета"], world: ["warn", "из‑за интернета"] }, score: 31, c: "bad", head: "Медленный интернет — VPN в порядке", why: "Первое звено не в норме — интернет; ниже всё хуже из‑за него." },
-  vpnspeed: { st: { inet: ["good", "15 Мбит/с"], vpn: ["bad", "режет скорость"], office: ["warn", "SVN 1,9 · из‑за VPN"], world: ["good", "через VPN"] }, score: 47, c: "warn", head: "SVN качает медленно — режет VPN", why: "Интернет 15 Мбит/с, а SVN 1,9 — теряется в туннеле. Совет: переподключить, затем другой сервер." },
-  vpnoff:   { st: { inet: ["good", "15 Мбит/с"], vpn: ["bad", "выключен"], office: ["bad", "недоступен"], world: ["warn", "напрямую"] }, score: 1, c: "bad", head: "VPN выключен — включите Happ", why: "Адаптера VPN нет; на иконке «!»." },
-  auth:     { st: { inet: ["good", "15 Мбит/с"], vpn: ["good", "210 мс"], office: ["bad", "401 · вход AD"], world: ["good", "через VPN"] }, score: 40, c: "bad", head: "Пароль AD не подошёл — войдите заново", why: "Сеть в порядке, сервисы отвечают 401. Вход — во вкладке «Настройки»." },
-  jira:     { st: { inet: ["good", "15 Мбит/с"], vpn: ["good", "205 мс"], office: ["warn", "Jira молчит"], world: ["good", "через VPN"] }, score: 68, c: "warn", head: "Jira не отвечает — остальное работает", why: "Confluence и SVN в порядке — причина в сервисе, не в VPN." },
-};
-const vScore = document.getElementById("vScore");
-function show(k) { const c = CASES[k];
-  document.querySelectorAll("#route [data-link]").forEach((n) => { const [st, txt] = c.st[n.dataset.link]; n.dataset.st = st; n.querySelector(".st").textContent = txt; });
-  vScore.textContent = c.score; vScore.className = "score " + c.c;
-  document.getElementById("vHead").textContent = c.head; document.getElementById("vWhy").textContent = c.why;
-  document.querySelectorAll(".chip").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.case === k))); }
-document.querySelectorAll(".chip").forEach((b) => b.addEventListener("click", () => show(b.dataset.case)));
-show("ok");
 </script>
 </body>
 </html>

@@ -30,6 +30,7 @@ jobs:
       GH_REPO: ${{ github.repository }}
       VERSION: ${{ inputs.version }}
     steps:
+      - uses: actions/checkout@v5
       - name: Проверить версию и релиз
         run: |
           v="${VERSION#v}"
@@ -47,3 +48,15 @@ jobs:
           # стабильный канал: «Latest» на стартовой странице — у этой версии (ADR 0018)
           if [ "$CHANNEL" = "latest" ]; then gh release edit "v$(cat latest.version)" --latest; fi
           echo "$CHANNEL = $(cat latest.version)"
+      - name: Обновить канал ${{ inputs.channel }} в зеркале GitLab
+        env:
+          CHANNEL: ${{ inputs.channel }}
+          GITLAB_RELEASE_TOKEN: ${{ secrets.GITLAB_RELEASE_TOKEN }}
+          GITLAB_RELEASE_REPO_URL: ${{ vars.GITLAB_RELEASE_REPO_URL || 'https://gitlab.dominigames.com/vpn-monitor-public/releases' }}
+          GITLAB_RELEASE_RENEW_TOKEN_URL: ${{ vars.GITLAB_RELEASE_RENEW_TOKEN_URL || 'https://gitlab.dominigames.com/admin/users/vpn-monitor/impersonation_tokens' }}
+        run: |
+          if [ -z "$GITLAB_RELEASE_TOKEN" ]; then
+            echo "::warning::GITLAB_RELEASE_TOKEN не задан — канал $CHANNEL обновлён только на GitHub."
+            exit 0
+          fi
+          python scripts/gitlab_release.py promote --version "$(cat latest.version)" --channel "$CHANNEL"

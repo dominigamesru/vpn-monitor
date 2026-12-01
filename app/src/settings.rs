@@ -43,6 +43,19 @@ pub struct Settings {
     /// Аварийный режим (через `office.json`): отключить скачивание больших файлов у всех клиентов при инциденте.
     #[serde(default)]
     pub disable_downloads: bool,
+    /// 0.14.0 (ADR 0022): адрес корпоративного AD LDAP для проверки прав администратора (`#admin`).
+    #[serde(default = "d_admin_ldap_url")]
+    pub admin_ldap_url: String,
+    /// 0.14.0 (ADR 0022): DN группы AD, дающей доступ к `#admin` и разбору тикетов.
+    #[serde(default = "d_admin_group_dn")]
+    pub admin_group_dn: String,
+    /// 0.14.0: контрольный файл внутри VPN (например, вложение 1–2 МБ в Confluence) для различения
+    /// «тупит сервер SVN» vs «VPN режет скорость». Если не задан — используется статика Confluence/Jira.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vpn_speed_url: Option<String>,
+    /// 0.14.0: ссылка на паспорт приложения в Confluence (показывается в Настройках и «Что нового»).
+    #[serde(default = "d_passport_url")]
+    pub passport_url: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -113,6 +126,15 @@ pub struct Thresholds {
 
 fn d_light_ping() -> u64 {
     120
+}
+fn d_admin_ldap_url() -> String {
+    "ldap://172.20.8.19:389".into()
+}
+fn d_admin_group_dn() -> String {
+    "CN=AG_vpn-monitor-admins,OU=Groups,DC=corp,DC=dominigames,DC=com".into()
+}
+fn d_passport_url() -> String {
+    "https://confluence.corp.dominigames.com/spaces/IT/pages/46499140/IT+%D0%A2%D1%80%D0%B5%D0%B9+%D0%BF%D1%80%D0%B8%D0%BB%D0%BE%D0%B6%D0%B5%D0%BD%D0%B8%D0%B5+Domini+VPN+Monitor".into()
 }
 fn d_support_url() -> String {
     "https://jira.corp.dominigames.com/servicedesk/customer/portal/1/create/23".into()
@@ -263,6 +285,9 @@ pub struct Target {
     /// `false` — цель на паузе: не проверяется (v0.4; старые версии поле не читают и проверяют).
     #[serde(default = "d_true")]
     pub enabled: bool,
+    /// 0.14.0: имена локальных процессов (`.exe`), по которым приложение отмечает запущенный клиент нейросети.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub processes: Vec<String>,
 }
 
 impl Target {

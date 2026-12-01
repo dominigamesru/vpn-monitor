@@ -37,6 +37,16 @@ pub enum Cmd {
     CheckTargets(Vec<String>),
 }
 
+/// Статус проверки членства пользователя AD в группе администраторов (`AG_vpn-monitor-admins`) через LDAP.
+/// Хранится только в памяти процесса (не в `user.json`, ADR 0022).
+#[derive(Debug, Clone, Default, serde::Serialize)]
+pub struct AdminStatus {
+    pub is_admin: bool,
+    pub checked_at_ms: Option<i64>,
+    pub login: Option<String>,
+    pub error: Option<String>,
+}
+
 /// Состояние, общее для трея, проверок, обновления и API.
 pub struct Shared {
     pub settings: Settings,
@@ -83,6 +93,12 @@ pub struct Shared {
     pub security_checking: bool,
     /// 0.13.0: быстрая диагностика «что изменилось» (работало → перестало) по локальной истории.
     pub what_changed: Option<vpn_monitor::advice::ChangeDiff>,
+    /// 0.14.0: сколько минут подряд длится текущая не-зелёная просадка (для порога 30 мин перед советом звать поддержку).
+    pub degraded_for_min: u64,
+    /// 0.14.0: статус прав администратора (только в памяти, проверяется через LDAP).
+    pub admin: AdminStatus,
+    /// 0.14.0: разобранные пакеты диагностики в текущей сессии `#admin` (только в памяти, до 20 штук).
+    pub admin_bundles: Vec<vpn_monitor::bundle::ParsedBundle>,
 }
 
 pub type SharedRef = Arc<Mutex<Shared>>;
@@ -296,6 +312,9 @@ pub fn run(replace: bool, first_run: bool) {
         security: None,
         security_checking: false,
         what_changed: None,
+        degraded_for_min: 0,
+        admin: AdminStatus::default(),
+        admin_bundles: Vec::new(),
     }));
 
     let (cmd_tx, cmd_rx) = mpsc::channel::<Cmd>();
@@ -331,7 +350,12 @@ pub fn run(replace: bool, first_run: bool) {
         shared.clone(),
     );
     spawn_security(shared.clone());
+    spawn_admin_check(shared.clone());
     let api_url = lock(&shared).api_url.clone();
+    // Для WebView2 всегда используем 127.0.0.1 (надежнее без DNS); браузер пользователя открывает красивый domini-vpn.localhost
+    let flyout_url = api_url
+        .as_ref()
+        .map(|u| format!("{}flyout", u.replace("domini-vpn.localhost", "127.0.0.1")));
 
     const FLYOUT_IDLE_UNLOAD: Duration = Duration::from_secs(30);
     let ci_show_flyout = std::env::var_os("VPN_MONITOR_SHOW_FLYOUT").is_some();
@@ -347,14 +371,14 @@ pub fn run(replace: bool, first_run: bool) {
     let mut fly_last_err = String::new();
     event_loop.run(move |event, target, flow| {
         if flyout.is_none()
-            && let (Some(u), Some(url), Some(at)) = (ui.as_ref(), api_url.as_ref(), fly_retry)
+            && let (Some(u), Some(url), Some(at)) = (ui.as_ref(), flyout_url.as_ref(), fly_retry)
             && at.elapsed() >= Duration::from_secs(10)
             && fly_tries < 60
         {
             fly_tries += 1;
             match crate::flyout::Flyout::new(
                 target,
-                &format!("{url}flyout"),
+                url,
                 dir.join("WebView2"),
                 fly_proxy.clone(),
                 UserEvent::FlyoutIpc,
@@ -393,11 +417,11 @@ pub fn run(replace: bool, first_run: bool) {
                         // 0.13.0: в обычном режиме не держим 6 процессов WebView2 (~115 МБ) в памяти со старта —
                         // поднимаем меню лениво по клику и выгружаем через 30 с после закрытия.
                         // Для мастера первого запуска и CI (VPN_MONITOR_SHOW_FLYOUT) создаём сразу.
-                        if let Some(url) = &api_url {
+                        if let Some(url) = &flyout_url {
                             if wizard_initial || ci_show_flyout {
                                 match crate::flyout::Flyout::new(
                                     target,
-                                    &format!("{url}flyout"),
+                                    url,
                                     dir.join("WebView2"),
                                     fly_proxy.clone(),
                                     UserEvent::FlyoutIpc,
@@ -452,11 +476,11 @@ pub fn run(replace: bool, first_run: bool) {
                         if let Some(f) = flyout.as_mut() {
                             pending_click_rect = None;
                             f.toggle(rect);
-                        } else if let Some(url) = &api_url {
+                        } else if let Some(url) = &flyout_url {
                             info!("flyout", "клик по иконке — поднимаю WebView2");
                             match crate::flyout::Flyout::new(
                                 target,
-                                &format!("{url}flyout"),
+                                url,
                                 dir.join("WebView2"),
                                 fly_proxy.clone(),
                                 UserEvent::FlyoutIpc,
@@ -469,7 +493,9 @@ pub fn run(replace: bool, first_run: bool) {
                                     warn!("tray", "меню на WebView2 не создано по клику ({e}) — переключаюсь на системное меню");
                                     flyout_supported = false;
                                     u.tray.set_show_menu_on_right_click(true);
-                                    win::open_url(url);
+                                    if let Some(browser_url) = &api_url {
+                                        win::open_url(browser_url);
+                                    }
                                 }
                             }
                         }
@@ -880,6 +906,15 @@ fn spawn_checker(
                 let now_vpn_lbl = snap.client.as_ref().map(|c| c.full_label(false));
                 let now_net_name = snap.net.as_ref().map_or("", |n| n.name.as_str());
                 let fake_broken = snap.targets.iter().any(|t| t.fake_ip && !t.ok);
+                let now_degraded = snap.verdict.color != vpn_monitor::score::Color::Green
+                    && !matches!(
+                        snap.verdict.badge,
+                        vpn_monitor::score::Badge::NoInternet
+                            | vpn_monitor::score::Badge::Captive
+                            | vpn_monitor::score::Badge::Unknown
+                    );
+                sh.degraded_for_min =
+                    vpn_monitor::advice::degraded_minutes(&week_recs, now_ms, now_degraded);
                 sh.what_changed = vpn_monitor::advice::what_changed(
                     &week_recs,
                     now_net_name,
@@ -1017,18 +1052,39 @@ fn spawn_checker(
             // 0.9.10: проверка увидела зелёным то, что сторожилось с уведомлением, — снять и сообщить сразу
             settle_watches(&snap, &shared);
             // уведомления: только о подтверждённой смене состояния и с лимитами (notify.rs)
-            let (prefs, paused, tone, taskbar_anim_on, onboarded) = {
+            let (prefs, paused, tone, taskbar_anim_on, onboarded, visible_world_ids) = {
                 let sh = lock(&shared);
+                let cat_ids: Vec<String> = sh
+                    .settings
+                    .targets
+                    .iter()
+                    .filter(|t| t.enabled && t.role == Role::World && !t.id.starts_with("custom_"))
+                    .map(|t| t.id.clone())
+                    .collect();
+                let running_ai = vpn_monitor::prefs::detect_local_ai_apps_with_targets(
+                    &vpn_monitor::vpn::processes(),
+                    &sh.settings.targets,
+                );
+                let vis = vpn_monitor::prefs::effective_world_visible(
+                    sh.prefs.world_visible.as_deref(),
+                    &running_ai,
+                    &cat_ids,
+                );
                 (
                     sh.prefs.notify.clone(),
                     sh.prefs.paused(vpn_monitor::metrics::now_ms()),
                     sh.prefs.tone.clone(),
                     sh.prefs.taskbar_anim,
                     sh.prefs.onboarded,
+                    vis,
                 )
             };
             if !paused && onboarded {
-                for n in notifier.observe(&observation(&snap), &prefs, std::time::Instant::now()) {
+                for n in notifier.observe(
+                    &observation(&snap, &visible_world_ids),
+                    &prefs,
+                    std::time::Instant::now(),
+                ) {
                     info!("notify", "{}: {}", n.title, n.body);
                     if let Err(e) = win::toast(&n.title, &n.body) {
                         warn!("notify", "{e}");
@@ -1227,7 +1283,7 @@ pub fn spawn_jobs(cmd: mpsc::Sender<Cmd>, shared: SharedRef) {
 }
 
 /// Что видно в проверке — для решения об уведомлениях. Нет интернета, Wi‑Fi со входом, после сна — «неизвестно».
-fn observation(s: &Snapshot) -> vpn_monitor::notify::Observation {
+fn observation(s: &Snapshot, visible_world_ids: &[String]) -> vpn_monitor::notify::Observation {
     use vpn_monitor::probe::Fail;
     let unknown = s.waking
         || matches!(
@@ -1242,7 +1298,11 @@ fn observation(s: &Snapshot) -> vpn_monitor::notify::Observation {
     let world: Vec<&ProbeResult> = s
         .targets
         .iter()
-        .filter(|r| r.role == Some(Role::World))
+        .filter(|r| {
+            r.role == Some(Role::World)
+                && (r.target_id.starts_with("custom_")
+                    || visible_world_ids.iter().any(|id| id == &r.target_id))
+        })
         .collect();
     vpn_monitor::notify::Observation {
         office_up: (!unknown && !light.is_empty()).then(|| light.iter().any(|r| r.reachable)),
@@ -1259,6 +1319,93 @@ fn observation(s: &Snapshot) -> vpn_monitor::notify::Observation {
         slow: s.verdict.color == Color::Yellow,
         client: s.client.as_ref().map(|c| c.name.clone()),
     }
+}
+
+/// Явная (или фоновая) проверка членства пользователя AD в группе администраторов (`AG_vpn-monitor-admins`)
+/// через корпоративный LDAP (`settings.admin_ldap_url`). Результат хранится только в RAM (ADR 0022).
+pub fn run_admin_ldap_check(shared: &SharedRef) -> AdminStatus {
+    let (ldap_url, group_dn) = {
+        let sh = lock(shared);
+        (
+            sh.settings.admin_ldap_url.clone(),
+            sh.settings.admin_group_dn.clone(),
+        )
+    };
+    let now_ms = vpn_monitor::metrics::now_ms();
+    let Some(ad) = vpn_monitor::creds::load_ad() else {
+        let st = AdminStatus {
+            is_admin: false,
+            checked_at_ms: Some(now_ms),
+            login: None,
+            error: Some("войдите с учётной записью AD для проверки прав администратора".into()),
+        };
+        lock(shared).admin = st.clone();
+        return st;
+    };
+    let res = vpn_monitor::ldap::check_group_member(&ldap_url, &group_dn, &ad.login, &ad.password);
+    let st = match res {
+        Ok(member) => {
+            info!(
+                "admin",
+                "LDAP проверка админ-группы для «{}»: {}",
+                ad.login,
+                if member {
+                    "администратор"
+                } else {
+                    "обычный пользователь"
+                }
+            );
+            AdminStatus {
+                is_admin: member,
+                checked_at_ms: Some(now_ms),
+                login: Some(ad.login.clone()),
+                error: None,
+            }
+        }
+        Err(e) => {
+            // При временной недоступности LDAP (например, без VPN) логируем, но не выдаём админ-права
+            info!("admin", "LDAP проверка админ-группы отложена: {e}");
+            let prev_admin = {
+                let sh = lock(shared);
+                // Сохраняем ранее подтверждённый в этой сессии статус того же логина при сетевом сбое
+                sh.admin.is_admin && sh.admin.login.as_deref() == Some(ad.login.as_str())
+            };
+            AdminStatus {
+                is_admin: prev_admin,
+                checked_at_ms: Some(now_ms),
+                login: Some(ad.login.clone()),
+                error: Some(e),
+            }
+        }
+    };
+    lock(shared).admin = st.clone();
+    st
+}
+
+/// Сохраняет разобранный пакет диагностики в память `#admin` (до 20 последних, самый свежий сверху).
+pub fn store_admin_bundle(shared: &SharedRef, b: vpn_monitor::bundle::ParsedBundle) {
+    let mut sh = lock(shared);
+    sh.admin_bundles.retain(|x| x.id != b.id);
+    sh.admin_bundles.insert(0, b);
+    sh.admin_bundles.truncate(20);
+}
+
+/// Фоновая проверка прав администратора (ADR 0022): через 2 минуты после старта, далее раз в сутки.
+fn spawn_admin_check(shared: SharedRef) {
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(120));
+        loop {
+            let st = run_admin_ldap_check(&shared);
+            // Если LDAP был недоступен (например, ещё не был включён VPN при старте) и статус ещё не подтверждён —
+            // повторим через 15 минут; когда проверка прошла успешно — ждём сутки (24 ч).
+            let wait = if st.error.is_some() && !st.is_admin {
+                Duration::from_secs(15 * 60)
+            } else {
+                Duration::from_secs(24 * 3600)
+            };
+            std::thread::sleep(wait);
+        }
+    });
 }
 
 /// Удалённые настройки (v0.7): раз в 5 минут — office.json из релиза `latest`; поменялся — наложить на свои
