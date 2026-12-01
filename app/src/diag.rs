@@ -171,12 +171,17 @@ pub fn run(settings: &Settings, secrets: &Secrets) -> Report {
             }));
         }
         let i = &settings.internet;
+        let inet_url = i
+            .download_urls
+            .first()
+            .map(String::as_str)
+            .unwrap_or(&i.url);
         let adapters = &adapters;
         hs.push(sc.spawn(move || {
             diag_url(
                 "internet",
                 &i.name,
-                &i.url,
+                inet_url,
                 AuthKind::None,
                 secrets,
                 adapters,
@@ -763,15 +768,35 @@ fn diag_url(
                             .unwrap_or("")
                     )
                 };
-            } else if world && (status == 451 || region) {
-                d.hint = "Закрыт для вашей страны — нужен VPN в мир.".into();
+            } else if world {
+                d.hint = match world_res {
+                    Err(why) => {
+                        let mut chars = why.chars();
+                        let cap = match chars.next() {
+                            Some(c) => c.to_uppercase().collect::<String>() + chars.as_str(),
+                            None => why,
+                        };
+                        format!("{cap}.")
+                    }
+                    Ok(()) if region || status == 451 => {
+                        "Закрыт для вашей страны — нужен VPN в мир.".into()
+                    }
+                    Ok(()) => format!("Сервер ответил {status}."),
+                };
             } else {
                 d.hint = match status {
-                    401 | 403 => "Нет доступа: проверьте логин, пароль или токен в secrets.env.".into(),
+                    401 | 403 if auth == AuthKind::None => {
+                        format!("Сервер ответил {status} (доступ ограничен; логин для этого адреса не используется).")
+                    }
+                    401 | 403 => {
+                        "Нет доступа: проверьте логин, пароль или токен в secrets.env.".into()
+                    }
                     404 if auth == AuthKind::Gitlab => {
                         "404: файла нет по адресу или у GITLAB_TOKEN нет прав на проект (GitLab прячет закрытое за 404).".into()
                     }
-                    _ if login_page => "Сервер перенаправил на страницу входа: креды не приняты.".into(),
+                    _ if login_page => {
+                        "Сервер перенаправил на страницу входа: креды не приняты.".into()
+                    }
                     _ => format!("Сервер ответил {status}."),
                 };
             }

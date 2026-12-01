@@ -285,12 +285,19 @@ pub struct Prefs {
     /// Новогодняя микро-анимация над панелью задач (у часов) при заметной смене качества VPN (работает при `tone == "ny"`).
     #[serde(default = "d_true")]
     pub taskbar_anim: bool,
-    /// Показывать иконку щита безопасности ПК перед «Domini VPN» в шапке трея (по умолчанию выключено).
-    #[serde(default)]
+    /// Показывать иконку щита безопасности ПК перед «Domini VPN» в шапке трея (с v0.13.0 — включено по умолчанию).
+    #[serde(default = "d_true")]
     pub security_tray_shield: bool,
     /// Показывать компактный блок «Защита ПК» (1Б) в меню трея (по умолчанию выключено).
     #[serde(default)]
     pub security_tray_block: bool,
+    /// 0.13.0: какие встроенные нейросети («Мир») показывать в трее и на вкладке «Сейчас».
+    /// `None` — авто (текущие по умолчанию ChatGPT/Claude/Luma + любые найденные локально запущенные AI-клиенты).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub world_visible: Option<Vec<String>>,
+    /// 0.13.0: клиент был удалён (история и тикеты сохранены, но при повторной установке обязательно запустить мастер).
+    #[serde(default)]
+    pub uninstalled: bool,
 }
 
 impl Default for Prefs {
@@ -315,10 +322,63 @@ impl Default for Prefs {
             pending_targets: Vec::new(),
             tone: d_tone(),
             taskbar_anim: true,
-            security_tray_shield: false,
+            security_tray_shield: true,
             security_tray_block: false,
+            world_visible: None,
+            uninstalled: false,
         }
     }
+}
+
+/// Нейросети, включённые для показа по умолчанию (когда пользователь не настраивал выбор и локальные клиенты не найдены).
+pub const DEFAULT_WORLD_VISIBLE: &[&str] = &["chatgpt", "claude", "luma"];
+
+/// Десктоп-приложения и CLI топовых нейросетей: `(target_id, имена exe без учёта регистра)`.
+pub const LOCAL_AI_PROCESSES: &[(&str, &[&str])] = &[
+    ("chatgpt", &["ChatGPT.exe", "codex.exe"]),
+    ("claude", &["Claude.exe", "claude.exe"]),
+    ("gemini", &["Antigravity.exe", "gemini.exe"]),
+    ("deepseek", &["DeepSeek.exe"]),
+    ("grok", &["Grok.exe"]),
+    ("kimi", &["Kimi.exe"]),
+    ("midjourney", &["Midjourney.exe"]),
+];
+
+/// По списку запущенных процессов Windows определяет, какие из отслеживаемых нейросетей работают локально на ПК.
+/// Возвращает `target_id -> найденный exe`.
+pub fn detect_local_ai_apps(processes: &[String]) -> std::collections::BTreeMap<String, String> {
+    let mut found = std::collections::BTreeMap::new();
+    for (id, exes) in LOCAL_AI_PROCESSES {
+        for want in *exes {
+            if let Some(hit) = processes.iter().find(|p| p.eq_ignore_ascii_case(want)) {
+                found.insert((*id).to_string(), hit.clone());
+                break;
+            }
+        }
+    }
+    found
+}
+
+/// Итоговый список ID нейросетей для показа в трее и на вкладке «Сейчас»:
+/// - если пользователь явно выбрал список (`Some(list)`) — ровно его (с сохранением порядка каталога);
+/// - иначе (`None`) — дефолтные (`chatgpt`, `claude`, `luma`) + все локально запущенные из каталога.
+pub fn effective_world_visible(
+    pref: Option<&[String]>,
+    running: &std::collections::BTreeMap<String, String>,
+    catalog_ids: &[String],
+) -> Vec<String> {
+    if let Some(chosen) = pref {
+        return catalog_ids
+            .iter()
+            .filter(|id| chosen.iter().any(|c| c == *id))
+            .cloned()
+            .collect();
+    }
+    catalog_ids
+        .iter()
+        .filter(|id| DEFAULT_WORLD_VISIBLE.contains(&id.as_str()) || running.contains_key(*id))
+        .cloned()
+        .collect()
 }
 
 /// Виды меню. v0.6: `route`, `dash` (приборная панель), `strip`; `gauge` и `panel` — старые, страница показывает
@@ -442,5 +502,64 @@ mod tests {
         assert!(validate_custom_target("Meta", "http://169.254.169.254/latest", "world").is_err());
         assert!(validate_custom_target("Creds", "https://user:pass@example.com", "world").is_err());
         assert!(validate_custom_target("File", "file:///c:/windows/win.ini", "office").is_err());
+    }
+
+    #[test]
+    fn local_ai_apps_and_world_visible() {
+        let catalog: Vec<String> = [
+            "chatgpt",
+            "claude",
+            "luma",
+            "gemini",
+            "glm",
+            "deepseek",
+            "kimi",
+            "grok",
+            "midjourney",
+            "kling",
+            "leonardo",
+        ]
+        .iter()
+        .map(|s| (*s).to_string())
+        .collect();
+        let empty = detect_local_ai_apps(&[]);
+        assert!(empty.is_empty());
+        assert_eq!(
+            effective_world_visible(None, &empty, &catalog),
+            vec!["chatgpt", "claude", "luma"]
+        );
+
+        let procs = vec![
+            "explorer.exe".into(),
+            "Claude.exe".into(),
+            "Antigravity.exe".into(),
+        ];
+        let running = detect_local_ai_apps(&procs);
+        assert_eq!(
+            running.get("claude").map(String::as_str),
+            Some("Claude.exe")
+        );
+        assert_eq!(
+            running.get("gemini").map(String::as_str),
+            Some("Antigravity.exe")
+        );
+        // По умолчанию при найденных локальных приложениях: базовые + найденные
+        assert_eq!(
+            effective_world_visible(None, &running, &catalog),
+            vec!["chatgpt", "claude", "luma", "gemini"]
+        );
+        // Явный выбор пользователя главнее
+        let user_pick = vec!["claude".into(), "midjourney".into(), "unknown_id".into()];
+        assert_eq!(
+            effective_world_visible(Some(&user_pick), &running, &catalog),
+            vec!["claude", "midjourney"]
+        );
+
+        // Флаг uninstalled обратно совместим: по умолчанию false, при загрузке из JSON читается
+        let p_old: Prefs = serde_json::from_str(r#"{"onboarded":true}"#).unwrap();
+        assert!(!p_old.uninstalled);
+        let p_un: Prefs =
+            serde_json::from_str(r#"{"onboarded":false,"uninstalled":true}"#).unwrap();
+        assert!(p_un.uninstalled && !p_un.onboarded);
     }
 }

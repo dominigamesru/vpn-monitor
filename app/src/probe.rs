@@ -69,6 +69,8 @@ pub struct ProbeResult {
     pub svn_files_per_sec: Option<f64>,
     /// Замер интернета шёл строго мимо VPN через физический интерфейс (`IP_UNICAST_IF`).
     pub physical_bound: bool,
+    /// 0.13.0: запущенный локальный процесс десктоп/CLI клиента этой нейросети (например `Claude.exe`, `Antigravity.exe`).
+    pub local_process: Option<String>,
 }
 
 /// Минимальная скорость пробы, КБ/с (задаёт проверка из настроек; биты f64).
@@ -117,6 +119,7 @@ impl ProbeResult {
             server_ms: None,
             svn_files_per_sec: None,
             physical_bound: false,
+            local_process: None,
         }
     }
 

@@ -86,6 +86,8 @@ pub struct Monitor {
     last_net_fp: String,
     /// Режим мастера до входа AD: пропускаем офисные цели, которым нужны креды, проверяем интернет, VPN и мир.
     pub skip_auth_targets: bool,
+    /// 0.13.0: выбранные пользователем нейросети для показа в трее и предупреждений «мира» (`None` — авто).
+    pub world_visible: Option<Vec<String>>,
 }
 
 /// Сколько последних проверок сглаживает оценку.
@@ -141,6 +143,7 @@ impl Monitor {
             retry_jitter_sec: 0,
             last_net_fp: String::new(),
             skip_auth_targets: false,
+            world_visible: None,
         }
     }
 
@@ -563,11 +566,18 @@ impl Monitor {
             }
         }
 
+        let running_ai = crate::prefs::detect_local_ai_apps(&crate::vpn::processes());
         let targets: Vec<ProbeResult> = self
             .settings
             .targets
             .iter()
-            .filter_map(|t| self.last.get(&t.id).cloned())
+            .filter_map(|t| {
+                let mut r = self.last.get(&t.id).cloned()?;
+                if r.role == Some(Role::World) {
+                    r.local_process = running_ai.get(&r.target_id).cloned();
+                }
+                Some(r)
+            })
             .collect();
         // в оценку — медианы последних проверок (в меню остаются последние значения по целям)
         let smooth_latency = median(&self.latencies);
@@ -647,10 +657,26 @@ impl Monitor {
             None
         };
         let world_client = detect_world_client(&targets, &self.settings);
+        let world_catalog_ids: Vec<String> = self
+            .settings
+            .targets
+            .iter()
+            .filter(|t| t.enabled && t.role == Role::World && !t.id.starts_with("custom_"))
+            .map(|t| t.id.clone())
+            .collect();
+        let visible_world_ids = crate::prefs::effective_world_visible(
+            self.world_visible.as_deref(),
+            &running_ai,
+            &world_catalog_ids,
+        );
         let world_warning = if require_world_vpn && online {
             let worlds: Vec<&ProbeResult> = targets
                 .iter()
-                .filter(|r| r.role == Some(Role::World))
+                .filter(|r| {
+                    r.role == Some(Role::World)
+                        && (r.target_id.starts_with("custom_")
+                            || visible_world_ids.iter().any(|id| id == &r.target_id))
+                })
                 .collect();
             let direct: Vec<&str> = worlds
                 .iter()

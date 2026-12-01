@@ -105,8 +105,8 @@ pub fn uninstall_cli(quiet: bool) {
     let _ = vpn_monitor::creds::delete_ad();
     let _ = win::unregister_uninstall();
     let _ = win::unregister_notifications();
-    win::wipe_install_data(&dir);
-    win::schedule_dir_delete(&dir);
+    win::mark_uninstalled(&dir);
+    win::schedule_exe_delete(&dir);
 }
 
 fn same_file(a: &Path, b: &Path) -> bool {

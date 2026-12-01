@@ -80,7 +80,7 @@ impl Flyout {
             webview,
             _context: context,
             visible: false,
-            hidden_at: Instant::now() - Duration::from_secs(10),
+            hidden_at: Instant::now(),
             icon: None,
             height: START_HEIGHT,
             shown_at: Instant::now(),
@@ -101,6 +101,11 @@ impl Flyout {
 
     pub fn is_visible(&self) -> bool {
         self.visible
+    }
+
+    /// Сколько времени окно трея скрыто (для автовыгрузки WebView2 из памяти при простое).
+    pub fn hidden_for(&self) -> Duration {
+        self.hidden_at.elapsed()
     }
 
     /// Ушли ли в другое окно. Фокус внутри WebView2 (его дочернее окно) — не уход: корень у него наш.
@@ -136,6 +141,15 @@ impl Flyout {
         self.icon = Some(icon);
         self.place(icon);
         self.show_window();
+    }
+
+    /// Показать у иконки сразу после ленивого создания WebView2 (без 350-мс защиты от повторного клика).
+    pub fn show_at(&mut self, icon: tray_icon::Rect) {
+        self.icon = Some(icon);
+        self.place(icon);
+        if !self.visible {
+            self.show_window();
+        }
     }
 
     /// Открыть окно трея в правом нижнем углу рабочей области (над часами/треем) — для автопоказа мастера

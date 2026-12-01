@@ -105,6 +105,78 @@
       "url": "https://lumalabs.ai/",
       "auth": "none",
       "timeout_sec": 10
+    },
+    {
+      "id": "gemini",
+      "name": "Gemini",
+      "role": "speed",
+      "role_kind": "world",
+      "url": "https://gemini.google.com/",
+      "auth": "none",
+      "timeout_sec": 10
+    },
+    {
+      "id": "glm",
+      "name": "GLM",
+      "role": "speed",
+      "role_kind": "world",
+      "url": "https://chat.z.ai/",
+      "auth": "none",
+      "timeout_sec": 10
+    },
+    {
+      "id": "deepseek",
+      "name": "DeepSeek",
+      "role": "speed",
+      "role_kind": "world",
+      "url": "https://chat.deepseek.com/",
+      "auth": "none",
+      "timeout_sec": 10
+    },
+    {
+      "id": "kimi",
+      "name": "Kimi",
+      "role": "speed",
+      "role_kind": "world",
+      "url": "https://www.kimi.com/",
+      "auth": "none",
+      "timeout_sec": 10
+    },
+    {
+      "id": "grok",
+      "name": "Grok",
+      "role": "speed",
+      "role_kind": "world",
+      "url": "https://grok.com/",
+      "auth": "none",
+      "timeout_sec": 10
+    },
+    {
+      "id": "midjourney",
+      "name": "Midjourney",
+      "role": "speed",
+      "role_kind": "world",
+      "url": "https://www.midjourney.com/",
+      "auth": "none",
+      "timeout_sec": 10
+    },
+    {
+      "id": "kling",
+      "name": "Kling AI",
+      "role": "speed",
+      "role_kind": "world",
+      "url": "https://app.klingai.com/",
+      "auth": "none",
+      "timeout_sec": 10
+    },
+    {
+      "id": "leonardo",
+      "name": "Leonardo AI",
+      "role": "speed",
+      "role_kind": "world",
+      "url": "https://app.leonardo.ai/",
+      "auth": "none",
+      "timeout_sec": 10
     }
   ],
   "internet": {

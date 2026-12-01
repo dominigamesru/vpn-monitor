@@ -56,6 +56,7 @@ pre.code { background: var(--surface-2); border: 1px solid var(--line); border-r
 .rel { border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
 .rel.cur { border-color: var(--accent); }
 .rel h3 .v { font-size: 16px; font-weight: 700; }
+.rel h3 .dt { margin-left: auto; font-size: 12px; font-weight: 400; color: var(--muted); opacity: .75; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .rel ul { margin: 0; padding-left: 18px; display: grid; gap: 6px; }
 .rel details { margin-top: 10px; color: var(--muted); }
 .rel summary { cursor: pointer; font-size: 12.5px; }
@@ -88,6 +89,10 @@ dialog#supDlg::backdrop { background: rgba(13,19,27,.45); }
 .supform .file summary { color: var(--accent); cursor: pointer; }
 .supform .file pre { max-height: 180px; overflow: auto; background: var(--surface-2); border: 1px solid var(--line); border-radius: 8px; padding: 8px; font-size: 11.5px; white-space: pre-wrap; word-break: break-word; margin: 6px 0 0; }
 #supErr { color: var(--bad); min-height: 1em; margin: 4px 0; }
+.sup-fb { display: grid; gap: 8px; padding: 10px 12px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--line); font-size: 12.5px; color: var(--muted); }
+.sup-fb b { color: var(--ink); font-weight: 600; }
+.sup-fb .sup-fb-acts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.sup-fb a.btn { text-decoration: none; display: inline-flex; align-items: center; }
 ul.tickets { list-style: none; padding: 0; margin: 10px 0 0; display: grid; gap: 2px; }
 ul.tickets li { display: grid; grid-template-columns: auto minmax(0,1fr) auto auto; align-items: center; gap: 12px; padding: 7px 0; border-top: 1px solid var(--line); font-size: 14px; }
 ul.tickets a { color: var(--accent); font-weight: 600; }
@@ -169,6 +174,12 @@ svg.branchline path { fill: none; stroke-width: 2; }
 .chips { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 4px; }
 .chip { display: inline-flex; gap: 6px; align-items: center; font-size: 12px; padding: 2px 8px; border-radius: 7px; background: var(--cb); }
 .chip em { font-style: normal; color: var(--muted); font-size: 11px; }
+.ai-run { display: inline-flex; align-items: center; color: var(--accent); flex: none; vertical-align: middle; }
+.ai-run svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; display: block; }
+.ai-grid { display: flex; flex-wrap: wrap; gap: 6px; }
+.ai-pick { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); background: var(--surface); border-radius: 8px; padding: 6px 11px; font: inherit; font-size: 13px; cursor: pointer; color: var(--ink); }
+.ai-pick[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); font-weight: 600; background: color-mix(in srgb, var(--accent) 8%, var(--surface)); }
+.ai-pick .ai-live { font-size: 10.5px; font-weight: 600; color: var(--good); background: var(--good-bg); padding: 1px 6px; border-radius: 999px; }
 .norms { display: grid; gap: 14px; }
 .nr { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; }
 .nr .val { font-weight: 650; }
@@ -412,7 +423,7 @@ pre.log { background: var(--surface-2); border-radius: 10px; padding: 12px; over
         <p class="sub">Что показывать по клику на иконку в трее.</p>
         <div class="choice" id="viewChoice"></div>
         <h2 style="margin-top:18px">Статус защиты ПК в меню трея</h2>
-        <p class="sub">Иконка щита перед «Domini VPN», компактный блок в меню или оба. По умолчанию выключено.</p>
+        <p class="sub">Иконка щита перед «Domini VPN», компактный блок в меню или оба. По умолчанию включён щит.</p>
         <div class="choice" id="secTrayChoice"></div>
         <h2 style="margin-top:18px">Тон фраз и анимация</h2>
         <p class="sub">Для статуса в трее и окне. В отчётах и заявках Jira — всегда строго деловой текст.</p>
@@ -431,8 +442,12 @@ pre.log { background: var(--surface-2); border-radius: 10px; padding: 12px; over
         <div class="row"><button class="btn ghost" id="updBtn">Проверить обновления</button><span class="st" id="updRes"></span></div>
         <div class="opt" style="margin-top:16px"><div>Запускать при входе в Windows</div><input type="checkbox" id="autostart"></div>
         <h2 style="margin-top:18px">Доступ в мир (Россия / Happ)</h2>
-        <p class="sub" id="worldPolicySub">Предупреждать, если ChatGPT, Claude или Luma идут напрямую мимо Happ VPN.</p>
+        <p class="sub" id="worldPolicySub">Предупреждать, если выбранные нейросети идут напрямую мимо Happ VPN.</p>
         <div class="choice" id="worldPolicyChoice"></div>
+        <h2 style="margin-top:18px">Нейросети в трее («Мир»)</h2>
+        <p class="sub">В фоне проверяются все 11 сервисов; в трее и на вкладке «Сейчас» показываются выбранные. Запущенные на этом ПК приложения помечаются иконкой.</p>
+        <div class="ai-grid" id="worldVisChoice"></div>
+        <div class="row" style="margin-top:8px"><button class="btn ghost sm" type="button" id="worldVisReset">По умолчанию</button></div>
       </div>
     </div>
     <div class="card" id="customTargetsCard">
@@ -452,6 +467,7 @@ pre.log { background: var(--surface-2); border-radius: 10px; padding: 12px; over
         <div><h2>Диагностика</h2><p class="sub" style="margin:0" id="diagInfo">Проверка каждого сервиса по шагам: сеть, VPN, вход.</p></div>
         <div class="row"><button class="btn ghost" id="copyBtn">Скопировать сводку для поддержки</button><button class="btn" id="diagBtn">Проверить подключение</button></div>
       </div>
+      <div class="banner" id="diagDiff" hidden style="margin:12px 0 0;--c:var(--warn)"><div id="diagDiffText"></div></div>
       <div class="diag" id="diag" style="margin-top:12px"></div>
     </div>
     <div class="card" id="support">
@@ -472,7 +488,7 @@ pre.log { background: var(--surface-2); border-radius: 10px; padding: 12px; over
     </div>
     <div class="card">
       <div class="row" style="justify-content:space-between">
-        <div><h2>Управление приложением</h2><p class="sub" style="margin:0">Закрыть иконку в трее до следующего запуска или полностью удалить приложение (автозапуск, вход AD, папку и запись в «Установка и удаление программ»).</p></div>
+        <div><h2>Управление приложением</h2><p class="sub" style="margin:0">Закрыть иконку в трее до следующего запуска или удалить программу (автозапуск, ярлык, вход AD и запись в Windows; история проверок и список заявок сохранятся на случай повторной установки).</p></div>
         <div class="row"><button class="btn ghost" id="quitBtn" type="button">Закрыть приложение</button><button class="btn danger" id="unBtn" type="button">Удалить</button><button class="btn danger" id="unYes" type="button" hidden>Да, удалить</button></div>
       </div>
     </div>
@@ -546,6 +562,7 @@ pre.log { background: var(--surface-2); border-radius: 10px; padding: 12px; over
     <select id="supPriority"><option value="Low">Низкий</option><option value="Medium">Средний</option><option value="High">Высокий</option></select>
     <fieldset><legend>Приложить</legend><div id="supFiles"></div></fieldset>
     <p class="st" id="supErr" role="alert"></p>
+    <div class="sup-fb" id="supFallback" hidden></div>
     <div class="row" style="justify-content:flex-end"><button class="btn ghost" type="button" id="supCancel">Отмена</button><button class="btn" type="submit" id="supSend">Отправить запрос</button></div>
   </form>
 </dialog>
@@ -730,6 +747,27 @@ function pickPhrase(key, strictText, vars = {}) {
   if (phrasePick[ck] == null) phrasePick[ck] = Math.floor(Math.random() * pool.length);
   return pool[phrasePick[ck]].replace(/\{(\w+)\}/g, (_, k) => vars[k] ?? "");
 }
+function aiProcOf(t) {
+  if (t?.local_process) return t.local_process;
+  const cat = (S?.world_catalog || []).find((c) => c.id === t?.id);
+  return cat?.running_process || null;
+}
+function aiRunIcon(proc) {
+  if (!proc) return null;
+  const s = sv("svg", { viewBox: "0 0 16 16", "aria-hidden": "true" });
+  s.append(
+    sv("rect", { x: 1.5, y: 2.5, width: 13, height: 9, rx: 1.8 }),
+    sv("path", { d: "M5.5 14h5M8 11.5V14" }),
+    sv("circle", { cx: 11.5, cy: 5.5, r: 1.4, fill: "var(--good)", stroke: "none" }),
+  );
+  return el("span", { class: "ai-run", title: `Работает локально: ${proc}`, "aria-label": `Работает локально: ${proc}` }, s);
+}
+function worldT() {
+  const all = (S?.snapshot?.targets || []).filter((t) => t.role === "world");
+  const vis = S?.world_visible_effective;
+  if (!Array.isArray(vis)) return all;
+  return all.filter((t) => (t.id || "").startsWith("custom_") || vis.includes(t.id));
+}
 function verdict() {
   const sn = S?.snapshot, r = R(), th = TH();
   if (S?.paused) return { st: "idle", idx: "II", title: `${pickPhrase("paused", "Проверки на паузе")} (до ${hhmm(S.prefs.pause_until_ms)})`, sub: "«Проверить» — разовая проверка" };
@@ -740,7 +778,7 @@ function verdict() {
   const st = { green: "good", yellow: "warn", red: "bad" }[sn.color] || "idle";
   const idx = sn.score != null ? String(sn.score) : "!";
   if (!r) return { st, idx, title: st === "good" ? pickPhrase("good", "Можно работать") : "Работать тяжело", sub: sn.explain || "" };
-  const worldDown = (sn.targets || []).filter((t) => t.role === "world" && !t.ok).map((t) => t.name);
+  const worldDown = worldT().filter((t) => !t.ok).map((t) => t.name);
   const down = officeT().filter((t) => !t.ok && !(r.auth_failed || []).includes(t.name)).map((t) => t.name);
   let title, sub;
   if (r.cause === "inet" && r.why === "lat") { title = pickPhrase("inet_lat", "Интернет отвечает с задержкой"); sub = `${msf(r.inet_ms.value)} до интернета — VPN и офис медленные из‑за этого. VPN не виноват.`; }
@@ -800,10 +838,10 @@ function renderNow() {
   btn.addEventListener("click", async () => { btn.disabled = true; btn.classList.add("busy"); btn.textContent = "Проверяю…"; await api("/api/check", { method: "POST", body: "{}" }); setTimeout(() => poll(true), 300); });
   $("#hero").replaceChildren(el("div", { class: `index ${v.st}`, text: v.idx, "aria-label": `Оценка VPN ${v.idx}` }), el("div", {}, el("b", { text: v.title }), el("span", { text: v.sub })), btn);
   tip($("#hero .index"), () => el("div", { class: "tip" }, el("span", { class: "big", text: "Оценка VPN — 1–99" }), el("span", { class: "mut", text: "Насколько удобно работать через VPN сейчас: скорость SVN, задержка до офиса и интернет — по медиане трёх последних проверок." })));
-  const t = sn.targets || [], world = t.filter((x) => x.role === "world");
+  const world = worldT();
   const P = (x) => S?.paused || !r ? "idle" : x;
   const svcSt = (x) => { const s = r?.services?.find((y) => y.name === x.name); return P(s ? s.st : x.ok ? "good" : "bad"); };
-  const chips = (arr, isWorld) => { const c = el("div", { class: "chips" }); for (const x of arr) { const st = isWorld ? P(x.ok ? "good" : x.reachable ? "warn" : "bad") : svcSt(x); const ch = el("span", { class: `chip ${st}` }, el("span", { class: "dot" }), x.name, isWorld && x.via_vpn != null ? el("em", { text: x.via_vpn ? "VPN" : "напрямую" }) : null); tip(ch, () => tipTarget(x)); c.append(ch); } return c; };
+  const chips = (arr, isWorld) => { const c = el("div", { class: "chips" }); for (const x of arr) { const st = isWorld ? P(x.ok ? "good" : x.reachable ? "warn" : "bad") : svcSt(x); const proc = isWorld ? aiProcOf(x) : null; const ch = el("span", { class: `chip ${st}` }, el("span", { class: "dot" }), aiRunIcon(proc), x.name, isWorld && x.via_vpn != null ? el("em", { text: x.via_vpn ? "VPN" : "напрямую" }) : null); tip(ch, () => tipTarget(x)); c.append(ch); } return c; };
   const hop = (name, st, sub, val, small, extra, tf, cause, tag) => { const row = el("div", { class: `hop ${st}${cause ? " fault" : ""}` }, el("span", { class: "node", "aria-hidden": "true" }), el("div", { class: "t" }, el("b", {}, name, cause ? el("span", { class: `tag ${st}`, text: " причина" }) : tag ? el("span", { class: "tag idle", text: ` ${tag}` }) : null), sub ? el("div", { text: sub }) : null, extra), el("div", { class: "v" }, val, small ? el("small", { text: small }) : null)); if (tf) tip(row, tf); return row; };
   const raw = (m, f) => m?.raw?.length ? `проверки: ${m.raw.map(f).join(" · ")} → медиана ${f(m.value)}` : "";
   const wl = worldLink(r, world);
@@ -939,9 +977,11 @@ $("#ctForm").addEventListener("submit", async (e) => {
 });
 function tipTarget(x) {
   const st = x.ok ? "good" : x.reachable ? "warn" : "bad";
+  const proc = x.role === "world" ? aiProcOf(x) : null;
   return el("div", { class: "tip" }, el("span", { class: "big", text: x.name }),
     el("span", { class: "mut", text: x.ok ? [x.latency != null ? `${num(x.latency)} мс` : "", x.mbps != null && x.role !== "world" ? `${num(x.mbps, 1)} Мбит/с` : ""].filter(Boolean).join(" · ") || "отвечает" : (x.error || "не отвечает") }),
     x.via_vpn != null ? el("span", { class: "mut", text: x.via_vpn ? `через VPN${x.adapter ? ` (${x.adapter})` : ""}` : `напрямую${x.adapter ? ` (${x.adapter})` : ""}` }) : null,
+    proc ? el("span", { class: "mut", text: `Работает на этом ПК: ${proc}` }) : null,
     el("span", { class: "mut", text: WORD[st] }));
 }
 
@@ -1297,9 +1337,40 @@ function renderConn() {
     b.addEventListener("click", async () => { await api("/api/prefs", { method: "POST", body: JSON.stringify({ world_requires_happ: val }) }); poll(true); });
     return b;
   }));
+  const wCat = S.world_catalog || [];
+  const wVis = new Set(S.world_visible_effective || []);
+  const wHost = $("#worldVisChoice");
+  if (wHost) {
+    wHost.replaceChildren(...wCat.map((c) => {
+      const on = wVis.has(c.id);
+      const b = el("button", { class: "ai-pick", type: "button", "aria-pressed": String(on) },
+        aiRunIcon(c.running_process),
+        c.name,
+        c.running_process ? el("span", { class: "ai-live", text: "работает" }) : null,
+      );
+      b.addEventListener("click", async () => {
+        const next = new Set(S.world_visible_effective || []);
+        if (next.has(c.id)) next.delete(c.id); else next.add(c.id);
+        const arr = wCat.map((x) => x.id).filter((id) => next.has(id));
+        await api("/api/prefs", { method: "POST", body: JSON.stringify({ world_visible: arr }) });
+        poll(true);
+      });
+      return b;
+    }));
+  }
+  const wReset = $("#worldVisReset");
+  if (wReset && !wReset.dataset.bound) {
+    wReset.dataset.bound = "1";
+    wReset.addEventListener("click", async () => { await api("/api/prefs", { method: "POST", body: JSON.stringify({ world_visible: null }) }); poll(true); });
+  }
   const OK = { thresholds: "пороги", targets: "сервисы", support_url: "адрес поддержки", internet: "проверка интернета", vpn_clients: "клиенты VPN" };
   const off = S.office?.keys?.length ? ` Удалённые настройки офиса: ${S.office.keys.map((k) => OK[k] || k).join(", ")}${S.office.at_ms ? ` — применены в ${hhmm(S.office.at_ms)}` : ""}.` : "";
   $("#updSub").textContent = `Версия ${S.version}${S.prefs.channel === "beta" ? ", канал «Бета»" : ""}. Новые версии ставятся сами.${off}`;
+  const dd = $("#diagDiff"), wc = S.what_changed;
+  if (dd) {
+    dd.hidden = !wc;
+    if (wc) $("#diagDiffText").replaceChildren(el("b", { text: "Что изменилось: " }), document.createTextNode(`${wc.summary} ${wc.action}`));
+  }
 }
 const RES = { ok: ["good", "вход принят"], denied: ["bad", "не принят"], unreachable: ["warn", "не ответил"] };
 $("#loginForm").addEventListener("submit", async (e) => { e.preventDefault(); const btn = $("#loginBtn"), box = $("#loginChecks"); btn.disabled = true; btn.textContent = "Проверяю…"; box.replaceChildren();
@@ -1350,14 +1421,15 @@ async function openSupport(pre) {
   try { supDraft = await api("/api/support"); } catch { supDraft = null; } b.disabled = false;
   if (!supDraft?.available) { // без входа или не портал Jira — как раньше: сводка в буфер и форма портала
     try { await navigator.clipboard.writeText(await api("/api/summary")); } catch {}
-    // после await браузер может не дать открыть окно сам — даём ссылку
-    const link = supDraft?.portal_url && /^https:\/\//.test(supDraft.portal_url) ? el("a", { href: supDraft.portal_url, target: "_blank", rel: "noopener", text: "Открыть форму портала" }) : null;
+    // после await браузер может не дать открыть окно сам — даём ссылку и архив для прикрепления
+    const link = supDraft?.portal_url && /^https:\/\//.test(supDraft.portal_url) ? el("a", { href: supDraft.portal_url, target: "_blank", rel: "noopener", text: "Открыть портал Jira" }) : null;
+    const zipLink = el("a", { href: "/api/support/bundle.zip", download: "vpn-monitor-support.zip", text: "Скачать архив (.zip)" });
     if (pre) location.hash = "#settings/diagnostics";
-    $("#supResult").replaceChildren(`Отправить запрос из приложения нельзя: ${supDraft?.reason || "приложение не ответило"}. Сводка скопирована — вставьте её в форму. `, ...[link].filter(Boolean)); return; }
+    $("#supResult").replaceChildren(`Отправить запрос из приложения нельзя: ${supDraft?.reason || "приложение не ответило"}. Сводка скопирована — вставьте её в форму и приложите архив. `, zipLink, link ? " · " : "", ...[link].filter(Boolean)); return; }
   $("#supWho").textContent = `От вашего имени (${supDraft.login}) в Jira Service Desk. После создания заявка откроется в браузере.`;
   // 0.9.9: первая строка — «В чем суть запроса или проблемы:», курсор — под ней
   const ask = "В чем суть запроса или проблемы:", d0 = supDraft.description.startsWith(ask) ? supDraft.description.slice(ask.length).replace(/^\n+/, "") : supDraft.description;
-  $("#supSummary").value = pre?.summary || supDraft.summary; $("#supDesc").value = `${ask}\n${pre?.intro ? pre.intro + "\n" : ""}\n\n${d0}`; $("#supPriority").value = supDraft.priority || "Low"; $("#supErr").textContent = "";
+  $("#supSummary").value = pre?.summary || supDraft.summary; $("#supDesc").value = `${ask}\n${pre?.intro ? pre.intro + "\n" : ""}\n\n${d0}`; $("#supPriority").value = supDraft.priority || "Low"; $("#supErr").textContent = ""; $("#supFallback").hidden = true;
   $("#supSend").textContent = "Отправить запрос"; $("#supDlg").showModal();
   const ta = $("#supDesc"); ta.focus(); const pos = ask.length + 1 + (pre?.intro ? pre.intro.length + 1 : 0); ta.setSelectionRange(pos, pos); ta.scrollTop = 0;
   gatherSupport(); }
@@ -1385,11 +1457,28 @@ function renderNotifyBanner() { let later = false; try { later = sessionStorage.
   $("#notifyBanner").hidden = !why || later; if (why) $("#notifyBannerText").textContent = `${why} — сообщения админов, статусы запросов и «VPN упал» вы не увидите.${S.notify_blocked === "policy" ? " Обратитесь в поддержку." : " Включите их в настройках."}`; }
 $("#wSkip").addEventListener("click", finishWelcome); $("#wDone").addEventListener("click", finishWelcome);
 $("#ticketsRefresh").addEventListener("click", refreshTickets);
-$("#supForm").addEventListener("submit", async (e) => { e.preventDefault(); const send = $("#supSend"); send.disabled = true; send.classList.add("busy"); send.textContent = "Отправляю…"; $("#supErr").textContent = "";
+$("#supForm").addEventListener("submit", async (e) => { e.preventDefault(); const send = $("#supSend"); send.disabled = true; send.classList.add("busy"); send.textContent = "Отправляю…"; $("#supErr").textContent = ""; $("#supFallback").hidden = true;
   const attach = [...$("#supFiles").querySelectorAll("input:checked")].map((x) => x.value);
   let r; try { r = await api("/api/support", { method: "POST", body: JSON.stringify({ summary: $("#supSummary").value, description: $("#supDesc").value, priority: $("#supPriority").value, attach }) }); } catch { r = { error: "Приложение не ответило — попробуйте ещё раз." }; }
   send.classList.remove("busy"); send.disabled = false; send.textContent = "Отправить запрос";
-  if (r.error) { $("#supErr").textContent = r.error; return; }
+  if (r.error) {
+    $("#supErr").textContent = r.error;
+    const fb = $("#supFallback");
+    const copyBtn = el("button", { class: "btn ghost sm", type: "button", text: "1. Скопировать текст" });
+    copyBtn.addEventListener("click", async () => {
+      try { await navigator.clipboard.writeText(`${$("#supSummary").value}\n\n${$("#supDesc").value}`); copyBtn.textContent = "1. Текст скопирован ✓"; }
+      catch { copyBtn.textContent = "Не удалось скопировать"; }
+      setTimeout(() => { copyBtn.textContent = "1. Скопировать текст"; }, 3000);
+    });
+    const zipBtn = el("a", { class: "btn ghost sm", href: "/api/support/bundle.zip", download: "vpn-monitor-support.zip", text: "2. Скачать архив (.zip)" });
+    const link = supDraft?.portal_url && /^https:\/\//.test(supDraft.portal_url) ? el("a", { class: "btn ghost sm", href: supDraft.portal_url, target: "_blank", rel: "noopener", text: "3. Открыть портал Jira ↗" }) : null;
+    fb.replaceChildren(
+      el("div", {}, el("b", { text: "Заявка не ушла — можно отправить вручную:" }), " скопируйте текст, скачайте один ZIP-архив (сводка, диагностика, лог, метрики) и приложите его в портале Jira."),
+      el("div", { class: "sup-fb-acts" }, copyBtn, zipBtn, ...[link].filter(Boolean)),
+    );
+    fb.hidden = false;
+    return;
+  }
   $("#supDlg").close(); const c = r.created;
   $("#supResult").textContent = `Запрос ${c.key} отправлен и открыт в браузере.` + (c.attach_failed?.length ? ` Не приложились: ${c.attach_failed.join(", ")} — добавьте их в заявке вручную.` : "");
   loadTickets(); });
@@ -1410,7 +1499,7 @@ $("#unBtn").addEventListener("click", () => { $("#unYes").hidden = false; $("#un
 $("#unYes").addEventListener("click", async () => { await api("/api/uninstall", { method: "POST", body: "{}" }); try { localStorage.removeItem("vpnmon.state"); } catch {} document.body.replaceChildren(el("main", {}, el("div", { class: "card" }, el("h2", { text: "VPN Monitor удалён с этого компьютера" }), el("p", { class: "sub", text: "Окно можно закрыть." })))); });
 
 // ---------- что нового ----------
-async function news() { if (!S || S.prefs.last_seen_version === S.version) return; const md = await api("/api/changes"); const sec = (md.split(/^## /m).find((s) => s.startsWith(S.version)) || "").split(/^### /m)[0].split("\n").slice(1).reduce((a, l) => { if (l.startsWith("- ")) a.push(l.slice(2)); else if (/^\s+\S/.test(l) && a.length) a[a.length - 1] += " " + l.trim(); return a; }, []).map((l) => l.replace(/\*\*/g, ""));
+async function news() { if (!S || S.prefs.last_seen_version === S.version) return; const md = await api("/api/changes"); const vRe = new RegExp(`^${S.version.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:\\s|$)`); const sec = (md.split(/^## /m).find((s) => vRe.test(s)) || "").split(/^### /m)[0].split("\n").slice(1).reduce((a, l) => { if (l.startsWith("- ")) a.push(l.slice(2)); else if (/^\s+\S/.test(l) && a.length) a[a.length - 1] += " " + l.trim(); return a; }, []).map((l) => l.replace(/\*\*/g, ""));
   if (!sec.length) return; $("#newsText").replaceChildren(el("b", { text: `Обновлено до ${S.version}` }), el("ul", { class: "news" }, ...sec.slice(0, 3).map((l) => el("li", { text: l }))), el("a", { class: "newslink", href: "#release-notes", target: "_blank", rel: "noopener", text: "Все изменения этой и прошлых версий" })); $("#newsBanner").hidden = false; }
 // ---------- AI-АГЕНТ ----------
 function renderAgent() {
@@ -1430,15 +1519,28 @@ document.addEventListener("click", async (e) => { const b = e.target.closest("[d
   else { const t = b.textContent; b.textContent = "Скопировано"; setTimeout(() => { b.textContent = t; }, 2000); } });
 
 // ---------- ЧТО НОВОГО: CHANGELOG → карточки версий ----------
-// «## 0.7.1 — заголовок», пункты «- **Главное.** подробности», раздел «### Технически» — под спойлер
+// «## 0.12.2 (2026-12-01) — заголовок», пункты «- **Главное.** подробности», раздел «### Технически» — под спойлер
 const rich = (line) => { const out = el("span"); line.split("**").forEach((part, i) => out.append(i % 2 ? el("b", { text: part }) : document.createTextNode(part))); return out; };
+const fmtRelDate = (iso) => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || ""); return m ? `${m[3]}.${m[2]}.${m[1]}` : ""; };
 async function renderNotes() {
   const md = await api("/api/changes").catch(() => ""); const host = $("#notes"); host.replaceChildren();
   for (const sec of md.split(/^## /m).slice(1)) {
-    const lines = sec.split("\n"); const [ver, ...titleParts] = lines[0].split(" — "); const title = titleParts.join(" — ");
+    const lines = sec.split("\n");
+    const [verPart, ...titleParts] = lines[0].split(" — ");
+    const m = /^(\S+)(?:\s+\((\d{4}-\d{2}-\d{2})\))?$/.exec(verPart.trim());
+    const ver = m ? m[1] : verPart.trim();
+    const dtIso = m?.[2] || "";
+    const title = titleParts.join(" — ").trim();
     const [user, ...rest] = lines.slice(1).join("\n").split(/^### /m);
     const items = (txt) => { const ul = el("ul"); let cur = null; for (const l of txt.split("\n")) { if (l.startsWith("- ")) { cur = el("li", {}, rich(l.slice(2))); ul.append(cur); } else if (cur && l.trim()) cur.append(" ", rich(l.trim())); } return ul; };
-    const card = el("article", { class: "rel" + (ver.trim() === S?.version ? " cur" : "") }, el("h3", {}, el("span", { class: "v", text: `v${ver.trim()}` }), title ? el("span", { text: title }) : null, ver.trim() === S?.version ? el("span", { class: "chip good", text: "у вас" }) : null), items(user));
+    const card = el("article", { class: "rel" + (ver === S?.version ? " cur" : "") },
+      el("h3", {},
+        el("span", { class: "v", text: `v${ver}` }),
+        title ? el("span", { text: title }) : null,
+        ver === S?.version ? el("span", { class: "chip good", text: "у вас" }) : null,
+        dtIso ? el("span", { class: "dt", title: dtIso, text: fmtRelDate(dtIso) }) : null,
+      ),
+      items(user));
     for (const r of rest) { const [head, ...body] = r.split("\n"); card.append(el("details", {}, el("summary", { text: head.trim() }), items(body.join("\n")))); }
     host.append(card);
   }

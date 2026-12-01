@@ -81,6 +81,8 @@ pub struct Shared {
     /// Диагностика безопасности ПК (антивирус, CFA, BitLocker, брандмауэр, обновления Windows), проверяется раз в сутки.
     pub security: Option<vpn_monitor::security::SecurityReport>,
     pub security_checking: bool,
+    /// 0.13.0: быстрая диагностика «что изменилось» (работало → перестало) по локальной истории.
+    pub what_changed: Option<vpn_monitor::advice::ChangeDiff>,
 }
 
 pub type SharedRef = Arc<Mutex<Shared>>;
@@ -237,14 +239,15 @@ pub fn run(replace: bool, first_run: bool) {
     let has_creds_init =
         secrets_init.ad_login().is_some() || secrets_init.get("CONFLUENCE_TOKEN").is_some();
     let has_history_init = !store.records.is_empty();
-    // Миграция существующих копий (автообновление): если вход AD или история уже есть — мастер не включаем.
-    if !prefs.onboarded && (has_creds_init || has_history_init) {
+    // Миграция существующих копий (автообновление): если вход AD или история уже есть — мастер не включаем,
+    // КРОМЕ случая явного удаления (`prefs.uninstalled == true`), когда история сохранена, но мастер нужен заново.
+    if !prefs.onboarded && !prefs.uninstalled && (has_creds_init || has_history_init) {
         prefs.onboarded = true;
         let _ = prefs.save(&dir);
         info!("tray", "существующая установка — мастер настройки пропущен");
     }
     let wizard_initial = !prefs.onboarded;
-    let mut auto_show_pending = first_run || wizard_initial;
+    let mut auto_show_pending = wizard_initial;
     let mut settings = settings;
     settings.targets.retain(|t| !t.id.starts_with("custom_"));
     settings
@@ -292,6 +295,7 @@ pub fn run(replace: bool, first_run: bool) {
         office_at: None,
         security: None,
         security_checking: false,
+        what_changed: None,
     }));
 
     let (cmd_tx, cmd_rx) = mpsc::channel::<Cmd>();
@@ -329,8 +333,12 @@ pub fn run(replace: bool, first_run: bool) {
     spawn_security(shared.clone());
     let api_url = lock(&shared).api_url.clone();
 
+    const FLYOUT_IDLE_UNLOAD: Duration = Duration::from_secs(30);
+    let ci_show_flyout = std::env::var_os("VPN_MONITOR_SHOW_FLYOUT").is_some();
     let mut ui: Option<Ui> = None;
     let mut flyout: Option<crate::flyout::Flyout> = None;
+    let mut flyout_supported = api_url.is_some();
+    let mut pending_click_rect: Option<tray_icon::Rect> = None;
     let fly_proxy = proxy.clone();
     // меню на WebView2 может не создаться при запуске (после обновления старая копия ещё держит папку WebView2) —
     // тогда пробуем снова каждые 10 с, а пока работает системное меню (v0.9.2)
@@ -355,6 +363,7 @@ pub fn run(replace: bool, first_run: bool) {
                     info!("tray", "меню у иконки — WebView2 (с попытки {})", fly_tries + 1);
                     u.tray.set_show_menu_on_right_click(false);
                     flyout = Some(f);
+                    flyout_supported = true;
                     fly_retry = None;
                 }
                 Err(e) => {
@@ -366,7 +375,7 @@ pub fn run(replace: bool, first_run: bool) {
                 }
             }
         }
-        // меню открыто — 4 раза в секунду смотрим, не ушёл ли человек в другое окно; иначе — раз в 5 с (пауза)
+        // меню открыто — 4 раза в секунду смотрим, не ушёл ли человек в другое окно; иначе — раз в 5 с (пауза / выгрузка WebView2)
         let open = flyout.as_ref().is_some_and(|f| f.is_visible());
         *flow = ControlFlow::WaitUntil(
             std::time::Instant::now()
@@ -381,37 +390,44 @@ pub fn run(replace: bool, first_run: bool) {
             Event::NewEvents(StartCause::Init) => {
                 match build_ui(&settings, api_url.is_some(), wizard_initial) {
                     Ok(u) => {
-                        // меню у иконки на WebView2; не вышло — остаётся системное меню и левый клик = «Проверить»
+                        // 0.13.0: в обычном режиме не держим 6 процессов WebView2 (~115 МБ) в памяти со старта —
+                        // поднимаем меню лениво по клику и выгружаем через 30 с после закрытия.
+                        // Для мастера первого запуска и CI (VPN_MONITOR_SHOW_FLYOUT) создаём сразу.
                         if let Some(url) = &api_url {
-                            match crate::flyout::Flyout::new(
-                                target,
-                                &format!("{url}flyout"),
-                                dir.join("WebView2"),
-                                fly_proxy.clone(),
-                                UserEvent::FlyoutIpc,
-                            ) {
-                                Ok(mut f) => {
-                                    info!("tray", "меню у иконки — WebView2");
-                                    u.tray.set_show_menu_on_right_click(false);
-                                    // для проверки в CI: открыть меню сразу, без клика по иконке
-                                    if std::env::var_os("VPN_MONITOR_SHOW_FLYOUT").is_some() {
-                                        info!("flyout", "VPN_MONITOR_SHOW_FLYOUT — открываю меню");
-                                        auto_show_pending = false;
-                                        f.toggle(tray_icon::Rect {
-                                            position: tao::dpi::PhysicalPosition::new(1200.0, 1040.0),
-                                            size: tao::dpi::PhysicalSize::new(24, 24),
-                                        });
+                            if wizard_initial || ci_show_flyout {
+                                match crate::flyout::Flyout::new(
+                                    target,
+                                    &format!("{url}flyout"),
+                                    dir.join("WebView2"),
+                                    fly_proxy.clone(),
+                                    UserEvent::FlyoutIpc,
+                                ) {
+                                    Ok(mut f) => {
+                                        info!("tray", "меню у иконки — WebView2");
+                                        u.tray.set_show_menu_on_right_click(false);
+                                        if ci_show_flyout {
+                                            info!("flyout", "VPN_MONITOR_SHOW_FLYOUT — открываю меню");
+                                            auto_show_pending = false;
+                                            f.toggle(tray_icon::Rect {
+                                                position: tao::dpi::PhysicalPosition::new(1200.0, 1040.0),
+                                                size: tao::dpi::PhysicalSize::new(24, 24),
+                                            });
+                                        }
+                                        flyout = Some(f);
                                     }
-                                    flyout = Some(f);
-                                }
-                                Err(e) => {
-                                    warn!("tray", "меню на WebView2 не создано ({e}) — системное меню, повторю через 10 с");
-                                    fly_last_err = e.to_string();
-                                    fly_retry = Some(std::time::Instant::now());
-                                    if first_run && wizard_initial {
-                                        win::open_url(&format!("{url}#welcome"));
+                                    Err(e) => {
+                                        warn!("tray", "меню на WebView2 не создано ({e}) — системное меню, повторю через 10 с");
+                                        flyout_supported = false;
+                                        fly_last_err = e.to_string();
+                                        fly_retry = Some(std::time::Instant::now());
+                                        if first_run && wizard_initial {
+                                            win::open_url(&format!("{url}#welcome"));
+                                        }
                                     }
                                 }
+                            } else {
+                                u.tray.set_show_menu_on_right_click(false);
+                                info!("tray", "меню у иконки — WebView2 по клику (в фоне 0 процессов WebView2)");
                             }
                         }
                         ui = Some(u);
@@ -430,11 +446,32 @@ pub fn run(replace: bool, first_run: bool) {
                         button_state: MouseButtonState::Up,
                         rect,
                         ..
-                    }) if flyout.is_some()
+                    }) if flyout_supported
                         && matches!(button, MouseButton::Left | MouseButton::Right) =>
                     {
                         if let Some(f) = flyout.as_mut() {
+                            pending_click_rect = None;
                             f.toggle(rect);
+                        } else if let Some(url) = &api_url {
+                            info!("flyout", "клик по иконке — поднимаю WebView2");
+                            match crate::flyout::Flyout::new(
+                                target,
+                                &format!("{url}flyout"),
+                                dir.join("WebView2"),
+                                fly_proxy.clone(),
+                                UserEvent::FlyoutIpc,
+                            ) {
+                                Ok(f) => {
+                                    pending_click_rect = Some(rect);
+                                    flyout = Some(f);
+                                }
+                                Err(e) => {
+                                    warn!("tray", "меню на WebView2 не создано по клику ({e}) — переключаюсь на системное меню");
+                                    flyout_supported = false;
+                                    u.tray.set_show_menu_on_right_click(true);
+                                    win::open_url(url);
+                                }
+                            }
                         }
                     }
                     UserEvent::Tray(TrayIconEvent::Click {
@@ -452,7 +489,7 @@ pub fn run(replace: bool, first_run: bool) {
                     UserEvent::Tray(TrayIconEvent::DoubleClick {
                         button: MouseButton::Left,
                         ..
-                    }) if flyout.is_none() => {
+                    }) if !flyout_supported => {
                         if let Some(url) = &api_url {
                             info!("tray", "двойной клик — открываю окно");
                             win::open_url(url);
@@ -497,7 +534,11 @@ pub fn run(replace: bool, first_run: bool) {
                                 f.resize(h);
                             }
                         } else if msg == "ready" {
-                            if auto_show_pending {
+                            if let Some(rect) = pending_click_rect.take() {
+                                if let Some(f) = flyout.as_mut() {
+                                    f.show_at(rect);
+                                }
+                            } else if auto_show_pending {
                                 auto_show_pending = false;
                                 if let Some(f) = flyout.as_mut() {
                                     info!("flyout", "автопоказ окна трея после запуска");
@@ -509,7 +550,11 @@ pub fn run(replace: bool, first_run: bool) {
                             u.wizard = false;
                             refresh(u);
                         } else if msg == "loaded" {
-                            if auto_show_pending {
+                            if let Some(rect) = pending_click_rect.take() {
+                                if let Some(f) = flyout.as_mut() {
+                                    f.show_at(rect);
+                                }
+                            } else if auto_show_pending {
                                 auto_show_pending = false;
                                 if let Some(f) = flyout.as_mut() {
                                     info!("flyout", "автопоказ окна трея после загрузки");
@@ -532,6 +577,7 @@ pub fn run(replace: bool, first_run: bool) {
                         } else if let Some(e) = msg.strip_prefix("err:") {
                             let e: String = e.chars().take(300).collect();
                             warn!("flyout", "ошибка на странице меню: {e}");
+                            vpn_monitor::telemetry::capture_error("flyout", "js", "error", &e);
                         } else if msg == "hide" {
                             if let Some(f) = flyout.as_mut() {
                                 f.hide();
@@ -599,19 +645,31 @@ pub fn run(replace: bool, first_run: bool) {
             }
             // Focused(false) приходит и когда фокус уходит внутрь WebView2 — по нему не прячем (см. lost_to_other_window)
             Event::NewEvents(StartCause::ResumeTimeReached { .. }) => {
-                if let Some(u) = ui.as_mut() {
-                    let (paused, wizard) = {
-                        let sh = lock(&shared);
-                        (
-                            sh.prefs.paused(vpn_monitor::metrics::now_ms()),
-                            !sh.prefs.onboarded,
-                        )
-                    };
-                    if paused != u.paused || wizard != u.wizard {
-                        u.paused = paused;
-                        u.wizard = wizard;
-                        refresh(u);
-                    }
+                let (paused, wizard) = {
+                    let sh = lock(&shared);
+                    (
+                        sh.prefs.paused(vpn_monitor::metrics::now_ms()),
+                        !sh.prefs.onboarded,
+                    )
+                };
+                if let Some(u) = ui.as_mut()
+                    && (paused != u.paused || wizard != u.wizard)
+                {
+                    u.paused = paused;
+                    u.wizard = wizard;
+                    refresh(u);
+                }
+                // 0.13.0: выгружаем WebView2 после 30 с простоя в скрытом состоянии → 0 процессов msedgewebview2.exe в фоне!
+                if !wizard
+                    && !ci_show_flyout
+                    && !auto_show_pending
+                    && pending_click_rect.is_none()
+                    && flyout
+                        .as_ref()
+                        .is_some_and(|f| !f.is_visible() && f.hidden_for() >= FLYOUT_IDLE_UNLOAD)
+                {
+                    info!("flyout", "меню скрыто 30 с — выгружаю WebView2 из памяти");
+                    flyout = None;
                 }
             }
             Event::LoopDestroyed => {
@@ -754,6 +812,7 @@ fn spawn_checker(
                     .prefs
                     .world_requires_happ
                     .unwrap_or_else(|| sh.country_code.as_deref() == Some("RU"));
+                m.world_visible = sh.prefs.world_visible.clone();
                 m.baseline = sh.store.baseline_for(
                     &sh.settings.thresholds,
                     m.last_client.as_deref(),
@@ -814,6 +873,20 @@ fn spawn_checker(
                         sh.vpn_country_code = None;
                     }
                 }
+                // Быстрая диагностика «что изменилось» (работало → перестало) по истории за 7 дней (до записи новой точки)
+                let week_recs = sh.store.since(now_ms - 7 * 86_400_000);
+                let now_bad = snap.verdict.color == vpn_monitor::score::Color::Red
+                    || matches!(snap.verdict.badge, vpn_monitor::score::Badge::NoVpn);
+                let now_vpn_lbl = snap.client.as_ref().map(|c| c.full_label(false));
+                let now_net_name = snap.net.as_ref().map_or("", |n| n.name.as_str());
+                let fake_broken = snap.targets.iter().any(|t| t.fake_ip && !t.ok);
+                sh.what_changed = vpn_monitor::advice::what_changed(
+                    &week_recs,
+                    now_net_name,
+                    now_vpn_lbl.as_deref(),
+                    now_bad,
+                    fake_broken,
+                );
                 // «после сна» и во время мастера настройки в историю не пишем — это не данные о VPN
                 if !snap.waking && sh.prefs.onboarded {
                     let rec = Record::from_snapshot(&snap, snap.internet_fresh).with_geo(

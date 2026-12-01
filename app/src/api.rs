@@ -370,12 +370,13 @@ fn handle(
             }
             json_resp(&v, 200)
         }
-        // 0.9.11: ошибка отрисовки окна — одной строкой в лог (без данных страницы, только текст ошибки)
+        // 0.9.11: ошибка отрисовки окна — одной строкой в лог (без данных страницы, только текст ошибки) + Sentry
         (Method::Post, "/api/client-log") => {
             let v: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
             let msg: String = v["msg"].as_str().unwrap_or("").chars().take(600).collect();
             if !msg.is_empty() {
                 warn!("window", "{msg}");
+                vpn_monitor::telemetry::capture_error("window", "js", "error", &msg);
             }
             json_resp(&json!({"ok": true}), 200)
         }
@@ -448,16 +449,20 @@ fn handle(
             json_resp(&json!({"ok": true}), 200)
         }
         (Method::Post, "/api/uninstall") => {
-            // убрать автозапуск, запись Add/Remove Programs, вход AD, ярлык и все файлы данных/настроек
+            // убрать автозапуск, запись Add/Remove Programs, вход AD, ярлык и exe; историю и тикеты сохранить,
+            // но пометить uninstalled=true, чтобы при повторной установке запустился мастер настройки
             let dir = lock(shared).dir.clone();
-            info!("api", "удаление VPN Monitor с этого компьютера");
+            info!(
+                "api",
+                "удаление VPN Monitor с этого компьютера (история и тикеты сохранены)"
+            );
             let _ = win::autostart_remove();
             let _ = win::desktop_shortcut_remove();
             let _ = vpn_monitor::creds::delete_ad();
             let _ = win::unregister_uninstall();
             let _ = win::unregister_notifications();
-            win::wipe_install_data(&dir);
-            win::schedule_dir_delete(&dir);
+            win::mark_uninstalled(&dir);
+            win::schedule_exe_delete(&dir);
             win::signal_quit();
             json_resp(&json!({"ok": true}), 200)
         }
@@ -532,6 +537,9 @@ fn handle(
             }
             if let Some(b) = v["onboarded"].as_bool() {
                 sh.prefs.onboarded = b;
+                if b {
+                    sh.prefs.uninstalled = false;
+                }
             }
             if let Some(seen) = v["last_seen_version"].as_str() {
                 sh.prefs.last_seen_version = Some(seen.chars().take(20).collect());
@@ -541,6 +549,21 @@ fn handle(
                     sh.prefs.world_requires_happ = None;
                 } else if let Some(b) = wrh.as_bool() {
                     sh.prefs.world_requires_happ = Some(b);
+                }
+            }
+            if let Some(wv) = v.get("world_visible") {
+                if wv.is_null() {
+                    sh.prefs.world_visible = None;
+                } else if let Some(arr) = wv.as_array() {
+                    let mut picked = Vec::new();
+                    for item in arr.iter().take(30) {
+                        if let Some(id) = item.as_str().map(str::trim).filter(|s| !s.is_empty())
+                            && !picked.iter().any(|x| x == id)
+                        {
+                            picked.push(id.chars().take(40).collect::<String>());
+                        }
+                    }
+                    sh.prefs.world_visible = Some(picked);
                 }
             }
             let dir = sh.dir.clone();
@@ -585,6 +608,17 @@ fn handle(
             Err(e) => json_resp(&json!({"error": e}), 500),
         },
         (Method::Get, "/api/support") => json_resp(&support_draft(shared), 200),
+        (Method::Get, "/api/support/bundle.zip") => {
+            let data = support_bundle_zip(shared);
+            let mut r = Response::from_data(data).with_header(ctype("application/zip"));
+            if let Ok(cd) = Header::from_bytes(
+                &b"Content-Disposition"[..],
+                &b"attachment; filename=\"vpn-monitor-support.zip\""[..],
+            ) {
+                r = r.with_header(cd);
+            }
+            r
+        }
         (Method::Post, "/api/taskbar-anim/test") => {
             let v: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
             let kind = vpn_monitor::taskbar_anim::AnimKind::from_str_opt(v["kind"].as_str());
@@ -994,6 +1028,10 @@ fn environment_json(shared: &SharedRef) -> Value {
         )
     };
 
+    let sentry_url = os
+        .login
+        .as_deref()
+        .and_then(vpn_monitor::telemetry::user_issues_url);
     json!({
         "os": {
             "version": win::os_version(),
@@ -1010,6 +1048,8 @@ fn environment_json(shared: &SharedRef) -> Value {
             "autostart": os.autostart,
             "notify_blocked": os.notify_blocked,
             "office_overrides": office_keys,
+            "sentry_enabled": vpn_monitor::telemetry::enabled(),
+            "sentry_url": sentry_url,
             "tokens": {
                 "ad": os.login.is_some(),
                 "confluence_pat": creds["confluence_pat"],
@@ -1431,6 +1471,12 @@ fn summary(shared: &SharedRef) -> String {
             "нет"
         },
     ));
+    if let Some(wc) = &sh.what_changed {
+        out.push(format!("  Что изменилось: {} {}", wc.summary, wc.action));
+    }
+    if let Some(surl) = env["app"]["sentry_url"].as_str() {
+        out.push(format!("  Sentry (ошибки пользователя): {surl}"));
+    }
     out.join("\n")
 }
 
@@ -1468,18 +1514,20 @@ fn probe_json(r: &ProbeResult) -> Value {
         "svn_files_per_sec": r.svn_files_per_sec,
         "ttfb_ms": r.ttfb_ms, "server_ms": r.server_ms, "fake_ip": r.fake_ip,
         "physical_bound": r.physical_bound,
+        "local_process": r.local_process,
     })
 }
 
 /// Что читаем из Windows для `/api/state` (0.9.11): автозапуск (реестр), логин AD (Диспетчер учётных данных),
-/// уведомления (WinRT). Читаем вне общей блокировки и не чаще раза в 15 с: эти вызовы могут задуматься, и под
-/// блокировкой из-за них ждали окно, меню и проверки (окно «висело» после обновления).
+/// уведомления (WinRT), запущенные локальные AI-клиенты. Читаем вне общей блокировки и не чаще раза в 15 с:
+/// эти вызовы могут задуматься, и под блокировкой из-за них ждали окно, меню и проверки.
 #[derive(Clone)]
 struct OsFacts {
     autostart: bool,
     login: Option<String>,
     notify_blocked: &'static str,
     updated_ms: Option<i64>,
+    running_ai: std::collections::BTreeMap<String, String>,
 }
 
 static OS_FACTS: std::sync::Mutex<Option<(std::time::Instant, OsFacts)>> =
@@ -1492,6 +1540,7 @@ fn os_facts() -> OsFacts {
         return f.clone();
     }
     let t0 = std::time::Instant::now();
+    let procs = vpn_monitor::vpn::processes();
     let f = OsFacts {
         autostart: win::autostart_get().is_some(),
         login: vpn_monitor::creds::load_ad_login(),
@@ -1502,6 +1551,7 @@ fn os_facts() -> OsFacts {
             .and_then(|p| std::fs::metadata(p).ok())
             .and_then(|m| m.modified().ok())
             .map(ms),
+        running_ai: vpn_monitor::prefs::detect_local_ai_apps(&procs),
     };
     let took = t0.elapsed().as_millis();
     if took > 500 {
@@ -1526,6 +1576,20 @@ fn state(shared: &SharedRef) -> Value {
     let s = &sh.settings;
     let snap = sh.snapshot.as_ref().map(|sn| {
         let v = &sn.verdict;
+        let mut adv = vpn_monitor::advice::advice(
+            sn.route.as_ref(),
+            &sn.targets,
+            sn.client.as_ref().map(|c| c.name.as_str()).unwrap_or("клиент VPN"),
+            matches!(v.badge, vpn_monitor::score::Badge::Captive),
+        );
+        if let Some(d) = &sh.what_changed
+            && d.kind != "same_env_drop"
+        {
+            let tip = format!("{} {}", d.summary, d.action);
+            if !adv.iter().any(|x| x == &tip) {
+                adv.insert(0, tip);
+            }
+        }
         json!({
             "at": ms(sn.at),
             "color": format!("{:?}", v.color).to_lowercase(),
@@ -1549,9 +1613,7 @@ fn state(shared: &SharedRef) -> Value {
             "internet_latency": sn.internet_latency_ms, "overhead": sn.overhead_ms, "share": sn.share,
             "route": sn.route, "full": sn.full, "took_ms": sn.took_ms,
             "net": sn.net, "call": sn.call,
-            "advice": vpn_monitor::advice::advice(sn.route.as_ref(), &sn.targets,
-                sn.client.as_ref().map(|c| c.name.as_str()).unwrap_or("клиент VPN"),
-                matches!(v.badge, vpn_monitor::score::Badge::Captive)),
+            "advice": adv,
             "targets": sn.targets.iter().map(probe_json).collect::<Vec<_>>(),
             "internet": sn.internet.as_ref().map(probe_json),
         })
@@ -1575,6 +1637,39 @@ fn state(shared: &SharedRef) -> Value {
                 })
                 .collect::<Vec<_>>()
     };
+    let world_catalog_ids: Vec<String> = s
+        .targets
+        .iter()
+        .filter(|t| {
+            t.enabled
+                && t.role == vpn_monitor::settings::Role::World
+                && !t.id.starts_with("custom_")
+        })
+        .map(|t| t.id.clone())
+        .collect();
+    let world_catalog: Vec<Value> = s
+        .targets
+        .iter()
+        .filter(|t| {
+            t.enabled
+                && t.role == vpn_monitor::settings::Role::World
+                && !t.id.starts_with("custom_")
+        })
+        .map(|t| {
+            json!({
+                "id": t.id,
+                "name": t.name,
+                "url": t.url,
+                "running_process": os.running_ai.get(&t.id),
+                "is_default": vpn_monitor::prefs::DEFAULT_WORLD_VISIBLE.contains(&t.id.as_str()),
+            })
+        })
+        .collect();
+    let world_visible_effective = vpn_monitor::prefs::effective_world_visible(
+        sh.prefs.world_visible.as_deref(),
+        &os.running_ai,
+        &world_catalog_ids,
+    );
     json!({
         "version": VERSION,
         "latest": sh.latest,
@@ -1613,6 +1708,8 @@ fn state(shared: &SharedRef) -> Value {
             .prefs
             .world_requires_happ
             .unwrap_or_else(|| sh.country_code.as_deref() == Some("RU")),
+        "world_catalog": world_catalog,
+        "world_visible_effective": world_visible_effective,
         "support_url": s.support_url,
         "announce": sh.announce,
         "notify_blocked": os.notify_blocked,
@@ -1620,6 +1717,7 @@ fn state(shared: &SharedRef) -> Value {
         "services": services,
         "security": sh.security,
         "security_checking": sh.security_checking,
+        "what_changed": sh.what_changed,
         "updated_ms": os.updated_ms,
     })
 }
@@ -2150,6 +2248,7 @@ fn support_files(shared: &SharedRef, summary: &str) -> Vec<(String, Vec<u8>)> {
         "state": {"snapshot": st["snapshot"], "services": st["services"], "checking": st["checking"],
                   "next_check_ms": st["next_check_ms"], "thresholds": st["thresholds"], "intervals": st["intervals"]},
         "diagnostics": diag,
+        "what_changed": lock(shared).what_changed,
         "security": security,
         "custom_targets": custom_targets,
         "geo_week": geo_week,
@@ -2178,6 +2277,30 @@ fn support_files(shared: &SharedRef, summary: &str) -> Vec<(String, Vec<u8>)> {
         files.push(("metrics.zip".into(), vpn_monitor::zipfile::many(&refs)));
     }
     files
+}
+
+/// Один готовый ZIP-архив для ручной отправки в Jira (фолбэк, когда заявка из приложения не ушла):
+/// `summary.txt`, `diagnostics.json`, `vpn-monitor.log` и файлы истории `metrics_*.json` (без секретов).
+fn support_bundle_zip(shared: &SharedRef) -> Vec<u8> {
+    let text = summary(shared);
+    let mut entries: Vec<(String, Vec<u8>)> =
+        vec![("summary.txt".into(), text.as_bytes().to_vec())];
+    for (name, data) in support_files(shared, &text) {
+        if name != "metrics.zip" {
+            entries.push((name, data));
+        }
+    }
+    let dir = lock(shared).dir.clone();
+    for m in ["metrics_1d.json", "metrics_7d.json", "metrics_30d.json"] {
+        if let Ok(d) = std::fs::read(dir.join(m)) {
+            entries.push((m.into(), d));
+        }
+    }
+    let refs: Vec<(&str, &[u8])> = entries
+        .iter()
+        .map(|(n, d)| (n.as_str(), d.as_slice()))
+        .collect();
+    vpn_monitor::zipfile::many(&refs)
 }
 
 /// Первая строка описания заявки — сотрудник пишет под ней суть своими словами.
@@ -2289,7 +2412,10 @@ fn support_create(shared: &SharedRef, v: &Value) -> Result<vpn_monitor::jsm::Cre
                 win::open_url(&c.url);
             }
         }
-        Err(e) => warn!("support", "заявка не создана: {e}"),
+        Err(e) => {
+            warn!("support", "заявка не создана: {e}");
+            vpn_monitor::telemetry::capture_error("rust", "support", "warning", e);
+        }
     }
     r
 }
