@@ -414,7 +414,7 @@ fn parse_entries(
 
     let sentry_url = diagnostics["environment"]["app"]["sentry_url"]
         .as_str()
-        .map(String::from)
+        .map(crate::telemetry::upgrade_sentry_url)
         .or_else(|| {
             if !manifest.login.is_empty() {
                 crate::telemetry::user_issues_url(&manifest.login)
@@ -629,7 +629,9 @@ mod tests {
         assert!(parsed.red_flags.iter().any(|f| f.title.contains("Обрывы")));
         assert_eq!(
             parsed.sentry_url.as_deref(),
-            Some("https://sentry.launcherdg.com/issues/?project=18&query=user.username%3Ai.ivanov")
+            Some(
+                "https://sentry.launcherdg.com/organizations/sentry/explore/discover/homepage/?dataset=errors&field=title&field=project&field=user.display&field=timestamp&name=All%20Errors&project=18&query=user.display%3Ai.ivanov&queryDataset=error-events&sort=-timestamp&statsPeriod=14d&yAxis=count%28%29"
+            )
         );
     }
 

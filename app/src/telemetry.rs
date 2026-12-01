@@ -105,17 +105,50 @@ fn percent_encode_query(s: &str) -> String {
     out
 }
 
-/// Ссылка на события этого пользователя в Sentry (без секретного ключа DSN — только хост, проект и фильтр по юзеру).
-pub fn user_issues_url_from_dsn(dsn: &Dsn, ad_login: &str) -> Option<String> {
+/// Рабочая ссылка Sentry Discover (ошибки конкретного пользователя по `user.display` за 14 дней).
+pub fn user_discover_url(host: &str, project_id: &str, ad_login: &str) -> Option<String> {
     let u = ad_login.trim();
-    if u.is_empty() {
+    let h = host.trim();
+    let p = project_id.trim();
+    if u.is_empty() || h.is_empty() || p.is_empty() {
         return None;
     }
-    let query = percent_encode_query(&format!("user.username:{u}"));
+    let query = percent_encode_query(&format!("user.display:{u}"));
     Some(format!(
-        "https://{}/issues/?project={}&query={}",
-        dsn.host, dsn.project_id, query
+        "https://{h}/organizations/sentry/explore/discover/homepage/?dataset=errors&field=title&field=project&field=user.display&field=timestamp&name=All%20Errors&project={p}&query={query}&queryDataset=error-events&sort=-timestamp&statsPeriod=14d&yAxis=count%28%29"
     ))
+}
+
+/// Ссылка на события этого пользователя в Sentry (без секретного ключа DSN — только хост, проект и фильтр по юзеру).
+pub fn user_issues_url_from_dsn(dsn: &Dsn, ad_login: &str) -> Option<String> {
+    user_discover_url(&dsn.host, &dsn.project_id, ad_login)
+}
+
+/// Конвертирует старую ссылку из пакетов v0.13–v0.14 (`/issues/?project=N&query=user.username%3A...`)
+/// в рабочий URL Discover (`/organizations/sentry/explore/discover/homepage/...`).
+pub fn upgrade_sentry_url(raw: &str) -> String {
+    let s = raw.trim();
+    let Some(rest) = s.strip_prefix("https://") else {
+        return s.to_string();
+    };
+    let Some((host, tail)) = rest.split_once("/issues/?") else {
+        return s.to_string();
+    };
+    let mut project = "";
+    let mut user = "";
+    for pair in tail.split('&') {
+        if let Some(v) = pair.strip_prefix("project=") {
+            project = v;
+        } else if let Some(v) = pair.strip_prefix("query=") {
+            user = v
+                .strip_prefix("user.username%3A")
+                .or_else(|| v.strip_prefix("user.username:"))
+                .or_else(|| v.strip_prefix("user.display%3A"))
+                .or_else(|| v.strip_prefix("user.display:"))
+                .unwrap_or("");
+        }
+    }
+    user_discover_url(host, project, user).unwrap_or_else(|| s.to_string())
 }
 
 /// Ссылка на события пользователя в текущем Sentry (для сводки поддержки и `diagnostics.json`).
@@ -414,7 +447,13 @@ mod tests {
         let url = user_issues_url_from_dsn(&d, "Prasolov_Viktor").unwrap();
         assert_eq!(
             url,
-            "https://sentry.example.com/issues/?project=18&query=user.username%3APrasolov_Viktor"
+            "https://sentry.example.com/organizations/sentry/explore/discover/homepage/?dataset=errors&field=title&field=project&field=user.display&field=timestamp&name=All%20Errors&project=18&query=user.display%3APrasolov_Viktor&queryDataset=error-events&sort=-timestamp&statsPeriod=14d&yAxis=count%28%29"
+        );
+        assert_eq!(
+            upgrade_sentry_url(
+                "https://sentry.example.com/issues/?project=18&query=user.username%3APrasolov_Viktor"
+            ),
+            url
         );
         assert!(!url.contains("abc123"));
     }

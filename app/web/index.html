@@ -294,7 +294,7 @@ input[type=password]::-ms-reveal, input[type=password]::-ms-clear { display: non
 .adm-item:hover { border-color: var(--accent); }
 .adm-item b { font-size: 14px; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .adm-item small { color: var(--muted); font-size: 12px; display: block; }
-dialog#admDlg { border: 0; border-radius: 16px; padding: 0; background: var(--surface); color: var(--ink); width: min(980px, calc(100vw - 32px)); max-height: calc(100vh - 40px); box-shadow: 0 24px 70px rgba(0,0,0,.38); }
+dialog#admDlg { border: 0; border-radius: 16px; padding: 0; background: var(--surface); color: var(--ink); width: min(1060px, calc(100vw - 32px)); max-height: calc(100vh - 36px); box-shadow: 0 24px 70px rgba(0,0,0,.38); }
 dialog#admDlg::backdrop { background: rgba(13,19,27,.55); }
 .adm-mhd { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; padding: 16px 20px 12px; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--surface); z-index: 2; }
 .adm-mhd h2 { margin: 0; font-size: 17px; }
@@ -667,6 +667,7 @@ pre.log { background: var(--surface-2); border-radius: 10px; padding: 12px; over
       <button type="button" role="tab" data-atab="overview" aria-selected="true">Обзор и обращение</button>
       <button type="button" role="tab" data-atab="env" aria-selected="false">Окружение и диагностика</button>
       <button type="button" role="tab" data-atab="history" aria-selected="false">История</button>
+      <button type="button" role="tab" data-atab="security" id="admSecTabBtn" aria-selected="false">Защита</button>
       <button type="button" role="tab" data-atab="log" aria-selected="false">Лог</button>
       <button type="button" role="tab" data-atab="files" aria-selected="false">Файлы пакета</button>
     </div>
@@ -1189,21 +1190,29 @@ function bucket(pts, from, to, step) {
 }
 const PAD_L = 84, PAD_R = 10;
 const xs = (from, to, w) => (t) => PAD_L + (t - from) / (to - from) * (w - PAD_L - PAD_R);
-function ticks(from, to, w) { const out = []; if (range === "day") { const s = 3 * 3600000; for (let t = Math.ceil(from / s) * s; t <= to; t += s) out.push([t, hhmm(t)]); } else { const d = new Date(from); d.setHours(0, 0, 0, 0); for (let t = d.getTime() + 86400000; t <= to; t += 86400000) out.push([t, dayLabel(t)]); }
+function ticks(from, to, w, rng = range) { const out = []; if (rng === "day") { const s = 3 * 3600000; for (let t = Math.ceil(from / s) * s; t <= to; t += s) out.push([t, hhmm(t)]); } else { const d = new Date(from); d.setHours(0, 0, 0, 0); for (let t = d.getTime() + 86400000; t <= to; t += 86400000) out.push([t, dayLabel(t)]); }
   // узкий экран: подписи не налезают — оставляем каждую k-ю (не меньше ~64 px на подпись)
   if (w) { const k = Math.max(1, Math.ceil(out.length * 64 / w)); return out.filter((_, i) => i % k === 0); } return out; }
 const near = (pts, t) => pts.reduce((b, p) => !b || Math.abs(p.t - t) < Math.abs(b.t - t) ? p : b, null);
 const crosses = [];
-function cross(t) { crosses.forEach((c) => c(t)); }
+function cross(t, list = crosses) { list.forEach((c) => c(t)); }
 const ttip = tippy(document.body, { content: "", theme: "vpn", trigger: "manual", placement: "top", followCursor: false, arrow: false, offset: [0, 12], getReferenceClientRect: null });
-function showTip(e, node) { ttip.setProps({ getReferenceClientRect: () => ({ width: 0, height: 0, top: e.clientY, bottom: e.clientY, left: e.clientX, right: e.clientX }) }); ttip.setContent(node); ttip.show(); }
+function showTip(e, node) {
+  const dlg = $("#admDlg");
+  ttip.setProps({
+    appendTo: dlg?.open ? dlg : document.body,
+    getReferenceClientRect: () => ({ width: 0, height: 0, top: e.clientY, bottom: e.clientY, left: e.clientX, right: e.clientX }),
+  });
+  ttip.setContent(node);
+  ttip.show();
+}
 const hideTip = () => ttip.hide();
 const LANES = [["vpn", "VPN включён"], ["ovhS", "Задержка VPN"], ["shareS", "Скорость SVN"], ["inetS", "Интернет"]];
-function renderLanes(pts, from, to, vcMap) {
-  const host = $("#lanes"); host.replaceChildren();
-  const lg = $("#laneLegend"); lg.replaceChildren(...["good", "warn", "bad", "idle"].map((s) => el("span", { class: s }, el("b"), WORD[s])));
+function renderLanes(pts, from, to, vcMap, opts = {}) {
+  const host = opts.host || $("#lanes"); host.replaceChildren();
+  const lg = opts.legend || $("#laneLegend"); lg.replaceChildren(...["good", "warn", "bad", "idle"].map((s) => el("span", { class: s }, el("b"), WORD[s])));
   // Список клиентов VPN — внутри карточки, но ПОД таблицей (без отдельной 5-й полосы)
-  const vlg = $("#vpnLegend");
+  const vlg = opts.vpnLegend || $("#vpnLegend");
   if (vcMap.size) {
     vlg.hidden = false;
     vlg.replaceChildren(el("span", { text: "Клиенты VPN за период:" }), ...[...vcMap.entries()].map(([label, col]) => el("span", { class: "vc-item" }, el("b", { style: `background:${col}` }), label)));
@@ -1211,14 +1220,18 @@ function renderLanes(pts, from, to, vcMap) {
     vlg.hidden = true;
     vlg.replaceChildren();
   }
+  const rng = opts.range || range;
+  const xlist = opts.crosses || crosses;
+  const fbCC = opts.countryCode !== undefined ? opts.countryCode : (S?.country_code || null);
+  const fbCity = opts.city !== undefined ? opts.city : (S?.city || null);
   const hasCustom = pts.some((p) => p.customS && p.customS !== "idle");
   const activeLanes = hasCustom ? [...LANES, ["customS", "Мои сервисы"]] : LANES;
   // Вехи флагов прямо над полосой «VPN включён»: переключение страны VPN или переход на реальную страну при отключении VPN
   const milestones = [];
   let prevKey = null;
   for (const p of pts) {
-    const rcc = p.rc || S?.country_code || null;
-    const rci = p.rci || (p.rc ? null : S?.city) || null;
+    const rcc = p.rc || fbCC || null;
+    const rci = p.rci || (p.rc ? null : fbCity) || null;
     const isVpn = !p.off && !!p.vc_cc;
     const cc = isVpn ? p.vc_cc : (p.off ? rcc : null);
     if (!cc) continue;
@@ -1229,7 +1242,7 @@ function renderLanes(pts, from, to, vcMap) {
     }
   }
   const topH = milestones.length ? 30 : 0;
-  const w = host.clientWidth || 900, row = 22, gap = 8, h = topH + activeLanes.length * (row + gap) + 18, x = xs(from, to, w);
+  const w = host.clientWidth || opts.width || 900, row = 22, gap = 8, h = topH + activeLanes.length * (row + gap) + 18, x = xs(from, to, w);
   const svg = sv("svg", { viewBox: `0 0 ${w} ${h}`, height: h, role: "img", "aria-label": "Где было плохо по времени и переключения стран VPN" });
   if (milestones.length) {
     const ml = sv("text", { x: 0, y: 16 }); ml.textContent = "Страна"; svg.append(ml);
@@ -1265,13 +1278,13 @@ function renderLanes(pts, from, to, vcMap) {
     svg.append(sv("rect", { x: PAD_L, y, width: w - PAD_L - PAD_R, height: row, rx: 4, fill: css("--idle-bg") }));
     for (const p of pts) { if (p[k] === "idle") continue; const x0 = x(p.t - p.step / 2), x1 = x(p.t + p.step / 2); svg.append(sv("rect", { x: x0, y, width: Math.max(1, x1 - x0 - 1), height: row, fill: css("--" + p[k]) })); }
   });
-  for (const [t, l] of ticks(from, to, w)) { const tx = sv("text", { x: x(t), y: h - 2, "text-anchor": "middle" }); tx.textContent = l; svg.append(tx); }
+  for (const [t, l] of ticks(from, to, w, rng)) { const tx = sv("text", { x: x(t), y: h - 2, "text-anchor": "middle" }); tx.textContent = l; svg.append(tx); }
   const cl = sv("line", { y1: topH, y2: h - 16, stroke: css("--ink"), "stroke-width": 1, opacity: 0 }); svg.append(cl);
-  crosses.push((t) => { if (t == null) return cl.setAttribute("opacity", 0); const xx = x(t); cl.setAttribute("x1", xx); cl.setAttribute("x2", xx); cl.setAttribute("opacity", .35); });
+  xlist.push((t) => { if (t == null) return cl.setAttribute("opacity", 0); const xx = x(t); cl.setAttribute("x1", xx); cl.setAttribute("x2", xx); cl.setAttribute("opacity", .35); });
   const hit = sv("rect", { x: PAD_L, y: topH, width: w - PAD_L - PAD_R, height: h - topH - 16, fill: "transparent" });
-  hit.addEventListener("pointermove", (e) => { const r = svg.getBoundingClientRect(); const t = from + ((e.clientX - r.left) * (w / r.width) - PAD_L) / (w - PAD_L - PAD_R) * (to - from); const p = near(pts, t); if (!p) return; cross(p.t);
+  hit.addEventListener("pointermove", (e) => { const r = svg.getBoundingClientRect(); const t = from + ((e.clientX - r.left) * (w / r.width) - PAD_L) / (w - PAD_L - PAD_R) * (to - from); const p = near(pts, t); if (!p) return; cross(p.t, xlist);
     const vCol = p.vpnLabel ? vcMap.get(p.vpnLabel) : null;
-    const rcc = p.rc || S?.country_code || null, rci = p.rci || (p.rc ? null : S?.city) || null;
+    const rcc = p.rc || fbCC || null, rci = p.rci || (p.rc ? null : fbCity) || null;
     showTip(e, el("div", { class: "tip" }, el("span", { class: "mut", text: `${when(p.t - p.step / 2)}–${hhmm(p.t + p.step / 2)}` }),
       ...activeLanes.map(([k, n]) => el("div", { class: "r" }, el("span", { class: "k", text: n }), el("b", { text: WORD[p[k]] }))),
       el("div", { class: "sep" }),
@@ -1279,11 +1292,14 @@ function renderLanes(pts, from, to, vcMap) {
       el("div", { class: "r" }, el("span", { class: "k", text: "Локация без VPN" }), fmtLocNode(rcc, rci)),
       el("div", { class: "r" }, el("span", { class: "k", text: "Локация с VPN" }), p.off ? el("span", { class: "v mut", text: "—" }) : fmtLocNode(p.vc_cc, p.vc_ci)),
     )); });
-  hit.addEventListener("pointerleave", () => { cross(null); hideTip(); });
+  hit.addEventListener("pointerleave", () => { cross(null, xlist); hideTip(); });
   svg.append(hit); host.append(svg);
 }
-function lineChart(host, pts, from, to, cfg) {
-  const w = host.clientWidth || 900, h = 128, top = 8, bottom = 20;
+function lineChart(host, pts, from, to, cfg, opts = {}) {
+  const rng = opts.range || range;
+  const xlist = opts.crosses || crosses;
+  const tks = opts.tickets !== undefined ? opts.tickets : TICKETS;
+  const w = host.clientWidth || opts.width || 900, h = 128, top = 8, bottom = 20;
   const vals = cfg.series.flatMap((s) => pts.map((p) => p[s.key])).filter((v) => v != null);
   let max = cfg.max || Math.max(cfg.min || 1, ...vals, ...(cfg.norm != null ? [cfg.norm * 1.4] : [])) * 1.1;
   const x = xs(from, to, w), y = (v) => top + (1 - Math.min(v, max) / max) * (h - top - bottom);
@@ -1294,15 +1310,15 @@ function lineChart(host, pts, from, to, cfg) {
   if (cfg.norm != null) { const n0 = cfg.norm * (cfg.normLow ?? 0.85), n1 = cfg.norm * (cfg.normHigh ?? 1.15); svg.append(sv("rect", { x: PAD_L, y: y(n1), width: w - PAD_L - PAD_R, height: Math.max(2, y(n0) - y(n1)), fill: css("--norm-band") })); const t = sv("text", { x: w - PAD_R, y: y(n1) - 3, "text-anchor": "end" }); t.textContent = `норма ${cfg.fmt(cfg.norm)}`; svg.append(t); }
   for (const p of pts) if (p.off) svg.append(sv("rect", { x: x(p.t - (p.step || 60000) / 2), y: top, width: Math.max(1, x(p.t + (p.step || 60000) / 2) - x(p.t - (p.step || 60000) / 2)), height: h - top - bottom, fill: css("--off-band") }));
   for (const f of [0, 0.5, 1]) { const v = max * f, yy = y(v); svg.append(sv("line", { x1: PAD_L, x2: w - PAD_R, y1: yy, y2: yy, stroke: css(f ? "--line" : "--axis") })); const t = sv("text", { x: PAD_L - 8, y: yy + 4, "text-anchor": "end" }); t.textContent = cfg.fmt(v); svg.append(t); }
-  for (const [t, l] of ticks(from, to, w)) { const tx = sv("text", { x: x(t), y: h - 4, "text-anchor": "middle" }); tx.textContent = l; svg.append(tx); }
+  for (const [t, l] of ticks(from, to, w, rng)) { const tx = sv("text", { x: x(t), y: h - 4, "text-anchor": "middle" }); tx.textContent = l; svg.append(tx); }
   // отметки «здесь вы отправили запрос в поддержку» (v0.8) — пунктир с номером заявки
   const marks = []; // поверх области наведения — иначе номер не нажать
-  for (const tk of TICKETS) { if (!tk.created_ms || tk.created_ms < from || tk.created_ms > to) continue; const xx = x(tk.created_ms);
+  for (const tk of tks) { if (!tk.created_ms || tk.created_ms < from || tk.created_ms > to) continue; const xx = x(tk.created_ms);
     const g = sv("a", { class: "tmark", href: /^https:\/\//.test(tk.url) ? tk.url : "#", target: "_blank", rel: "noopener" }); const ttl = sv("title"); ttl.textContent = `Запрос ${tk.key} отправлен ${when(tk.created_ms)} — открыть в Jira`; g.append(ttl);
     g.append(sv("line", { x1: xx, x2: xx, y1: top, y2: h - bottom, stroke: css("--accent"), "stroke-dasharray": "3 3", "stroke-width": 1.2 }));
     if (cfg.marks) { const t = sv("text", { x: xx + 4, y: top + 10, fill: css("--accent") }); t.textContent = tk.key; g.append(t); }
     marks.push(g); }
-  const gap = range === "day" ? 25 * 60000 : range === "month" ? 10 * 3600000 : 2.5 * 3600000;
+  const gap = rng === "day" ? 25 * 60000 : rng === "month" ? 10 * 3600000 : 2.5 * 3600000;
   for (const s of cfg.series) {
     let d = "", prev = null;
     for (const p of pts) { const v = p[s.key]; if (v == null) { prev = null; continue; } d += (prev && p.t - prev.t <= gap ? "L" : "M") + x(p.t).toFixed(1) + " " + y(v).toFixed(1); prev = p; }
@@ -1310,25 +1326,26 @@ function lineChart(host, pts, from, to, cfg) {
     else for (const p of pts) if (p[s.key] != null) svg.append(sv("circle", { cx: x(p.t), cy: y(p[s.key]), r: 3, fill: s.color, stroke: css("--surface"), "stroke-width": 1.5 }));
   }
   const cl = sv("line", { y1: top, y2: h - bottom, stroke: css("--ink"), opacity: 0 }); svg.append(cl);
-  crosses.push((t) => { if (t == null) return cl.setAttribute("opacity", 0); const xx = x(t); cl.setAttribute("x1", xx); cl.setAttribute("x2", xx); cl.setAttribute("opacity", .35); });
+  xlist.push((t) => { if (t == null) return cl.setAttribute("opacity", 0); const xx = x(t); cl.setAttribute("x1", xx); cl.setAttribute("x2", xx); cl.setAttribute("opacity", .35); });
   const hit = sv("rect", { x: PAD_L, y: 0, width: w - PAD_L - PAD_R, height: h, fill: "transparent" });
-  hit.addEventListener("pointermove", (e) => { const r = svg.getBoundingClientRect(); const t = from + ((e.clientX - r.left) * (w / r.width) - PAD_L) / (w - PAD_L - PAD_R) * (to - from); const p = near(pts, t); if (!p) return; cross(p.t);
+  hit.addEventListener("pointermove", (e) => { const r = svg.getBoundingClientRect(); const t = from + ((e.clientX - r.left) * (w / r.width) - PAD_L) / (w - PAD_L - PAD_R) * (to - from); const p = near(pts, t); if (!p) return; cross(p.t, xlist);
     showTip(e, el("div", { class: "tip" }, el("span", { class: "mut", text: p.step ? `${when(p.t - p.step / 2)}–${hhmm(p.t + p.step / 2)}, медиана` : when(p.t) }),
       ...cfg.series.map((s) => el("div", { class: "r" }, el("span", { class: "k" }, el("i", { style: `background:${s.color}` }), s.name), el("b", { text: p[s.key] == null ? (p.off ? "VPN выкл." : "—") : cfg.fmt(p[s.key]) }))),
       p.vpnLabel ? el("span", { class: "mut", text: `VPN: ${p.vpnLabel}` }) : null,
       cfg.norm != null ? el("span", { class: "mut", text: `норма ${cfg.fmt(cfg.norm)}` }) : null)); });
-  hit.addEventListener("pointerleave", () => { cross(null); hideTip(); });
+  hit.addEventListener("pointerleave", () => { cross(null, xlist); hideTip(); });
   svg.append(hit, ...marks); wrap.append(svg); host.append(wrap);
 }
-function renderCharts(pts, from, to) {
-  const host = $("#charts"); host.replaceChildren(); const b = S?.snapshot?.baseline || {};
+function renderCharts(pts, from, to, opts = {}) {
+  const host = opts.host || $("#charts"); host.replaceChildren();
+  const rng = opts.range || range;
   const th = TH();
-  lineChart(host, pts, from, to, { title: "Оценка VPN", marks: true, max: 100, fmt: (v) => num(v), series: [{ key: "score", name: "Оценка", color: css("--s1") }] });
-  lineChart(host, pts, from, to, { title: `Задержка VPN до офиса, мс (норма до ${num(th.vpn_good_ms)})`, fmt: (v) => `${num(v)} мс`, norm: th.vpn_good_ms, normLow: 0, normHigh: 1, series: [{ key: "lat", name: "Задержка VPN", color: css("--s1") }] });
-  if (pts.some((p) => p.spd != null)) lineChart(host, pts, from, to, { title: `Скорость SVN, Мбит/с (норма от ${num(th.svn_good_mbps)})`, fmt: (v) => num(v, 1), norm: th.svn_good_mbps, normLow: 1, normHigh: 3, series: [{ key: "spd", name: "Скорость SVN", color: css("--s3") }] });
-  const inetSeries = [{ key: "inetRaw", name: "Скачивание", color: css("--s2"), dots: range === "day" }];
-  if (pts.some((p) => p.ul != null)) inetSeries.push({ key: "ul", name: "Отдача", color: css("--vc1"), dots: range === "day" });
-  lineChart(host, pts, from, to, { title: "Интернет без VPN, Мбит/с", fmt: (v) => num(v, 1), series: inetSeries });
+  lineChart(host, pts, from, to, { title: "Оценка VPN", marks: true, max: 100, fmt: (v) => num(v), series: [{ key: "score", name: "Оценка", color: css("--s1") }] }, opts);
+  lineChart(host, pts, from, to, { title: `Задержка VPN до офиса, мс (норма до ${num(th.vpn_good_ms)})`, fmt: (v) => `${num(v)} мс`, norm: th.vpn_good_ms, normLow: 0, normHigh: 1, series: [{ key: "lat", name: "Задержка VPN", color: css("--s1") }] }, opts);
+  if (pts.some((p) => p.spd != null)) lineChart(host, pts, from, to, { title: `Скорость SVN, Мбит/с (норма от ${num(th.svn_good_mbps)})`, fmt: (v) => num(v, 1), norm: th.svn_good_mbps, normLow: 1, normHigh: 3, series: [{ key: "spd", name: "Скорость SVN", color: css("--s3") }] }, opts);
+  const inetSeries = [{ key: "inetRaw", name: "Скачивание", color: css("--s2"), dots: rng === "day" }];
+  if (pts.some((p) => p.ul != null)) inetSeries.push({ key: "ul", name: "Отдача", color: css("--vc1"), dots: rng === "day" });
+  lineChart(host, pts, from, to, { title: "Интернет без VPN, Мбит/с", fmt: (v) => num(v, 1), series: inetSeries }, opts);
 }
 function incidents(lanes, raw) {
   const kinds = [["vpn", "VPN в офис выключен"], ["ovhS", "Долгая задержка VPN"], ["shareS", "SVN качал медленно"], ["inetS", "Нет или слабый интернет"], ["customS", "Добавленный сервис не отвечал"]];
@@ -1707,28 +1724,24 @@ function shieldSvg(st) {
   else s.append(sv("path", { d: "M9 12h6", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round" }));
   return s;
 }
-function renderSecurity() {
-  const sec = S?.security, busy = !!S?.security_checking;
-  const tabLink = $("#secTabLink");
-  if (tabLink) {
-    const showDot = sec && (sec.status === "warn" || sec.status === "bad");
-    tabLink.replaceChildren(document.createTextNode("Защита"), ...(showDot ? [el("span", { class: `sec-tab-dot ${sec.status}`, "aria-hidden": "true" })] : []));
-  }
-  const hero = $("#secHero"), grid = $("#secGrid"), priv = $("#secPrivPre");
-  if (!hero || !grid) return;
+function renderSecurityInto(hero, grid, priv, sec, opts = {}) {
+  const busy = !!opts.busy, readOnly = !!opts.readOnly;
   const st = sec?.status || "idle";
-  const btn = el("button", { class: busy ? "btn busy" : "btn", type: "button", text: busy ? "Проверяю…" : "Проверить защиту" });
-  if (busy) btn.disabled = true;
-  btn.addEventListener("click", async () => { btn.disabled = true; btn.classList.add("busy"); btn.textContent = "Проверяю…"; await api("/api/security/check", { method: "POST", body: "{}" }).catch(() => {}); poll(true); });
-  const title = sec ? sec.title : busy ? "Проверяю защиту ПК…" : "Диагностика защиты ПК";
-  const sub = sec ? `${sec.subtitle}${sec.checked_at_ms ? ` · проверено в ${hhmm(sec.checked_at_ms)}` : ""}` : "Проверка антивируса, защиты от вымогателей, BitLocker, брандмауэра и обновлений Windows без прав администратора.";
+  let btn = null;
+  if (!readOnly) {
+    btn = el("button", { class: busy ? "btn busy" : "btn", type: "button", text: busy ? "Проверяю…" : "Проверить защиту" });
+    if (busy) btn.disabled = true;
+    btn.addEventListener("click", async () => { btn.disabled = true; btn.classList.add("busy"); btn.textContent = "Проверяю…"; await api("/api/security/check", { method: "POST", body: "{}" }).catch(() => {}); poll(true); });
+  }
+  const title = sec ? sec.title : busy ? "Проверяю защиту ПК…" : (readOnly ? "Данные защиты ПК отсутствуют" : "Диагностика защиты ПК");
+  const sub = sec ? `${sec.subtitle}${sec.checked_at_ms ? ` · проверено в ${hhmm(sec.checked_at_ms)}` : ""}` : (readOnly ? "В этом пакете диагностики нет блока security (возможно, старая версия приложения или проверка ещё не завершилась)." : "Проверка антивируса, защиты от вымогателей, BitLocker, брандмауэра и обновлений Windows без прав администратора.");
   hero.replaceChildren(
     el("div", { class: `sec-shield-big ${st}` }, shieldSvg(st)),
     el("div", {}, el("b", { text: title }), el("span", { text: sub })),
-    btn,
+    ...(btn ? [btn] : []),
   );
   if (!sec) {
-    grid.replaceChildren(el("div", { class: "card", style: "grid-column:1/-1" }, el("p", { class: "sub", style: "margin:0", text: busy ? "Собираю данные из Windows Security Center, Defender и BitLocker…" : "Нажмите «Проверить защиту» или подождите несколько секунд после запуска." })));
+    grid.replaceChildren(el("div", { class: "card", style: "grid-column:1/-1" }, el("p", { class: "sub", style: "margin:0", text: busy ? "Собираю данные из Windows Security Center, Defender и BitLocker…" : (readOnly ? "Блок защиты ПК отсутствует в diagnostics.json." : "Нажмите «Проверить защиту» или подождите несколько секунд после запуска.") })));
     if (priv) priv.textContent = "Нет данных — проверка ещё не выполнялась.";
     return;
   }
@@ -1736,7 +1749,7 @@ function renderSecurity() {
   grid.replaceChildren(...(sec.blocks || []).map((b) => {
     const kv = el("div", { class: "sec-kv" }, ...(b.details || []).map(([k, v]) => el("div", { class: "r" }, el("span", { class: "k", text: k }), el("span", { class: "v", text: v }))));
     const updList = b.id === "system" && sec.updates?.recent_updates?.length
-      ? el("details", { class: "sec-upd-list" },
+      ? el("details", { class: "sec-upd-list", open: readOnly ? "" : null },
           el("summary", { text: `Последние обновления Windows (${sec.updates.recent_updates.length})` }),
           el("ul", {}, ...sec.updates.recent_updates.map((u) => {
             const cleanTitle = u.kb ? (u.title || "").replace(new RegExp(`\\s*\\(${u.kb}\\)`, "i"), "").trim() : (u.title || "");
@@ -1747,7 +1760,7 @@ function renderSecurity() {
           })),
         )
       : null;
-    const acts = (b.actions && b.actions.length) ? b.actions : (b.action_target ? [[b.action_label || "Открыть настройки", b.action_target]] : []);
+    const acts = !readOnly ? ((b.actions && b.actions.length) ? b.actions : (b.action_target ? [[b.action_label || "Открыть настройки", b.action_target]] : [])) : [];
     const act = acts.length ? el("div", { class: "row" }, ...acts.map(([label, target]) => {
       const ab = el("button", { class: "btn ghost sm", type: "button", text: label || "Открыть настройки" });
       ab.addEventListener("click", () => api("/api/security/open", { method: "POST", body: JSON.stringify({ target }) }).catch(() => {}));
@@ -1774,9 +1787,20 @@ function renderSecurity() {
     priv.textContent = `Строка в сводке Jira:\n${sec.jira_line}\n\nСтруктурированные данные (diagnostics.json → security):\n${JSON.stringify(summaryObj, null, 2)}`;
   }
 }
+function renderSecurity() {
+  const sec = S?.security, busy = !!S?.security_checking;
+  const tabLink = $("#secTabLink");
+  if (tabLink) {
+    const showDot = sec && (sec.status === "warn" || sec.status === "bad");
+    tabLink.replaceChildren(document.createTextNode("Защита"), ...(showDot ? [el("span", { class: `sec-tab-dot ${sec.status}`, "aria-hidden": "true" })] : []));
+  }
+  const hero = $("#secHero"), grid = $("#secGrid"), priv = $("#secPrivPre");
+  if (!hero || !grid) return;
+  renderSecurityInto(hero, grid, priv, sec, { busy, readOnly: false });
+}
 
 // ---------- СКРЫТЫЙ РАЗДЕЛ #admin И МОДАЛКА ДИАГНОСТИКИ ПАКЕТОВ (v0.14) ----------
-let ADM_CUR = null, ADM_TAB = "overview", ADM_LOG_FILTER = "all", ADM_LOG_Q = "", ADM_FILE_SEL = 0;
+let ADM_CUR = null, ADM_TAB = "overview", ADM_HIST_RANGE = "day", ADM_LOG_FILTER = "all", ADM_LOG_Q = "", ADM_FILE_SEL = 0;
 
 function renderPassportLinks() {
   const u = S?.passport_url;
@@ -1898,8 +1922,14 @@ $("#admDlgTabs")?.addEventListener("click", (e) => {
 });
 
 function openAdminModal(bundle) {
-  ADM_CUR = bundle; ADM_TAB = "overview"; ADM_LOG_FILTER = "all"; ADM_LOG_Q = ""; ADM_FILE_SEL = 0;
+  ADM_CUR = bundle; ADM_TAB = "overview"; ADM_HIST_RANGE = "day"; ADM_LOG_FILTER = "all"; ADM_LOG_Q = ""; ADM_FILE_SEL = 0;
   $("#admDlgTabs").querySelectorAll("button").forEach((x) => x.setAttribute("aria-selected", String(x.dataset.atab === "overview")));
+  const secBtn = $("#admSecTabBtn");
+  if (secBtn) {
+    const sst = bundle.diagnostics?.security?.status;
+    const showDot = sst === "warn" || sst === "bad";
+    secBtn.replaceChildren(document.createTextNode("Защита"), ...(showDot ? [el("span", { class: `sec-tab-dot ${sst}`, "aria-hidden": "true" })] : []));
+  }
   $("#admDlgTitle").textContent = bundle.title || bundle.filename || "Пакет диагностики";
   const m = bundle.manifest || {};
   const metaParts = [
@@ -1916,41 +1946,147 @@ function openAdminModal(bundle) {
   if (bundle.ticket_url && /^https:\/\//.test(bundle.ticket_url)) { tb.href = bundle.ticket_url; tb.textContent = `${bundle.ticket_key || "Тикет"} ↗`; tb.hidden = false; } else tb.hidden = true;
   const flags = bundle.red_flags || [];
   $("#admDlgFlags").replaceChildren(...flags.map((f) => el("div", { class: `adm-flag ${f.level || "info"}` }, el("b", { text: f.title }), el("span", { text: f.detail }))));
-  renderAdminPane();
   const dlg = $("#admDlg");
   if (!dlg.open) dlg.showModal();
+  renderAdminPane();
 }
 
-function renderAdminHistorySvg(records) {
-  if (!records.length) return el("p", { class: "sub", text: "В пакете нет записей истории." });
-  const w = 860, h = 150, pl = 42, pr = 14, pt = 14, pb = 24;
-  const s = sv("svg", { viewBox: `0 0 ${w} ${h}`, width: String(w), height: String(h), style: "width:100%;height:auto;display:block" });
-  const t0 = records[0].t, t1 = Math.max(t0 + 1, records[records.length - 1].t);
-  const xOf = (t) => pl + ((t - t0) / (t1 - t0)) * (w - pl - pr);
-  const yScore = (v) => pt + (1 - Math.max(0, Math.min(100, v)) / 100) * (h - pt - pb);
-  for (const g of [0, 50, 70, 100]) {
-    const y = yScore(g);
-    s.append(sv("line", { x1: pl, x2: w - pr, y1: y, y2: y, stroke: "var(--line)", "stroke-dasharray": g === 70 ? "4 3" : "" }));
-    const lbl = sv("text", { x: pl - 6, y: y + 4, "text-anchor": "end", fill: "var(--muted)", "font-size": 10 });
-    lbl.textContent = String(g); s.append(lbl);
+function admPickRecords(b, rng) {
+  const m = b.metrics || {};
+  const byKey = (k) => (m[k]?.records || []).slice().sort((a, c) => (a.t || 0) - (c.t || 0));
+  const map = { day: ["metrics_1d.json", "metrics_7d.json", "metrics_30d.json"], week: ["metrics_7d.json", "metrics_30d.json", "metrics_1d.json"], month: ["metrics_30d.json", "metrics_7d.json", "metrics_1d.json"] };
+  for (const k of map[rng] || map.day) {
+    const r = byKey(k);
+    if (r.length) return { recs: r, file: k };
   }
-  let d = "";
-  for (const r of records) {
-    const x = xOf(r.t);
-    if (r.b === "novpn" || r.c === "red") {
-      s.append(sv("rect", { x: x - 2, y: pt, width: 4, height: h - pt - pb, fill: "var(--off-band)" }));
-    }
-    if (r.s != null) {
-      d += (d ? " L" : "M") + `${x.toFixed(1)} ${yScore(r.s).toFixed(1)}`;
-      s.append(sv("circle", { cx: x, cy: yScore(r.s), r: 2.3, fill: r.c === "green" ? "var(--good)" : r.c === "yellow" ? "var(--warn)" : "var(--bad)" }));
-    }
+  return { recs: [], file: null };
+}
+
+function renderAdminHistoryTab(host, b, dg, env) {
+  const spanMs = { day: 86400000, week: 7 * 86400000, month: 30 * 86400000 }[ADM_HIST_RANGE] || 86400000;
+  const { recs, file } = admPickRecords(b, ADM_HIST_RANGE);
+  const seg = el("div", { class: "seg", role: "group", "aria-label": "Период истории пакета" },
+    ...[["day", "Сутки"], ["week", "7 дней"], ["month", "30 дней"]].map(([r, label]) => {
+      const btn = el("button", { type: "button", "aria-pressed": String(ADM_HIST_RANGE === r), text: label });
+      btn.addEventListener("click", () => { ADM_HIST_RANGE = r; renderAdminPane(); });
+      return btn;
+    }),
+  );
+  const info = el("span", { class: "st" });
+  const topBar = el("div", { class: "filters" }, seg, info);
+
+  if (!recs.length) {
+    host.replaceChildren(topBar, el("div", { class: "card" }, el("div", { class: "empty", text: "В пакете нет файлов метрик (metrics_{1,7,30}d.json)." })));
+    return;
   }
-  if (d) s.append(sv("path", { d, fill: "none", stroke: "var(--s1)", "stroke-width": 1.8 }));
-  const fmtT = (t) => new Date(t).toLocaleString("ru-RU", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
-  const tx0 = sv("text", { x: pl, y: h - 5, fill: "var(--muted)", "font-size": 10.5 }); tx0.textContent = fmtT(t0);
-  const tx1 = sv("text", { x: w - pr, y: h - 5, "text-anchor": "end", fill: "var(--muted)", "font-size": 10.5 }); tx1.textContent = fmtT(t1);
-  s.append(tx0, tx1);
-  return el("div", { class: "adm-chart" }, el("div", { class: "st", style: "margin-bottom:6px", text: `Оценка VPN (0–100) по ${records.length} проверкам` }), s);
+
+  const lastT = recs[recs.length - 1].t || Date.now();
+  const to = Math.max(lastT, b.manifest?.created_at_ms || lastT);
+  const from = to - spanMs;
+  const inWin = recs.filter((r) => r.t >= from && r.t <= to);
+  const useRecs = inWin.length >= 2 ? inWin : recs;
+  const effFrom = inWin.length >= 2 ? from : Math.min(useRecs[0].t, to - 3600000);
+  const raw = prepare(useRecs);
+  const step = ADM_HIST_RANGE === "day" ? 600000 : ADM_HIST_RANGE === "month" ? 4 * 3600000 : 3600000;
+  const lanes = bucket(raw, effFrom, to, step);
+  const lines = ADM_HIST_RANGE === "day" ? raw : lanes;
+  const vcMap = buildVpnColors(raw);
+  const list = incidents(lanes, raw);
+
+  if (ADM_HIST_RANGE === "day") {
+    info.textContent = `${useRecs.length} проверок (${file}) · полосы — по 10 минут`;
+  } else {
+    const periodLabel = ADM_HIST_RANGE === "month" ? "за 30 дней" : "за неделю";
+    const stepLabel = ADM_HIST_RANGE === "month" ? "по 4 часа" : "по часам";
+    const total = list.reduce((a, i) => a + (i.end - i.start), 0);
+    const mLat = median(raw.map((p) => p.lat)), mSpd = median(raw.map((p) => p.spd));
+    const parts = [
+      list.length ? `${periodLabel} плохо было ${list.length} раз, всего ${dur(total)}` : `${periodLabel} всё было в норме`,
+      mLat != null ? `обычная задержка VPN ${num(mLat)} мс` : null,
+      mSpd != null ? `SVN ${num(mSpd, 1)} Мбит/с` : null,
+    ].filter(Boolean);
+    info.textContent = `${useRecs.length} проверок (${file}) · ${stepLabel} — ${parts.join("; ")}`;
+  }
+
+  const laneLegend = el("div", { class: "legend" });
+  const lanesHost = el("div", { class: "chart" });
+  const vpnLegend = el("div", { class: "legend vc-legend", hidden: true });
+  const lanesCard = el("div", { class: "card" },
+    el("h2", { text: "Где было плохо" }),
+    el("p", { class: "sub", text: "Точная копия пользовательского графика: VPN включён, задержка VPN, скорость SVN и интернет, с флагами-вехами стран." }),
+    laneLegend, lanesHost, vpnLegend,
+  );
+
+  const chartsHost = el("div");
+  const chartsCard = el("div", { class: "card" },
+    el("h2", { text: "Как менялось" }),
+    el("p", { class: "sub", text: "Зелёная полоса — норма из настроек, розовая — VPN был выключен." }),
+    chartsHost,
+  );
+
+  const incHost = el("div");
+  if (!list.length) {
+    incHost.append(el("div", { class: "empty", text: "За этот период инцидентов не зафиксировано." }));
+  } else {
+    const tb = el("tbody", {}, ...list.slice(0, 30).map((i) => el("tr", {},
+      el("td", { class: "num", text: when(i.start) }),
+      el("td", { class: "num", text: dur(i.end - i.start) }),
+      el("td", {}, badge("bad", i.name)),
+      el("td", {}, renderVpnCell(i.clients, vcMap)),
+      el("td", { class: "num", text: i.worst }),
+    )));
+    incHost.append(el("div", { class: "tablewrap" }, el("table", {},
+      el("thead", {}, el("tr", {}, ...["Когда", "Сколько длилось", "Что", "Клиент VPN", "Худшее"].map((t) => el("th", { text: t })))),
+      tb,
+    )));
+  }
+  const incCard = el("div", { class: "card" }, el("h2", { text: "Когда было плохо" }), incHost);
+
+  const cls = dg.vpn_clients_week || [];
+  const clsCard = cls.length ? el("div", { class: "card" },
+    el("h2", { text: "Клиенты VPN за неделю" }),
+    el("div", { class: "tablewrap" }, el("table", {},
+      el("thead", {}, el("tr", {}, ...["Клиент / профиль", "Проверок", "VPN, мс", "SVN, Мбит/с", "Плохо"].map((h) => el("th", { text: h })))),
+      el("tbody", {}, ...cls.map((c) => el("tr", {},
+        el("td", { text: [c.client, c.version ? "v" + c.version : "", c.profile].filter(Boolean).join(" · ") }),
+        el("td", { class: "num", text: String(c.checks || 0) }),
+        el("td", { class: "num", text: c.vpn_ms != null ? String(Math.round(c.vpn_ms)) : "—" }),
+        el("td", { class: "num", text: c.svn_mbps != null ? num(c.svn_mbps, 1) : "—" }),
+        el("td", { class: "num", text: `${num((c.bad || 0) * 100)}%` }),
+      ))),
+    )),
+  ) : null;
+
+  const nets = dg.networks_week || [];
+  const KIND = { wifi: "Wi‑Fi", cable: "кабель", phone: "телефон" };
+  const netsCard = nets.length ? el("div", { class: "card" },
+    el("h2", { text: "Сети за неделю" }),
+    el("div", { class: "tablewrap" }, el("table", {},
+      el("thead", {}, el("tr", {}, ...["Сеть", "Проверок", "Интернет", "VPN, мс", "SVN, Мбит/с", "Плохо"].map((h) => el("th", { text: h })))),
+      el("tbody", {}, ...nets.map((n) => el("tr", {},
+        el("td", {}, el("b", { text: n.name }), el("span", { class: "st", text: ` ${KIND[n.kind] || n.kind || ""}${n.signal != null ? ` · сигнал ${n.signal}%` : ""}` })),
+        el("td", { class: "num", text: String(n.checks || 0) }),
+        el("td", { class: "num", text: n.inet_mbps != null ? `${num(n.inet_mbps, 1)} Мбит/с` : "—" }),
+        el("td", { class: "num", text: n.vpn_ms != null ? `${num(n.vpn_ms)} мс` : "—" }),
+        el("td", { class: "num", text: n.svn_mbps != null ? num(n.svn_mbps, 1) : "—" }),
+        el("td", { class: "num", text: `${num((n.bad || 0) * 100)}%` }),
+      ))),
+    )),
+  ) : null;
+
+  host.replaceChildren(topBar, lanesCard, chartsCard, incCard, ...[clsCard, netsCard].filter(Boolean));
+  const admCrosses = [];
+  const cw = Math.max(600, host.clientWidth - 40);
+  const admTickets = b.ticket_key && b.manifest?.created_at_ms
+    ? [{ key: b.ticket_key, url: b.ticket_url || "#", created_ms: b.manifest.created_at_ms }]
+    : [];
+  renderLanes(lanes, effFrom, to, vcMap, {
+    host: lanesHost, legend: laneLegend, vpnLegend, crosses: admCrosses, range: ADM_HIST_RANGE, width: cw,
+    countryCode: env.location?.country_code || null, city: env.location?.city || null,
+  });
+  renderCharts(lines, effFrom, to, {
+    host: chartsHost, crosses: admCrosses, range: ADM_HIST_RANGE, width: cw, tickets: admTickets,
+  });
 }
 
 function renderAdminPane() {
@@ -2010,22 +2146,19 @@ function renderAdminPane() {
         )))) : el("p", { class: "sub", text: "Пошаговая диагностика в пакете отсутствует." }),
     );
   } else if (ADM_TAB === "history") {
-    const m1 = b.metrics?.["metrics_1d.json"]?.records || [];
-    const m7 = b.metrics?.["metrics_7d.json"]?.records || [];
-    const recs = m1.length >= 2 ? m1 : m7;
-    const nets = dg.networks_week || [];
-    const cls = dg.vpn_clients_week || [];
-    host.replaceChildren(
-      renderAdminHistorySvg(recs),
-      cls.length ? el("div", {}, el("h3", { style: "margin:10px 0 6px;font-size:14px", text: "Клиенты VPN за неделю" }),
-        el("table", { style: "width:100%;font-size:12.5px" },
-          el("thead", {}, el("tr", {}, ...["Клиент / профиль", "Проверок", "VPN, мс", "SVN, Мбит/с", "Плохо"].map((h) => el("th", { text: h })))),
-          el("tbody", {}, ...cls.map((c) => el("tr", {}, el("td", { text: [c.client, c.version ? "v" + c.version : "", c.profile].filter(Boolean).join(" · ") }), el("td", { text: String(c.checks || 0) }), el("td", { text: c.vpn_ms != null ? String(Math.round(c.vpn_ms)) : "—" }), el("td", { text: c.svn_mbps != null ? num(c.svn_mbps, 1) : "—" }), el("td", { text: `${num((c.bad || 0) * 100)}%` })))))) : null,
-      nets.length ? el("div", {}, el("h3", { style: "margin:10px 0 6px;font-size:14px", text: "Сети за неделю" }),
-        el("table", { style: "width:100%;font-size:12.5px" },
-          el("thead", {}, el("tr", {}, ...["Сеть", "Проверок", "Интернет", "VPN, мс", "SVN", "Плохо"].map((h) => el("th", { text: h })))),
-          el("tbody", {}, ...nets.map((n) => el("tr", {}, el("td", { text: `${n.name} (${n.kind || "?"})` }), el("td", { text: String(n.checks || 0) }), el("td", { text: n.inet_mbps != null ? num(n.inet_mbps, 1) : "—" }), el("td", { text: n.vpn_ms != null ? String(Math.round(n.vpn_ms)) : "—" }), el("td", { text: n.svn_mbps != null ? num(n.svn_mbps, 1) : "—" }), el("td", { text: `${num((n.bad || 0) * 100)}%` })))))) : null,
+    renderAdminHistoryTab(host, b, dg, env);
+  } else if (ADM_TAB === "security") {
+    const hero = el("div", { class: "sec-hero" });
+    const grid = el("div", { class: "sec-grid" });
+    const privPre = el("pre", { class: "adm-pre" });
+    const privCard = el("div", { class: "card", style: "margin-top:12px" },
+      el("details", {},
+        el("summary", { style: "cursor:pointer;font-size:13.5px;font-weight:600", text: "Строка для Jira и структурированные данные защиты (diagnostics.json → security)" }),
+        el("div", { style: "margin-top:8px" }, privPre),
+      ),
     );
+    host.replaceChildren(hero, grid, privCard);
+    renderSecurityInto(hero, grid, privPre, dg.security || null, { readOnly: true });
   } else if (ADM_TAB === "log") {
     const lines = (b.log_text || "").split("\n");
     const pre = el("pre", { class: "adm-pre" });
