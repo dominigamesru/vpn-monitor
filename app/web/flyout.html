@@ -300,6 +300,13 @@ svg.branchline path { fill: none; stroke-width: 2; }
 .wz-spin { width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid var(--accent); border-right-color: transparent; display: inline-block; animation: spin .9s linear infinite; }
 .ft .wz-ft-l { font-size: 12px; color: var(--ink); font-weight: 600; }
 .ft .wz-ft-r { font-size: 11.5px; color: var(--muted); }
+.ft .wz-quit { border: 0; background: none; color: var(--muted); font-size: 11.5px; padding: 3px 6px; border-radius: 6px; }
+.ft .wz-quit:hover { background: var(--bg-2); color: var(--bad); }
+.menu button.danger { color: var(--bad); }
+.menu button.danger:hover { background: var(--bad-bg); }
+.menu .pill { font-size: 11px; padding: 1px 7px; border-radius: 999px; background: var(--bg-2); color: var(--muted); font-weight: 600; }
+.menu .pill.on { background: var(--good-bg); color: var(--good); }
+html.fly-hidden * { animation-play-state: paused !important; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 </style>
 </head>
@@ -413,6 +420,7 @@ const ICON = {
   history: "M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2",
   help: "M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h.01",
   gear: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z",
+  power: "M12 3v9M18.4 6.6a9 9 0 1 1-12.8 0",
   auto: "M12 3a9 9 0 1 0 0 18zM12 3a9 9 0 0 1 0 18",
   vRoute: "M6 4v16M6 6h.01M6 12h.01M6 18h.01M10 6h8M10 12h6M10 18h8",
   vDash: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",
@@ -1023,6 +1031,23 @@ function pauseItems(m) {
   else m.append(h("div", { class: "head" }, h("div", {}, h("b", { text: "Пауза проверок" }), h("span", { text: "VPN не проверяется, уведомлений нет. Продолжить можно в любой момент." })),
       h("button", { class: "ib", type: "button", "aria-label": "Закрыть без паузы", title: "Закрыть без паузы", onclick: closePop }, icon("close"))), ...[["30 минут", 30], ["1 час", 60], ["До конца дня", 0]].map(([n, v]) => h("button", { type: "button", onclick: () => set({ minutes: v }) }, h("span", { text: n }))));
 }
+function powerItems(m) {
+  const autoOn = !!S?.autostart;
+  m.append(
+    h("div", { class: "head" },
+      h("div", {}, h("b", { text: "Приложение" }), h("span", { text: "Автозапуск и выход из Domini VPN Monitor." })),
+      h("button", { class: "ib", type: "button", "aria-label": "Закрыть меню", title: "Закрыть", onclick: closePop }, icon("close")),
+    ),
+    h("button", { type: "button", onclick: async () => {
+      const next = !S?.autostart;
+      const r = await api("/api/autostart", { method: "POST", body: JSON.stringify({ on: next }) }).catch(() => null);
+      if (r && typeof r.autostart === "boolean") S.autostart = r.autostart;
+      toast(S.autostart ? "Автозапуск включён" : "Автозапуск выключен");
+      closePop();
+    } }, h("span", { text: "Запускать при входе в Windows" }), h("span", { class: `pill${autoOn ? " on" : ""}`, text: autoOn ? "вкл" : "выкл" })),
+    h("button", { class: "danger", type: "button", onclick: () => { closePop(); toApp("quit"); } }, h("span", { text: "Закрыть приложение" })),
+  );
+}
 function footer() {
   const r = R(), login = S?.login;
   const ust = !login ? "warn" : r ? r.st_user : "good";
@@ -1037,7 +1062,8 @@ function footer() {
     (() => { const b = ib("refresh", S?.checking ? "Проверяю…" : "Проверить сейчас", false, checkNow); if (S?.checking) { b.classList.add("busy"); b.disabled = true; } return b; })(), pauseBtn,
     ib("help", "Поддержка в Jira: открыть запрос со сводкой, диагностикой и логом", false, () => toApp("open:settings/support")),
     ib("history", "История за сутки и неделю", false, () => toApp("open:history")),
-    ib("gear", "Настройки: вид меню, уведомления, обновления, вход", false, () => toApp("open:settings")));
+    ib("gear", "Настройки: вид меню, уведомления, обновления, вход", false, () => toApp("open:settings")),
+    ib("power", "Автозапуск и выход из приложения", false, (e) => openPop(e.currentTarget, powerItems)));
 }
 
 // ---------- панель «Пауза» вместо содержимого ----------
@@ -1123,6 +1149,7 @@ function wzFooter() {
     h("span", { class: "wz-ft-l", text: `Шаг ${WZ.step} из 3` }),
     h("span", { class: "sp" }),
     h("span", { class: "wz-ft-r", text: "Мастер настройки" }),
+    h("button", { class: "wz-quit", type: "button", title: "Закрыть Domini VPN Monitor", text: "Выйти", onclick: () => toApp("quit") }),
   );
 }
 async function wzSubmitLogin(e) {
@@ -1306,6 +1333,9 @@ let timer = null, fails = 0;
 function progressToast(pg) {
   if (pg?.steps?.length) { const s = pg.steps[pg.last ?? pg.steps.length - 1]; progressToast.was = true; if (s.text !== progressToast.txt) { progressToast.txt = s.text; toast(s.text, true); } return; }
   if (progressToast.was && !S?.checking) { progressToast.was = false; progressToast.txt = ""; toast("Проверка закончена"); } }
+// В скрытом окне WebView2 не опрашиваем сервер каждые 5 с и не крутим анимации — просыпаемся в shown().
+let flyVisible = !window.ipc;
+if (!flyVisible) document.documentElement.classList.add("fly-hidden");
 async function refresh() {
   clearTimeout(timer);
   try {
@@ -1316,11 +1346,14 @@ async function refresh() {
     fails += 1; report(`данные: ${e.message || e}`);
     if (fails >= 2 || !S) { $("#root").replaceChildren(h("div", { class: "err" }, h("b", { text: "Нет ответа от VPN Monitor" }), h("span", { text: "Пробую снова каждые 5 секунд. Если не проходит — перезапустите приложение." }))); fit(); }
   }
-  timer = setTimeout(refresh, S?.checking ? 600 : 5000);
+  if (flyVisible) timer = setTimeout(refresh, S?.checking ? 600 : 5000);
 }
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") { if (popFor) closePop(); else toApp("hide"); } });
 $("#scrim").addEventListener("click", closePop);
-window.vpnmon = { shown: () => { closePop(); lastH = 0; refresh(); } };
+window.vpnmon = {
+  shown: () => { flyVisible = true; document.documentElement.classList.remove("fly-hidden"); closePop(); lastH = 0; refresh(); },
+  hidden: () => { flyVisible = false; clearTimeout(timer); document.documentElement.classList.add("fly-hidden"); closePop(); },
+};
 refresh();
 </script>
 </body>

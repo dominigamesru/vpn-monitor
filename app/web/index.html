@@ -472,8 +472,8 @@ pre.log { background: var(--surface-2); border-radius: 10px; padding: 12px; over
     </div>
     <div class="card">
       <div class="row" style="justify-content:space-between">
-        <div><h2>Удалить с этого компьютера</h2><p class="sub" style="margin:0">Уберёт автозапуск, вход AD и папку приложения.</p></div>
-        <div class="row"><button class="btn danger" id="unBtn">Удалить</button><button class="btn danger" id="unYes" hidden>Да, удалить</button></div>
+        <div><h2>Управление приложением</h2><p class="sub" style="margin:0">Закрыть иконку в трее до следующего запуска или полностью удалить приложение (автозапуск, вход AD, папку и запись в «Установка и удаление программ»).</p></div>
+        <div class="row"><button class="btn ghost" id="quitBtn" type="button">Закрыть приложение</button><button class="btn danger" id="unBtn" type="button">Удалить</button><button class="btn danger" id="unYes" type="button" hidden>Да, удалить</button></div>
       </div>
     </div>
   </section>
@@ -1405,6 +1405,7 @@ async function loadLog() { if (!$("#logBox").open) return; const lg = $("#log");
 // 0.9.6: перечитать последние 300 строк, не закрывая блок
 $("#logRefresh").addEventListener("click", async () => { const b = $("#logRefresh"); b.disabled = true; b.classList.add("busy"); await loadLog(); b.disabled = false; b.classList.remove("busy"); });
 $("#logCopy").addEventListener("click", async () => { try { await navigator.clipboard.writeText($("#log").textContent); $("#logCopy").textContent = "Скопировано"; } catch {} setTimeout(() => { $("#logCopy").textContent = "Скопировать"; }, 2000); });
+$("#quitBtn").addEventListener("click", async () => { await api("/api/quit", { method: "POST", body: "{}" }).catch(() => {}); document.body.replaceChildren(el("main", {}, el("div", { class: "card" }, el("h2", { text: "Domini VPN Monitor закрыт" }), el("p", { class: "sub", text: "Окно можно закрыть. Чтобы снова запустить приложение, откройте ярлык на рабочем столе." })))); });
 $("#unBtn").addEventListener("click", () => { $("#unYes").hidden = false; $("#unBtn").textContent = "Отмена"; $("#unBtn").onclick = () => location.reload(); });
 $("#unYes").addEventListener("click", async () => { await api("/api/uninstall", { method: "POST", body: "{}" }); try { localStorage.removeItem("vpnmon.state"); } catch {} document.body.replaceChildren(el("main", {}, el("div", { class: "card" }, el("h2", { text: "VPN Monitor удалён с этого компьютера" }), el("p", { class: "sub", text: "Окно можно закрыть." })))); });
 

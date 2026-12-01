@@ -10,13 +10,16 @@ use windows_sys::Win32::System::Threading::{
     WaitForSingleObject,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    MB_ICONINFORMATION, MB_ICONWARNING, MB_OK, MB_SETFOREGROUND, MessageBoxW,
+    IDYES, MB_DEFBUTTON2, MB_ICONINFORMATION, MB_ICONQUESTION, MB_ICONWARNING, MB_OK,
+    MB_SETFOREGROUND, MB_YESNO, MessageBoxW,
 };
 
 const MUTEX_NAME: &str = "Local\\DominiVPNMonitor.Tray";
 const QUIT_EVENT: &str = "Local\\DominiVPNMonitor.Quit";
 const RUN_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 const RUN_VALUE: &str = "DominiVPNMonitor";
+const UNINSTALL_KEY: &str =
+    "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\DominiVPNMonitor";
 const DETACHED_PROCESS: u32 = 0x0000_0008;
 const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -131,6 +134,100 @@ pub fn autostart_remove() -> Result<(), String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(format!("автозапуск: {e}")),
     }
+}
+
+/// Регистрирует приложение в «Параметры → Приложения / Установка и удаление программ» (HKCU, без прав админа).
+pub fn register_uninstall(exe: &Path, dir: &Path, version: &str) -> Result<(), String> {
+    let hkcu = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER);
+    let (key, _) = hkcu
+        .create_subkey(UNINSTALL_KEY)
+        .map_err(|e| format!("uninstall реестр: {e}"))?;
+    let exe_s = exe.display().to_string();
+    let dir_s = dir.display().to_string();
+    let kb = std::fs::metadata(exe)
+        .map(|m| (m.len() / 1024) as u32)
+        .unwrap_or(8192)
+        .max(1024);
+    key.set_value("DisplayName", &"Domini VPN Monitor")
+        .map_err(|e| format!("uninstall реестр: {e}"))?;
+    key.set_value("DisplayVersion", &version)
+        .map_err(|e| format!("uninstall реестр: {e}"))?;
+    key.set_value("Publisher", &"Domini Games")
+        .map_err(|e| format!("uninstall реестр: {e}"))?;
+    key.set_value("DisplayIcon", &format!("{exe_s},0"))
+        .map_err(|e| format!("uninstall реестр: {e}"))?;
+    key.set_value("InstallLocation", &dir_s)
+        .map_err(|e| format!("uninstall реестр: {e}"))?;
+    key.set_value("UninstallString", &format!("\"{exe_s}\" --uninstall"))
+        .map_err(|e| format!("uninstall реестр: {e}"))?;
+    key.set_value(
+        "QuietUninstallString",
+        &format!("\"{exe_s}\" --uninstall --quiet"),
+    )
+    .map_err(|e| format!("uninstall реестр: {e}"))?;
+    key.set_value(
+        "URLInfoAbout",
+        &"https://github.com/dominigamesru/vpn-monitor",
+    )
+    .map_err(|e| format!("uninstall реестр: {e}"))?;
+    key.set_value("NoModify", &1u32)
+        .map_err(|e| format!("uninstall реестр: {e}"))?;
+    key.set_value("NoRepair", &1u32)
+        .map_err(|e| format!("uninstall реестр: {e}"))?;
+    key.set_value("EstimatedSize", &kb)
+        .map_err(|e| format!("uninstall реестр: {e}"))?;
+    Ok(())
+}
+
+/// Убирает запись из «Установка и удаление программ» (HKCU).
+pub fn unregister_uninstall() -> Result<(), String> {
+    let hkcu = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER);
+    match hkcu.delete_subkey_all(UNINSTALL_KEY) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("uninstall реестр: {e}")),
+    }
+}
+
+/// Убирает регистрацию AUMID уведомлений из HKCU при удалении приложения.
+pub fn unregister_notifications() -> Result<(), String> {
+    let hkcu = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER);
+    match hkcu.delete_subkey_all(format!("Software\\Classes\\AppUserModelId\\{AUMID}")) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("уведомления реестр: {e}")),
+    }
+}
+
+/// Подтверждение удаления при запуске из «Установка и удаление программ» (`--uninstall`).
+pub fn confirm_uninstall() -> bool {
+    let (t, c) = (
+        wide(
+            "Удалить Domini VPN Monitor с этого компьютера?\n\nБудут убраны автозапуск, ярлык на рабочем столе, вход AD и папка приложения.",
+        ),
+        wide("Удаление Domini VPN Monitor"),
+    );
+    let r = unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            t.as_ptr(),
+            c.as_ptr(),
+            MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2 | MB_SETFOREGROUND,
+        )
+    };
+    r == IDYES
+}
+
+/// Запускает скрытый `cmd`, который через 3 с удаляет папку установки (после выхода exe).
+pub fn schedule_dir_delete(dir: &Path) {
+    let script = format!(
+        "ping -n 4 127.0.0.1 >nul & rmdir /s /q \"{}\"",
+        dir.display()
+    );
+    let _ = std::process::Command::new("cmd")
+        .args(["/c", &script])
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn();
 }
 
 /// Запускает exe отдельным процессом без консоли.

@@ -5,7 +5,7 @@ use crate::win;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use vpn_monitor::settings::{EMBEDDED, Settings};
-use vpn_monitor::{error, info, log, warn};
+use vpn_monitor::{VERSION, error, info, log, warn};
 
 const SECRETS_TEMPLATE: &str = include_str!("../config/secrets.example.env");
 
@@ -71,6 +71,9 @@ fn install(dir: &Path) -> Result<Done, String> {
         warn!("install", "ярлык на рабочем столе: {e}");
     }
     win::autostart_set(&target)?;
+    if let Err(e) = win::register_uninstall(&target, dir, VERSION) {
+        warn!("install", "запись в «Установка и удаление программ»: {e}");
+    }
     info!(
         "install",
         "автозапуск: {}",
@@ -78,6 +81,32 @@ fn install(dir: &Path) -> Result<Done, String> {
     );
     win::spawn_detached(&target, &["--tray", "--first-run"])?;
     Ok(Done { exe: target })
+}
+
+/// Удаление через «Установка и удаление программ» (`--uninstall`, опционально `--quiet`).
+pub fn uninstall_cli(quiet: bool) {
+    let settings = Settings::embedded();
+    let dir = settings.install_dir();
+    if !quiet && !win::confirm_uninstall() {
+        return;
+    }
+    log::init(&dir.join("vpn-monitor.log"), false);
+    info!("uninstall", "удаление через --uninstall (quiet={quiet})");
+    if win::is_running() {
+        win::signal_quit();
+        for _ in 0..25 {
+            if !win::is_running() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    }
+    let _ = win::autostart_remove();
+    let _ = win::desktop_shortcut_remove();
+    let _ = vpn_monitor::creds::delete_ad();
+    let _ = win::unregister_uninstall();
+    let _ = win::unregister_notifications();
+    win::schedule_dir_delete(&dir);
 }
 
 fn same_file(a: &Path, b: &Path) -> bool {

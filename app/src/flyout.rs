@@ -7,7 +7,7 @@ use tao::dpi::{LogicalSize, PhysicalPosition};
 use tao::event_loop::{EventLoopProxy, EventLoopWindowTarget};
 use tao::platform::windows::{WindowBuilderExtWindows, WindowExtWindows};
 use tao::window::{Window, WindowBuilder};
-use wry::{WebContext, WebView, WebViewBuilder};
+use wry::{WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows};
 
 pub const WIDTH: f64 = 446.0;
 const START_HEIGHT: f64 = 480.0;
@@ -54,6 +54,10 @@ impl Flyout {
         let (load_proxy, load_wrap) = (proxy.clone(), wrap.clone());
         let mut context = WebContext::new(Some(data_dir));
         let webview = WebViewBuilder::new_with_web_context(&mut context)
+            // Отключаем тяжёлый GPU-процесс (~85 МБ) и лишние службы Chromium — для окна трея 446 px они не нужны.
+            .with_additional_browser_args(
+                "--disable-gpu --disable-gpu-compositing --disable-extensions --disable-background-networking --renderer-process-limit=1",
+            )
             .with_url(url)
             .with_ipc_handler(move |req| {
                 let _ = proxy.send_event(wrap(req.body().clone()));
@@ -172,6 +176,9 @@ impl Flyout {
 
     pub fn hide(&mut self) {
         if self.visible {
+            let _ = self
+                .webview
+                .evaluate_script("window.vpnmon && window.vpnmon.hidden && window.vpnmon.hidden()");
             let _ = self.webview.set_visible(false);
             self.window.set_visible(false);
             self.visible = false;

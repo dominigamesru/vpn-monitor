@@ -81,7 +81,9 @@ fn main() {
 
     #[cfg(windows)]
     {
-        if has("--tray") {
+        if has("--uninstall") {
+            install::uninstall_cli(has("--quiet"));
+        } else if has("--tray") {
             app::run(has("--replace"), has("--first-run"));
         } else if has("--open") {
             // ярлык на рабочем столе: окно запущенного приложения или запуск

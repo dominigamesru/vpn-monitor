@@ -193,6 +193,10 @@ pub fn run(replace: bool, first_run: bool) {
             }
         }
         crate::install::cleanup_old_exes(&dir, &me);
+        // Поддерживаем актуальную запись в «Установка и удаление программ» (и после автообновления тоже).
+        if let Err(e) = win::register_uninstall(&me, &dir, VERSION) {
+            warn!("tray", "запись в «Установка и удаление программ»: {e}");
+        }
     }
 
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
