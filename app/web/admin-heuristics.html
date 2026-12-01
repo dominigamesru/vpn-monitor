@@ -1,0 +1,403 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Эвристики, пороги и советы — Domini VPN Monitor</title>
+<style>
+:root {
+  --bg: #eef1f5; --surface: #ffffff; --surface-2: #f3f5f8; --ink: #15202e; --muted: #5a6b80; --line: #e2e7ee; --axis: #c9d2dd;
+  --accent: #2f5bea; --accent-bg: rgba(47, 91, 234, .10);
+  --good: #1f9d55; --warn: #c98a00; --bad: #d6453d; --idle: #8b9bb0;
+  --good-bg: #e6f5ec; --warn-bg: #fbf2dc; --bad-bg: #fbe7e5; --idle-bg: #edf0f4;
+  --font: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --mono: "Cascadia Mono", Consolas, ui-monospace, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #0d131b; --surface: #161f2a; --surface-2: #1f2935; --ink: #e6edf5; --muted: #8d9db2; --line: #263342; --axis: #34445a;
+  --accent: #6f93ff; --accent-bg: rgba(111, 147, 255, .14);
+  --good: #3cc274; --warn: #e8b23a; --bad: #f0675e; --idle: #7d8ca0;
+  --good-bg: #153122; --warn-bg: #352a12; --bad-bg: #3a1d1c; --idle-bg: #1f2935; color-scheme: dark;
+} }
+:root[data-theme="dark"] {
+  --bg: #0d131b; --surface: #161f2a; --surface-2: #1f2935; --ink: #e6edf5; --muted: #8d9db2; --line: #263342; --axis: #34445a;
+  --accent: #6f93ff; --accent-bg: rgba(111, 147, 255, .14);
+  --good: #3cc274; --warn: #e8b23a; --bad: #f0675e; --idle: #7d8ca0;
+  --good-bg: #153122; --warn-bg: #352a12; --bad-bg: #3a1d1c; --idle-bg: #1f2935; color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.55 var(--font); font-feature-settings: "tnum" 1; }
+main { max-width: 1140px; margin: 0 auto; padding: 24px 16px 64px; }
+h1 { font-size: 25px; margin: 0; font-weight: 700; }
+h2 { font-size: 17.5px; margin: 0 0 6px; font-weight: 650; }
+h3 { font-size: 14px; margin: 14px 0 6px; font-weight: 650; }
+code { font-family: var(--mono); font-size: .86em; background: var(--surface-2); padding: 1px 5px; border-radius: 5px; border: 1px solid var(--line); }
+.h-top { display: flex; gap: 14px; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; margin-bottom: 16px; }
+.h-lead { color: var(--muted); font-size: 14.5px; margin: 4px 0 0; max-width: 74ch; }
+.h-acts { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.h-btn { font: inherit; font-size: 13px; font-weight: 600; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 9px; padding: 7px 12px; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 6px; }
+.h-btn:hover { border-color: var(--axis); }
+.h-btn.primary { background: var(--accent-bg); border-color: var(--accent); color: var(--accent); }
+.h-card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 18px; margin-bottom: 16px; }
+.h-sub { color: var(--muted); font-size: 13px; margin: 0 0 12px; }
+.h-grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.h-tbl-wrap { overflow-x: auto; }
+table.h-tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
+.h-tbl th, .h-tbl td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+#thTable td:nth-child(2), #thTable td:nth-child(3) { white-space: nowrap; }
+.h-tbl th { color: var(--muted); font-size: 12px; font-weight: 600; white-space: nowrap; }
+.h-tag { display: inline-block; font-size: 11px; font-weight: 650; padding: 1px 7px; border-radius: 999px; }
+.h-tag.good { background: var(--good-bg); color: var(--good); }
+.h-tag.warn { background: var(--warn-bg); color: var(--warn); }
+.h-tag.bad { background: var(--bad-bg); color: var(--bad); }
+.h-tag.idle { background: var(--idle-bg); color: var(--muted); }
+
+/* Интерактивный симулятор эвристик */
+.h-sim { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 16px; align-items: start; }
+.h-ctrl { display: grid; gap: 10px; background: var(--surface-2); border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
+.h-row { display: grid; grid-template-columns: 155px 1fr 78px; gap: 10px; align-items: center; font-size: 13px; }
+.h-row input[type=range] { width: 100%; accent-color: var(--accent); }
+.h-row output { text-align: right; font-weight: 650; font-variant-numeric: tabular-nums; }
+.h-row select { font: inherit; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 7px; padding: 4px 8px; }
+.h-out { background: var(--surface-2); border: 1px solid var(--line); border-radius: 12px; padding: 14px; display: grid; gap: 10px; }
+.h-hops { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.h-hop { background: var(--surface); border: 1.5px solid var(--line); border-radius: 10px; padding: 8px 10px; font-size: 12.5px; }
+.h-hop.good { border-color: var(--good); } .h-hop.warn { border-color: var(--warn); } .h-hop.bad { border-color: var(--bad); }
+.h-hop b { display: block; font-size: 13px; }
+.h-hop small { color: var(--muted); display: block; margin-top: 2px; }
+.h-advice-list { margin: 0; padding-left: 18px; display: grid; gap: 5px; font-size: 13px; }
+.h-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.h-chip { font-size: 12px; padding: 3px 9px; border-radius: 8px; background: var(--surface); border: 1px solid var(--line); }
+
+@media (max-width: 860px) {
+  .h-grid2, .h-sim { grid-template-columns: 1fr; }
+  .h-hops { grid-template-columns: repeat(2, 1fr); }
+}
+@media (max-width: 520px) {
+  .h-row { grid-template-columns: 1fr 72px; }
+  .h-row input[type=range] { grid-column: 1 / -1; }
+}
+</style>
+</head>
+<body>
+<main>
+  <div class="h-top">
+    <div>
+      <h1>Эвристики, пороги и советы</h1>
+      <p class="h-lead">Полная спецификация логики принятия решений Domini VPN Monitor (v0.14): как выбирается виновник, когда появляются баблы и советы, и какие пороги действуют сейчас.</p>
+    </div>
+    <div class="h-acts">
+      <a class="h-btn" href="/#admin">← Раздел #admin</a>
+      <a class="h-btn primary" href="/admin/architecture">Архитектура опросов</a>
+      <button class="h-btn" id="themeBtn" type="button">Тема: авто</button>
+    </div>
+  </div>
+
+  <!-- 1. Интерактивный песочница-симулятор -->
+  <section class="h-card">
+    <h2>1. Симулятор маршрута, звонка и советов</h2>
+    <p class="h-sub">Подкрутите параметры — ниже мгновенно сработают реальные правила <code>route.rs</code>, <code>netctx.rs</code> и <code>advice.rs</code> (с живыми порогами из <code>settings.json</code>).</p>
+    <div class="h-sim">
+      <div class="h-ctrl">
+        <div class="h-row"><label for="sNet">Тип сети</label>
+          <select id="sNet" style="grid-column:2/4"><option value="wifi">Wi‑Fi (дома / отель)</option><option value="cable">Кабель (Ethernet)</option><option value="phone">Хотспот телефона</option></select>
+        </div>
+        <div class="h-row"><label for="sWifi">Сигнал Wi‑Fi</label><input id="sWifi" type="range" min="10" max="100" value="85"><output id="oWifi">85%</output></div>
+        <div class="h-row"><label for="sInet">Интернет (DL)</label><input id="sInet" type="range" min="0.5" max="150" step="0.5" value="80"><output id="oInet">80 Мбит/с</output></div>
+        <div class="h-row"><label for="sILat">Задержка интернета</label><input id="sILat" type="range" min="5" max="3500" step="5" value="35"><output id="oILat">35 мс</output></div>
+        <div class="h-row"><label for="sVpn">Задержка VPN</label><input id="sVpn" type="range" min="0" max="1200" step="10" value="160"><output id="oVpn">160 мс</output></div>
+        <div class="h-row"><label for="sSvn">Скорость SVN</label><input id="sSvn" type="range" min="0.5" max="40" step="0.5" value="14"><output id="oSvn">14 Мбит/с</output></div>
+        <div class="h-row"><label for="sJit">Джиттер звонка (мед.)</label><input id="sJit" type="range" min="0" max="220" step="2" value="16"><output id="oJit">16 мс</output></div>
+        <div class="h-row"><label for="sLoss">Потери звонка</label><input id="sLoss" type="range" min="0" max="30" step="1" value="0"><output id="oLoss">0%</output></div>
+      </div>
+      <div class="h-out">
+        <div class="h-hops" id="simHops"></div>
+        <div>
+          <strong style="font-size:13px">Итог и виновник:</strong>
+          <div id="simVerdict" style="margin-top:4px;font-size:13.5px"></div>
+        </div>
+        <div>
+          <strong style="font-size:13px">Баблы в трее:</strong>
+          <div class="h-chips" id="simBubbles" style="margin-top:5px"></div>
+        </div>
+        <div>
+          <strong style="font-size:13px">Советы приложения:</strong>
+          <ul class="h-advice-list" id="simAdvice" style="margin-top:5px"></ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 2. Каскад звеньев и пороги -->
+  <div class="h-grid2">
+    <section class="h-card" style="margin-bottom:0">
+      <h2>2. Каскад маршрута (<code>route.rs</code>)</h2>
+      <p class="h-sub">Статус каждого звена сглаживается <b>медианой 3 последних проверок</b> — одиночный выброс не перекрашивает иконку. Виновник — первое звено не в норме.</p>
+      <div class="h-tbl-wrap">
+        <table class="h-tbl">
+          <thead><tr><th>Приоритет</th><th>Условие</th><th>Виновник / подпись</th></tr></thead>
+          <tbody>
+            <tr><td>1. Интернет</td><td><code>inet_mbps &lt; inet_good</code> или <code>inet_ms &gt; inet_lat_warn</code></td><td><code>inet</code> · ниже «из‑за интернета»</td></tr>
+            <tr><td>2. VPN выкл</td><td>Офис молчит после повтора 3..6 с (<code>!vpn_up</code>)</td><td><code>vpn (off)</code> · если адаптер поднят → «не пропускает»</td></tr>
+            <tr><td>3. VPN медленный</td><td><code>vpn_ms &gt; vpn_good_ms</code></td><td><code>vpn (lat)</code> · ниже «из‑за VPN»</td></tr>
+            <tr><td>4. Скорость SVN</td><td><code>svn_mbps &lt; svn_good_mbps</code></td><td>Если GitLab и задержка VPN в норме → <code>office (svn_slow)</code>; иначе <code>vpn (speed)</code></td></tr>
+            <tr><td>5. Вход AD</td><td>2+ сервиса вернули <code>401</code></td><td><code>office (auth)</code> · «обновите пароль AD»</td></tr>
+            <tr><td>6. Один сервис</td><td>Часть сервисов офиса не отвечает</td><td><code>office (svc)</code> · «X не отвечает»</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <h3>Оценка 01–99 (<code>score.rs</code>)</h3>
+      <p style="font-size:13px;color:var(--muted);margin:0">Взвешенное среднее геометрическое трёх компонент 0..1: <b>надбавка VPN</b> (задержка до офиса − задержка интернета), <b>доля канала</b> (скорость SVN / скорость интернета, если замеру ≤ 20 мин) и <b>стабильность</b> (доля успешных проверок за 60 мин). Между абсолютными порогами сравнение идёт со своей 7-дневной нормой по паре «сеть + клиент/профиль VPN».</p>
+    </section>
+
+    <section class="h-card" style="margin-bottom:0">
+      <h2>3. Живые пороги (<code>settings.json</code>)</h2>
+      <p class="h-sub">Подгружаются из <code>/api/state</code> — единый источник правды для Rust, UI и документации.</p>
+      <div class="h-tbl-wrap">
+        <table class="h-tbl" id="thTable">
+          <thead><tr><th>Параметр</th><th>Норма</th><th>Плохо</th><th>Где влияет</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <!-- 4. Качество звонка, хотспоты и Office LAN -->
+  <div class="h-grid2" style="margin-top:16px">
+    <section class="h-card" style="margin-bottom:0">
+      <h2>4. Звонок (пересмотрено в v0.14)</h2>
+      <p class="h-sub"><code>monitor.rs → call_pings()</code> + <code>netctx.rs → call_quality()</code></p>
+      <div class="h-tbl-wrap">
+        <table class="h-tbl">
+          <thead><tr><th>Состояние</th><th>Условие (8× TCP к 1.1.1.1 мимо VPN)</th><th>Реакция</th></tr></thead>
+          <tbody>
+            <tr><td><span class="h-tag good">Норма</span></td><td>Медиана разностей ≤ 40 мс и потери ≤ 2%</td><td>Бабл не показывается</td></tr>
+            <tr><td><span class="h-tag warn">Без видео</span></td><td>Медиана &gt; 40 мс <b>или</b> потери &gt; 2%</td><td>Жёлтый бабл «лучше без видео» (при 0% потерь не пугает обрывом)</td></tr>
+            <tr><td><span class="h-tag bad">Рвётся</span></td><td>Потери &gt; 10% <b>или</b> медиана &gt; 150 мс <b>или</b> (медиана &gt; 120 мс и потери &gt; 0%)</td><td>Красный бабл «связь рвётся» (на телефоне не советует «подключитесь с телефона»)</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p style="font-size:12.5px;color:var(--muted);margin:10px 0 0"><b>Почему медиана:</b> на мобильных сетях 1 случайный всплеск радиомодуля (+350 мс) при среднем арифметическом по 5 точкам давал 180 мс и ложную тревогу. Медиана соседних разностей по 8 замерам устойчива к одиночному выбросу; сырые миллисекунды (<code>samples_ms</code>) сохраняются в лог, MCP и пакет поддержки.</p>
+    </section>
+
+    <section class="h-card" style="margin-bottom:0">
+      <h2>5. Классификация сети и офисной LAN</h2>
+      <p class="h-sub"><code>netctx.rs</code> + <code>net.rs</code> (ADR 0019, ADR 0021)</p>
+      <div class="h-tbl-wrap">
+        <table class="h-tbl">
+          <thead><tr><th>Эвристика</th><th>Правило</th></tr></thead>
+          <tbody>
+            <tr><td>Приоритет сети</td><td>Активный физический маршрут <code>Ethernet</code> главнее фонового Wi‑Fi.</td></tr>
+            <tr><td>Хотспот телефона</td><td>Имя SSID (<code>iphone</code>, <code>android</code>, <code>galaxy</code>, <code>samsung</code>, <code>redmi</code>, <code>poco</code>, <code>xiaomi</code>, <code>pixel</code>, <code>oneplus</code>, <code>realme</code>, <code>oppo</code>, <code>vivo</code>, <code>honor</code>, <code>huawei</code>, <code>nothing</code>, <code>hotspot</code>) <b>или</b> подсеть <code>172.20.10.2–14</code> со шлюзом <code>172.20.10.1</code> (iPhone <code>/28</code>) <b>или</b> <code>192.168.42–43.x</code>.</td></tr>
+            <tr><td>Защита от ложного офиса</td><td>Офисный Wi‑Fi <code>172.20.10.96</code> со шлюзом <code>172.20.8.1</code> не попадает в iPhone <code>/28</code>.</td></tr>
+            <tr><td>Офисная LAN (без VPN)</td><td>Приватный IPv4 (RFC 1918) + валидный системный TLS-хэндшейк к корп. HTTPS (Jira/Confluence) на том же физ. адаптере → HTTP SVN разрешён без VPN (кэш 20 мин).</td></tr>
+            <tr><td>Слабый Wi‑Fi</td><td>Только <code>kind == "wifi"</code> и сигнал <code>&lt; 40%</code> (скорость линка с роутером не винит Wi‑Fi).</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <!-- 6. Все советы, what_changed и уведомления -->
+  <section class="h-card" style="margin-top:16px">
+    <h2>6. Каталог советов (<code>advice.rs</code>), «Что изменилось» и уведомлений (<code>notify.rs</code>)</h2>
+    <p class="h-sub">Советы выстраиваются по приоритету; первый показывается в меню трея. Советы по «Миру» применяются <b>только к выбранным пользователем нейросетям</b>.</p>
+    <div class="h-tbl-wrap">
+      <table class="h-tbl">
+        <thead><tr><th>Код / Источник</th><th>Когда срабатывает</th><th>Что видит сотрудник</th></tr></thead>
+        <tbody>
+          <tr><td><code>office_vpn_conflict</code></td><td><code>what_changed</code>: та же сеть, в истории работало без VPN, после включения VPN упало</td><td>Мягкий совет: «Проверьте &lt;VPN&gt; — возможно, в этой сети корп. сервисы работают напрямую»</td></tr>
+          <tr><td><code>vpn_changed</code> / <code>vpn_stopped</code> / <code>net_changed</code></td><td><code>what_changed</code>: сбой сейчас + рабочая запись за 7 дней с отличием VPN или сети</td><td>Показывает точное время, когда работало, что сменилось и действие</td></tr>
+          <tr><td><code>captive</code></td><td><code>msftconnecttest.com</code> вернул редирект или чужой текст</td><td>«Откройте браузер и войдите на странице Wi‑Fi — до этого VPN не подключится»</td></tr>
+          <tr><td><code>fake_ip_broken</code></td><td>Все офисные цели упали и DNS отдаёт <code>fake-ip</code> (<code>198.18.x.x</code> / <code>1.2.3.4</code>)</td><td>«&lt;VPN&gt; перехватывает запросы (fake-ip), но не пропускает трафик — проверьте или перезапустите»</td></tr>
+          <tr><td><code>auth_failed</code></td><td>Любой офисный сервис вернул <code>401</code></td><td>«&lt;Сервис&gt; не принимает вход — возможно, сменился пароль AD. Войдите заново»</td></tr>
+          <tr><td><code>vpn_speed</code> / <code>vpn_lat</code></td><td><code>route.cause == "vpn"</code> при <code>speed</code> или <code>lat</code></td><td>«Не помогло переподключение — выберите другой сервер VPN или создайте запрос в поддержку»</td></tr>
+          <tr><td><code>inet</code></td><td><code>route.cause == "inet"</code> (с учётом типа сети!)</td><td>Wi‑Fi: «подойдите к роутеру / 5 ГГц»; Кабель: «проверьте кабель/провайдера»; Телефон: «слабый мобильный сигнал»</td></tr>
+          <tr><td><code>world_closed</code></td><td>Видимая нейросеть вернула геоблок (<code>403</code>/<code>451</code>) мимо VPN</td><td>«&lt;Нейросеть&gt; закрыта напрямую — включите VPN для мира (например, Happ)»</td></tr>
+          <tr><td>Анти-спам <code>notify.rs</code></td><td>Смена состояния держится <b>2 проверки подряд</b>; первое знакомство тихо; один тип не чаще раза в 30 мин; всего ≤ 4 в час; тишина на паузе, без интернета и 2 мин после сна</td><td>Всплывающие уведомления Windows (включаются/выключаются по категориям)</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- 7. Локальные процессы AI и клиенты VPN из живой конфигурации -->
+  <section class="h-card">
+    <h2>7. Детекторы процессов из конфигурации (<code>settings.json</code>)</h2>
+    <p class="h-sub">Все имена <code>.exe</code> и адаптеров живут в конфигурации (без хардкода в логике) и обновляются вместе с <code>settings.json</code>.</p>
+    <div class="h-tbl-wrap">
+      <table class="h-tbl" id="aiTable">
+        <thead><tr><th>Сервис / Клиент</th><th>ID</th><th>Отслеживаемые процессы (.exe)</th><th>Статус на этом ПК</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+<script>
+"use strict";
+const THEMES = [["", "авто"], ["light", "светлая"], ["dark", "тёмная"]];
+let ti = 0;
+function applyTheme() {
+  const v = THEMES[ti][0];
+  if (v) document.documentElement.setAttribute("data-theme", v);
+  else document.documentElement.removeAttribute("data-theme");
+  document.getElementById("themeBtn").textContent = "Тема: " + THEMES[ti][1];
+}
+document.getElementById("themeBtn").addEventListener("click", () => { ti = (ti + 1) % THEMES.length; applyTheme(); });
+applyTheme();
+
+let TH = {
+  inet_good_mbps: 8, inet_bad_mbps: 2, inet_lat_warn_ms: 1000, inet_lat_bad_ms: 3000,
+  vpn_good_ms: 300, vpn_bad_ms: 700, svn_good_mbps: 8, svn_bad_mbps: 2,
+  overhead_good_ms: 60, overhead_bad_ms: 400, share_good: 0.6, share_bad: 0.1,
+  score_green: 70, score_yellow: 40, share_fresh_min: 20, baseline_days: 7,
+};
+
+function renderThresholds() {
+  const rows = [
+    ["Скорость интернета", `≥ ${TH.inet_good_mbps} Мбит/с`, `< ${TH.inet_bad_mbps} Мбит/с`, "Звено «Интернет» (потолок канала)"],
+    ["Задержка интернета", `≤ ${TH.inet_lat_warn_ms} мс`, `> ${TH.inet_lat_bad_ms} мс`, "Звено «Интернет»"],
+    ["Задержка VPN", `≤ ${TH.vpn_good_ms} мс`, `> ${TH.vpn_bad_ms} мс`, "Звено «VPN»"],
+    ["Скорость SVN", `≥ ${TH.svn_good_mbps} Мбит/с`, `< ${TH.svn_bad_mbps} Мбит/с`, "Звено «Офис» / «VPN (speed)»"],
+    ["Надбавка VPN", `≤ ${TH.overhead_good_ms} мс`, `≥ ${TH.overhead_bad_ms} мс`, "Оценка 01–99 (score.rs)"],
+    ["Доля канала", `≥ ${Math.round(TH.share_good * 100)}%`, `≤ ${Math.round(TH.share_bad * 100)}%`, "Оценка 01–99 (при замере ≤ " + TH.share_fresh_min + " мин)"],
+    ["Светофор оценки", `≥ ${TH.score_green}`, `< ${TH.score_yellow}`, "Цвет плитки в трее"],
+    ["Слабый Wi‑Fi", "≥ 40%", "< 40%", "Бабл «слабый Wi‑Fi» (только Wi‑Fi)"],
+    ["Звонок (джиттер / потери)", "≤ 40 мс · ≤ 2%", "> 150 мс или > 10% потерь", "Бабл «лучше без видео» / «связь рвётся»"],
+  ];
+  const tb = document.querySelector("#thTable tbody");
+  tb.replaceChildren(...rows.map(([k, g, b, w]) => {
+    const tr = document.createElement("tr");
+    for (const txt of [k, g, b, w]) { const td = document.createElement("td"); td.textContent = txt; tr.append(td); }
+    return tr;
+  }));
+}
+
+function renderAiTable(catalog) {
+  const list = Array.isArray(catalog) && catalog.length ? catalog : [
+    { id: "chatgpt", name: "ChatGPT", processes: ["ChatGPT.exe", "Codex.exe", "codex.exe"] },
+    { id: "claude", name: "Claude", processes: ["Claude.exe", "claude.exe"] },
+    { id: "gemini", name: "Gemini", processes: ["Antigravity.exe", "Antigravity IDE.exe", "agy.exe", "gemini.exe", "cloudcode_cli.exe"] },
+    { id: "glm", name: "GLM", processes: ["ZCode.exe", "zcode.exe"] },
+    { id: "deepseek", name: "DeepSeek", processes: ["DeepSeek.exe", "DeepSeek Desktop.exe"] },
+    { id: "kimi", name: "Kimi", processes: ["Kimi.exe", "Kimi Code.exe", "kimi.exe"] },
+    { id: "grok", name: "Grok", processes: ["Grok.exe", "Grok-Desktop.exe", "Grok Bot.exe"] },
+    { id: "midjourney", name: "Midjourney", processes: ["Midjourney.exe"] },
+    { id: "luma", name: "Luma", processes: [] },
+    { id: "kling", name: "Kling AI", processes: [] },
+    { id: "leonardo", name: "Leonardo AI", processes: [] },
+  ];
+  const tb = document.querySelector("#aiTable tbody");
+  tb.replaceChildren(...list.map((c) => {
+    const tr = document.createElement("tr");
+    const td1 = document.createElement("td"); td1.textContent = c.name;
+    const td2 = document.createElement("td"); const cd = document.createElement("code"); cd.textContent = c.id; td2.append(cd);
+    const td3 = document.createElement("td"); td3.textContent = (c.processes && c.processes.length) ? c.processes.join(", ") : "— (только веб)";
+    const td4 = document.createElement("td");
+    const tag = document.createElement("span");
+    tag.className = "h-tag " + (c.running_process ? "good" : "idle");
+    tag.textContent = c.running_process ? `работает (${c.running_process})` : "не запущено";
+    td4.append(tag);
+    tr.append(td1, td2, td3, td4);
+    return tr;
+  }));
+}
+
+function byMin(v, g, b) { return v >= g ? "good" : v >= b ? "warn" : "bad"; }
+function byMax(v, g, b) { return v <= g ? "good" : v <= b ? "warn" : "bad"; }
+const rank = { good: 0, warn: 1, bad: 2 };
+const worst = (a, b) => rank[a] >= rank[b] ? a : b;
+
+function updateSim() {
+  const net = document.getElementById("sNet").value;
+  const wifi = Number(document.getElementById("sWifi").value);
+  const inet = Number(document.getElementById("sInet").value);
+  const ilat = Number(document.getElementById("sILat").value);
+  const vpn = Number(document.getElementById("sVpn").value);
+  const svn = Number(document.getElementById("sSvn").value);
+  const jit = Number(document.getElementById("sJit").value);
+  const loss = Number(document.getElementById("sLoss").value);
+
+  document.getElementById("oWifi").textContent = net === "wifi" ? wifi + "%" : "—";
+  document.getElementById("sWifi").disabled = net !== "wifi";
+  document.getElementById("oInet").textContent = inet + " Мбит/с";
+  document.getElementById("oILat").textContent = ilat + " мс";
+  document.getElementById("oVpn").textContent = vpn === 0 ? "выкл" : vpn + " мс";
+  document.getElementById("oSvn").textContent = vpn === 0 ? "—" : svn + " Мбит/с";
+  document.getElementById("oJit").textContent = jit + " мс";
+  document.getElementById("oLoss").textContent = loss + "%";
+
+  const stInet = worst(byMin(inet, TH.inet_good_mbps, TH.inet_bad_mbps), byMax(ilat, TH.inet_lat_warn_ms, TH.inet_lat_bad_ms));
+  const vpnUp = vpn > 0;
+  const stVpnLat = vpnUp ? byMax(vpn, TH.vpn_good_ms, TH.vpn_bad_ms) : "bad";
+  const stSvn = vpnUp ? byMin(svn, TH.svn_good_mbps, TH.svn_bad_mbps) : "bad";
+  const stVpn = (stInet === "good" && vpnUp && stVpnLat === "good" && stSvn !== "good") ? stSvn : stVpnLat;
+  const stCall = (loss > 10 || jit > 150 || (jit > 120 && loss > 0)) ? "bad" : (loss > 2 || jit > 40) ? "warn" : "good";
+
+  let cause = null, why = "";
+  if (stInet !== "good") { cause = "Интернет"; why = ilat > TH.inet_lat_warn_ms ? "высокая задержка интернета" : "низкая скорость канала"; }
+  else if (!vpnUp) { cause = "VPN"; why = "туннель выключен"; }
+  else if (stVpnLat !== "good") { cause = "VPN"; why = "высокая задержка до офиса"; }
+  else if (stSvn !== "good") { cause = "VPN"; why = "скорость SVN ниже нормы при хорошем интернете"; }
+
+  const hops = [
+    ["Интернет", stInet, `${inet} Мбит/с · ${ilat} мс`],
+    ["VPN", stVpn, vpnUp ? `${vpn} мс` : "выключен"],
+    ["Офис (SVN)", stSvn, vpnUp ? `${svn} Мбит/с` : "без VPN"],
+    ["Звонок (8×)", stCall, `${jit} мс · ${loss}%`],
+  ];
+  document.getElementById("simHops").replaceChildren(...hops.map(([nm, st, sub]) => {
+    const d = document.createElement("div"); d.className = "h-hop " + st;
+    const b = document.createElement("b"); b.textContent = nm;
+    const s = document.createElement("small"); s.textContent = sub;
+    d.append(b, s); return d;
+  }));
+
+  const vEl = document.getElementById("simVerdict");
+  vEl.textContent = cause ? `Виновник: ${cause} (${why}).` : "Можно работать — все звенья в норме.";
+
+  const bubs = [];
+  if (net === "wifi" && wifi < 40) bubs.push(`слабый Wi‑Fi ${wifi}%`);
+  if (net === "phone") bubs.push("через телефон");
+  if (stCall === "warn") bubs.push("лучше без видео");
+  if (stCall === "bad") bubs.push("связь рвётся");
+  const bEl = document.getElementById("simBubbles");
+  bEl.replaceChildren(...(bubs.length ? bubs : ["нет предупреждений"]).map((t) => {
+    const sp = document.createElement("span"); sp.className = "h-chip"; sp.textContent = t; return sp;
+  }));
+
+  const adv = [];
+  if (cause === "Интернет") {
+    if (net === "cable") adv.push("Причина — интернет: проверьте кабель, роутер или провайдера.");
+    else if (net === "phone") adv.push("Причина — мобильный интернет: сигнал слабый, попробуйте перейти на Wi‑Fi.");
+    else adv.push("Причина — интернет: подойдите ближе к роутеру или переключитесь на 5 ГГц.");
+  } else if (cause === "VPN" && vpnUp) {
+    adv.push("Переподключите VPN; если не помогло — выберите другой сервер или создайте запрос в поддержку.");
+  } else if (!vpnUp) {
+    adv.push("Включите VPN — Confluence, Jira и SVN без него недоступны.");
+  }
+  if (stCall === "bad") {
+    adv.push(net === "phone" ? "Звонок: связь нестабильна на мобильной сети — по возможности перейдите на Wi‑Fi." : "Звонок: связь рвётся — подключитесь с телефона или перенесите звонок.");
+  } else if (stCall === "warn") {
+    adv.push("Звонок: голос пойдёт, но видео может подвисать — выключите камеру.");
+  }
+  if (!adv.length) adv.push("Советов нет — канал и туннель работают штатно.");
+  document.getElementById("simAdvice").replaceChildren(...adv.map((t) => {
+    const li = document.createElement("li"); li.textContent = t; return li;
+  }));
+}
+
+["sNet", "sWifi", "sInet", "sILat", "sVpn", "sSvn", "sJit", "sLoss"].forEach((id) => {
+  document.getElementById(id).addEventListener("input", updateSim);
+});
+renderThresholds();
+renderAiTable(null);
+updateSim();
+
+fetch("/api/state").then((r) => r.ok ? r.json() : null).then((s) => {
+  if (!s) return;
+  if (s.thresholds) { TH = { ...TH, ...s.thresholds }; renderThresholds(); updateSim(); }
+  if (s.world_catalog) renderAiTable(s.world_catalog);
+}).catch(() => {});
+</script>
+</body>
+</html>

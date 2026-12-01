@@ -25,8 +25,7 @@ import tomllib
 import urllib.request
 import zlib
 
-REPO = "dominigamesru/vpn-monitor"
-GH = f"https://github.com/{REPO}/releases/download"
+DEFAULT_RELEASE_BASE = "https://gitlab.dominigames.com/api/v4/projects/218/packages/generic/vpn-monitor"
 PORT = 8765
 BASE = f"http://127.0.0.1:{PORT}"
 
@@ -46,6 +45,8 @@ def main() -> int:
     args = ap.parse_args()
 
     root = pathlib.Path(__file__).resolve().parents[2]
+    cfg_settings = json.loads((root / "app/config/settings.json").read_text(encoding="utf-8"))
+    GH = (cfg_settings.get("release_base_url") or DEFAULT_RELEASE_BASE).rstrip("/")
     new_ver = tomllib.loads((root / "app/Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]
     old_ver = fetch(f"{GH}/latest/latest.version").decode().strip()
     print(f"последний релиз {old_ver}, эта сборка {new_ver}")

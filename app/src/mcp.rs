@@ -48,6 +48,25 @@ pub trait Data {
     fn version(&self) -> String;
     /// Уведомление Windows сотруднику (заголовок, текст, ссылка https) — агент привлекает внимание (v0.9).
     fn notify(&self, title: &str, text: &str, link: Option<&str>) -> String;
+    /// Полный структурированный документ `diagnostics.json` (100% паритет с пакетом для Jira, v0.14).
+    fn diagnostics_bundle_doc(&self) -> Value {
+        self.diagnostics(false)
+    }
+    /// Явная проверка членства в AD-группе администраторов (`AG_vpn-monitor-admins`) через LDAP (v0.14).
+    fn admin_check(&self) -> Value {
+        json!({"is_admin": false, "error": "не поддерживается"})
+    }
+    /// Загрузка пакета диагностики (`.zip` или папка тикета) в `#admin` и открытие в браузере (только для админов, v0.14).
+    fn inspect_bundle(
+        &self,
+        _path: &str,
+        _ticket_key: Option<&str>,
+        _ticket_url: Option<&str>,
+        _title: Option<&str>,
+        _open_browser: bool,
+    ) -> Result<Value, String> {
+        Err("Нет прав администратора — выполните vpn_admin_check.".into())
+    }
 }
 
 /// Единый документ `/llms.txt` для AI-агентов (отдаётся по `GET /llms.txt` и как MCP-ресурс `vpn://llms.txt`).
@@ -72,8 +91,10 @@ pub fn llms_txt(base_url: &str, version: &str) -> String {
 - `vpn_diagnostics(fresh?)` — пошаговая диагностика каждого сервиса (DNS → маршрут → TCP → HTTP → вход). Автоматически перепрогоняет, если отчёт старше 5 минут или передан `fresh: true`.
 - `vpn_check(target?)` — немедленная проверка всех сервисов или одного конкретного (`svn`, `jira`, `confluence`, `gitlab`, `world` или `custom_*`).
 - `vpn_log(lines?, tag?, level?, query?)` — чтение и фильтрация лога (`tag`: `probe`/`vpn`/`check`/`diag`/`update`/`office`; `level`: `warn`/`error`).
-- `vpn_report` — полная сводка для поддержки + окружение + диагностика + хвост лога.
+- `vpn_report` — полная сводка для поддержки + полный `diagnostics.json` (100% паритет с заявкой Jira: окружение, срез, звонок с сырыми мс, `what_changed`, защита ПК, недели клиентов/сетей) + хвост лога.
 - `vpn_notify(title, text?, link?)` — уведомление Windows сотруднику (ссылки только `https://` на доверенные домены).
+- `vpn_admin_check` — явная проверка членства в AD-группе администраторов (`AG_vpn-monitor-admins`) через корпоративный LDAP; открывает доступ к `#admin` и `vpn_inspect_bundle`.
+- `vpn_inspect_bundle(path, ticket_key?, ticket_url?, title?, open_browser?)` — (только для подтверждённых админов) загружает ZIP-пакет или папку тикета Jira в `#admin` и открывает модалку разбора в браузере.
 
 ## Готовые MCP-промпты (`prompts/list`)
 - `diagnose-corp-network` — пошаговое расследование проблемы с корпоративной сетью.
@@ -164,6 +185,19 @@ fn tools() -> Value {
              "link": {"type": "string", "description": "ссылка https:// на доверенный домен"}},
            "required": ["title"], "additionalProperties": false},
          "annotations": {"readOnlyHint": false, "idempotentHint": false, "destructiveHint": false}},
+        {"name": "vpn_admin_check", "title": "Проверить права администратора (AD LDAP)",
+         "description": "Явно проверяет через корпоративный LDAP, входит ли текущий пользователь AD в группу администраторов VPN Monitor. Если да — открывается доступ к разделу #admin и инструменту vpn_inspect_bundle.",
+         "inputSchema": no_args, "annotations": {"readOnlyHint": true}},
+        {"name": "vpn_inspect_bundle", "title": "Открыть пакет диагностики в #admin",
+         "description": "Доступно только подтверждённым администраторам (сначала vpn_admin_check). Принимает путь к ZIP-пакету (vpn-monitor-bundle.zip / support.zip) или распакованной папке тикета Jira, подгружает данные в локальный #admin и открывает модалку диагностики в браузере.",
+         "inputSchema": {"type": "object", "properties": {
+             "path": {"type": "string", "description": "абсолютный или локальный путь к .zip файлу или папке тикета (например reports/tickets/ITS-423)"},
+             "ticket_key": {"type": "string", "description": "необязательно: ключ заявки Jira (например ITS-423)"},
+             "ticket_url": {"type": "string", "description": "необязательно: ссылка на заявку в Jira"},
+             "title": {"type": "string", "description": "необязательно: заголовок для отображения в модалке"},
+             "open_browser": {"type": "boolean", "description": "открыть браузер на #admin?bundle=... (по умолчанию true)"}},
+           "required": ["path"], "additionalProperties": false},
+         "annotations": {"readOnlyHint": false, "idempotentHint": true, "destructiveHint": false}},
     ])
 }
 
@@ -316,8 +350,10 @@ pub fn handle(req: &Value, data: &dyn Data) -> Option<Value> {
             let args = params.get("arguments").cloned().unwrap_or(Value::Null);
             match name {
                 "vpn_status" => {
-                    let mut r = text(data.summary());
-                    r["structuredContent"] = data.status();
+                    let st = data.status();
+                    let body = format!("{}\n\n```json\n{}\n```", data.summary(), pretty(&st));
+                    let mut r = text(body);
+                    r["structuredContent"] = st;
                     ok(&id, r)
                 }
                 "vpn_security" => {
@@ -426,15 +462,17 @@ pub fn handle(req: &Value, data: &dyn Data) -> Option<Value> {
                         .filter(|s| !s.is_empty());
                     ok(&id, text(data.log_tail(lines, tag, level, query)))
                 }
-                "vpn_report" => ok(
-                    &id,
-                    text(format!(
-                        "{}\n\nДиагностика:\n{}\n\nЛог (последние строки):\n{}",
+                "vpn_report" => {
+                    let doc = data.diagnostics_bundle_doc();
+                    let mut r = text(format!(
+                        "{}\n\nПолная диагностика (diagnostics.json):\n{}\n\nЛог (последние строки):\n{}",
                         data.summary(),
-                        pretty(&data.diagnostics(false)),
-                        data.log_tail(80, None, None, None)
-                    )),
-                ),
+                        pretty(&doc),
+                        data.log_tail(120, None, None, None)
+                    ));
+                    r["structuredContent"] = doc;
+                    ok(&id, r)
+                }
                 "vpn_notify" => {
                     let title: String = args["title"]
                         .as_str()
@@ -456,6 +494,39 @@ pub fn handle(req: &Value, data: &dyn Data) -> Option<Value> {
                         .as_str()
                         .filter(|l| crate::net::is_trusted_notify_link(l));
                     ok(&id, text(data.notify(&title, &body, link)))
+                }
+                "vpn_admin_check" => {
+                    let res = data.admin_check();
+                    let mut r = text(pretty(&res));
+                    r["structuredContent"] = res;
+                    ok(&id, r)
+                }
+                "vpn_inspect_bundle" => {
+                    let path = args["path"].as_str().unwrap_or("").trim();
+                    if path.is_empty() {
+                        return Some(err(&id, -32602, "нужен path"));
+                    }
+                    let tk = args["ticket_key"]
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty());
+                    let tu = args["ticket_url"]
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty());
+                    let ti = args["title"]
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty());
+                    let open = args["open_browser"].as_bool().unwrap_or(true);
+                    match data.inspect_bundle(path, tk, tu, ti, open) {
+                        Ok(res) => {
+                            let mut r = text(pretty(&res));
+                            r["structuredContent"] = res;
+                            ok(&id, r)
+                        }
+                        Err(e) => err(&id, -32001, &e),
+                    }
                 }
                 _ => err(&id, -32602, &format!("неизвестный инструмент: {name}")),
             }
@@ -483,7 +554,9 @@ pub fn origin_allowed(origin: Option<&str>) -> bool {
         None => true,
         Some(o) => {
             let o = o.trim_end_matches('/');
-            o.starts_with("http://127.0.0.1:") || o.starts_with("http://localhost:")
+            o.starts_with("http://127.0.0.1:")
+                || o.starts_with("http://localhost:")
+                || o.starts_with("http://domini-vpn.localhost:")
         }
     }
 }
@@ -584,7 +657,9 @@ mod tests {
                 "vpn_diagnostics",
                 "vpn_log",
                 "vpn_report",
-                "vpn_notify"
+                "vpn_notify",
+                "vpn_admin_check",
+                "vpn_inspect_bundle"
             ]
         );
         let p = call(json!({"jsonrpc": "2.0", "id": 10, "method": "prompts/list"}));
@@ -674,6 +749,7 @@ mod tests {
     fn origin_check() {
         assert!(origin_allowed(None));
         assert!(origin_allowed(Some("http://127.0.0.1:5151")));
+        assert!(origin_allowed(Some("http://domini-vpn.localhost:5151")));
         assert!(!origin_allowed(Some("https://evil.example")));
     }
 }

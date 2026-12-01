@@ -190,6 +190,7 @@ pub fn custom_to_settings_targets(list: &[CustomTarget]) -> Vec<crate::settings:
                 auth_kind: None,
                 timeout_sec: 10,
                 enabled: true,
+                processes: Vec::new(),
             }
         })
         .collect()
@@ -333,16 +334,57 @@ impl Default for Prefs {
 /// Нейросети, включённые для показа по умолчанию (когда пользователь не настраивал выбор и локальные клиенты не найдены).
 pub const DEFAULT_WORLD_VISIBLE: &[&str] = &["chatgpt", "claude", "luma"];
 
-/// Десктоп-приложения и CLI топовых нейросетей: `(target_id, имена exe без учёта регистра)`.
+/// Запасной список локальных клиентов нейросетей (если `settings.json` от старой версии без поля `processes`).
+/// Источник правды — `app/config/settings.json → targets[].processes`.
 pub const LOCAL_AI_PROCESSES: &[(&str, &[&str])] = &[
-    ("chatgpt", &["ChatGPT.exe", "codex.exe"]),
+    ("chatgpt", &["ChatGPT.exe", "Codex.exe", "codex.exe"]),
     ("claude", &["Claude.exe", "claude.exe"]),
-    ("gemini", &["Antigravity.exe", "gemini.exe"]),
-    ("deepseek", &["DeepSeek.exe"]),
-    ("grok", &["Grok.exe"]),
-    ("kimi", &["Kimi.exe"]),
+    (
+        "gemini",
+        &[
+            "Antigravity.exe",
+            "Antigravity IDE.exe",
+            "agy.exe",
+            "gemini.exe",
+            "cloudcode_cli.exe",
+        ],
+    ),
+    ("glm", &["ZCode.exe", "zcode.exe"]),
+    ("deepseek", &["DeepSeek.exe", "DeepSeek Desktop.exe"]),
+    ("kimi", &["Kimi.exe", "Kimi Code.exe", "kimi.exe"]),
+    ("grok", &["Grok.exe", "Grok-Desktop.exe", "Grok Bot.exe"]),
     ("midjourney", &["Midjourney.exe"]),
 ];
+
+/// Определяет локально запущенные AI-клиенты по правилам `targets[].processes` из `settings.json`
+/// (с запасным фолбэком на `LOCAL_AI_PROCESSES`, если у цели поле `processes` пустое в старом конфиге).
+pub fn detect_local_ai_apps_with_targets(
+    processes: &[String],
+    targets: &[crate::settings::Target],
+) -> std::collections::BTreeMap<String, String> {
+    let mut found = std::collections::BTreeMap::new();
+    for t in targets
+        .iter()
+        .filter(|t| t.enabled && t.role == crate::settings::Role::World)
+    {
+        if !t.processes.is_empty() {
+            for want in &t.processes {
+                if let Some(hit) = processes.iter().find(|p| p.eq_ignore_ascii_case(want)) {
+                    found.insert(t.id.clone(), hit.clone());
+                    break;
+                }
+            }
+        } else if let Some((_, fallback)) = LOCAL_AI_PROCESSES.iter().find(|(id, _)| *id == t.id) {
+            for want in *fallback {
+                if let Some(hit) = processes.iter().find(|p| p.eq_ignore_ascii_case(want)) {
+                    found.insert(t.id.clone(), hit.clone());
+                    break;
+                }
+            }
+        }
+    }
+    found
+}
 
 /// По списку запущенных процессов Windows определяет, какие из отслеживаемых нейросетей работают локально на ПК.
 /// Возвращает `target_id -> найденный exe`.
@@ -532,21 +574,24 @@ mod tests {
         let procs = vec![
             "explorer.exe".into(),
             "Claude.exe".into(),
-            "Antigravity.exe".into(),
+            "Antigravity IDE.exe".into(),
+            "ZCode.exe".into(),
         ];
-        let running = detect_local_ai_apps(&procs);
+        let embedded = crate::settings::Settings::embedded();
+        let running = detect_local_ai_apps_with_targets(&procs, &embedded.targets);
         assert_eq!(
             running.get("claude").map(String::as_str),
             Some("Claude.exe")
         );
         assert_eq!(
             running.get("gemini").map(String::as_str),
-            Some("Antigravity.exe")
+            Some("Antigravity IDE.exe")
         );
+        assert_eq!(running.get("glm").map(String::as_str), Some("ZCode.exe"));
         // По умолчанию при найденных локальных приложениях: базовые + найденные
         assert_eq!(
             effective_world_visible(None, &running, &catalog),
-            vec!["chatgpt", "claude", "luma", "gemini"]
+            vec!["chatgpt", "claude", "luma", "gemini", "glm"]
         );
         // Явный выбор пользователя главнее
         let user_pick = vec!["claude".into(), "midjourney".into(), "unknown_id".into()];

@@ -139,12 +139,59 @@ pub fn what_changed(
     })
 }
 
+/// Порог длительности просадки скорости/задержки VPN (мин), после которого уместно советовать сменить сервер или
+/// написать в поддержку. Кратковременные лаги (< 30 мин) отражаются цифрами/цветом, но не вызывают паники.
+pub const SUPPORT_ADVICE_MIN_MINUTES: u64 = 30;
+
+/// Сколько минут подряд длится текущая не-зелёная просадка (жёлтый/красный) по истории проверок.
+/// Возвращает `0`, если предыдущая проверка была зелёной или история пустая.
+pub fn degraded_minutes(records: &[Record], now_ms: i64, now_degraded: bool) -> u64 {
+    if !now_degraded {
+        return 0;
+    }
+    let mut earliest_bad: Option<i64> = None;
+    for r in records.iter().rev() {
+        let is_good = r.b != "novpn" && r.b != "offline" && r.b != "captive" && r.c == "green";
+        if is_good {
+            break;
+        }
+        earliest_bad = Some(r.t);
+    }
+    match earliest_bad {
+        Some(t0) if now_ms > t0 => ((now_ms - t0) / 60_000) as u64,
+        _ => 0,
+    }
+}
+
 /// Советы по порядку важности; пусто — советовать нечего.
+/// Совместимая обёртка без фильтра сети, длительности просадки и видимых нейросетей.
 pub fn advice(
     route: Option<&Route>,
     targets: &[ProbeResult],
     client: &str,
     captive: bool,
+) -> Vec<String> {
+    advice_with_context(
+        route,
+        targets,
+        client,
+        captive,
+        None,
+        None,
+        SUPPORT_ADVICE_MIN_MINUTES,
+    )
+}
+
+/// Советы с полным контекстом (v0.14): учитывают тип сети (`wifi`/`cable`/`phone`), список видимых нейросетей
+/// и длительность текущей деградации `degraded_for_min` (совет «обратитесь в поддержку» — только при >= 30 мин).
+pub fn advice_with_context(
+    route: Option<&Route>,
+    targets: &[ProbeResult],
+    client: &str,
+    captive: bool,
+    net_kind: Option<&str>,
+    visible_world_ids: Option<&[String]>,
+    degraded_for_min: u64,
 ) -> Vec<String> {
     let mut out = vec![];
     if captive {
@@ -181,23 +228,37 @@ pub fn advice(
         ));
     }
     if let Some(r) = route {
-        if r.cause == Some("vpn") && (r.why == Some("speed") || r.why == Some("lat")) {
-            // вывод уже говорит «переподключите» — совет о следующем шаге
-            out.push(
-                "Не помогло переподключение — выберите другой сервер VPN или создайте запрос в поддержку \
-                 (вкладка «Настройки»)."
-                    .into(),
-            );
+        if r.cause == Some("vpn")
+            && (r.why == Some("speed") || r.why == Some("lat"))
+            && degraded_for_min >= SUPPORT_ADVICE_MIN_MINUTES
+        {
+            // Совет про смену сервера / поддержку — только когда деградация держится >= 30 мин, не на временных лагах
+            out.push(format!(
+                "Просадка держится уже {degraded_for_min} мин — попробуйте выбрать другой сервер VPN или создать запрос в поддержку (вкладка «Настройки»)."
+            ));
         }
         if r.cause == Some("inet") {
-            out.push(
-                "Причина — интернет: подойдите ближе к роутеру, смените сеть или подождите.".into(),
-            );
+            let msg = match net_kind {
+                Some("cable") => {
+                    "Причина — интернет: проверьте кабель, роутер или провайдера (VPN не виноват)."
+                }
+                Some("phone") => {
+                    "Причина — мобильный интернет: сигнал нестабилен, по возможности перейдите на Wi‑Fi."
+                }
+                _ => {
+                    "Причина — интернет: подойдите ближе к роутеру, переключитесь на 5 ГГц или подождите."
+                }
+            };
+            out.push(msg.into());
         }
     }
     let closed: Vec<&str> = targets
         .iter()
         .filter(|t| t.role == Some(Role::World) && !t.ok && t.via_vpn == Some(false))
+        .filter(|t| {
+            t.target_id.starts_with("custom_")
+                || visible_world_ids.is_none_or(|vis| vis.iter().any(|id| id == &t.target_id))
+        })
         .filter(|t| {
             t.error
                 .as_deref()
@@ -207,7 +268,7 @@ pub fn advice(
         .collect();
     if !closed.is_empty() {
         out.push(format!(
-            "{} закрыт напрямую — включите в {client} доступ в мир (весь трафик через VPN).",
+            "{} закрыт напрямую — включите VPN для мира (например, Happ).",
             closed.join(", ")
         ));
     }
@@ -314,5 +375,100 @@ mod tests {
 
         // Когда сейчас всё хорошо — diff не нужен
         assert!(what_changed(&[good_office], "Office-5G", None, false, false).is_none());
+    }
+
+    #[test]
+    fn support_advice_waits_30_min_and_respects_visible_world_and_net_kind() {
+        let now = 1_796_136_000_000i64;
+        // Просадка длится 10 мин — не паникуем
+        let short_recs = vec![
+            Record {
+                t: now - 25 * 60_000,
+                c: "green".into(),
+                b: "score".into(),
+                ..Default::default()
+            },
+            Record {
+                t: now - 10 * 60_000,
+                c: "yellow".into(),
+                b: "score".into(),
+                ..Default::default()
+            },
+        ];
+        assert_eq!(degraded_minutes(&short_recs, now, true), 10);
+        // Просадка длится 35 мин — пора советовать смену сервера / поддержку
+        let long_recs = vec![
+            Record {
+                t: now - 50 * 60_000,
+                c: "green".into(),
+                b: "score".into(),
+                ..Default::default()
+            },
+            Record {
+                t: now - 35 * 60_000,
+                c: "yellow".into(),
+                b: "score".into(),
+                ..Default::default()
+            },
+            Record {
+                t: now - 15 * 60_000,
+                c: "yellow".into(),
+                b: "score".into(),
+                ..Default::default()
+            },
+        ];
+        assert_eq!(degraded_minutes(&long_recs, now, true), 35);
+
+        let th = crate::settings::Settings::embedded().thresholds;
+        let r_vpn_slow = crate::route::evaluate(
+            &crate::route::Input {
+                inet_mbps: &[100.0],
+                inet_ms: &[30.0],
+                vpn_ms: &[150.0],
+                svn_mbps: &[5.0],
+                vpn_up: true,
+                office: &[("SVN".into(), crate::route::Svc::Up, true)],
+                svn_server_suspect: false,
+            },
+            &th,
+        );
+        let ds_closed = t(
+            "DeepSeek",
+            Role::World,
+            false,
+            Some(Fail::Http),
+            Some("закрыт для вашей страны (HTTP 403) — нужен VPN в мир"),
+            Some(false),
+        );
+        let vis = vec!["chatgpt".into(), "claude".into(), "gemini".into()];
+        // 10 мин просадки + скрытый DeepSeek → никаких панических советов!
+        let a_short = advice_with_context(
+            Some(&r_vpn_slow),
+            std::slice::from_ref(&ds_closed),
+            "OpenVPN",
+            false,
+            Some("phone"),
+            Some(&vis),
+            10,
+        );
+        assert!(
+            a_short.is_empty(),
+            "не ждали советов при 10 мин лаге: {a_short:?}"
+        );
+        // 35 мин просадки → совет про смену сервера / поддержку появился
+        let a_long = advice_with_context(
+            Some(&r_vpn_slow),
+            &[ds_closed],
+            "OpenVPN",
+            false,
+            Some("phone"),
+            Some(&vis),
+            35,
+        );
+        assert!(
+            a_long
+                .iter()
+                .any(|x| x.contains("35 мин") && x.contains("поддержку"))
+        );
     }
 }

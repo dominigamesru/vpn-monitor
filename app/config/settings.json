@@ -1,6 +1,7 @@
 {
   "schema": 1,
-  "release_base_url": "https://github.com/dominigamesru/vpn-monitor/releases/download",
+  "release_base_url": "https://gitlab.dominigames.com/api/v4/projects/218/packages/generic/vpn-monitor",
+  "release_page_url": "https://gitlab.dominigames.com/vpn-monitor-public/releases/-/releases",
   "install_dir": "%LOCALAPPDATA%\\DominiVPNMonitor",
   "check_interval_green_sec": 900,
   "check_interval_alert_sec": 600,
@@ -9,6 +10,10 @@
   "update_interval_min": 15,
   "light_ping_sec": 120,
   "support_url": "https://jira.corp.dominigames.com/servicedesk/customer/portal/1/create/23",
+  "passport_url": "https://confluence.corp.dominigames.com/spaces/IT/pages/46499140/IT+%D0%A2%D1%80%D0%B5%D0%B9+%D0%BF%D1%80%D0%B8%D0%BB%D0%BE%D0%B6%D0%B5%D0%BD%D0%B8%D0%B5+Domini+VPN+Monitor",
+  "vpn_speed_url": "https://confluence.corp.dominigames.com/download/attachments/46499140/vpn-speed-2mb.bin?version=1&modificationDate=1796137493564&api=v2",
+  "admin_ldap_url": "ldap://172.20.8.19:389",
+  "admin_group_dn": "CN=AG_vpn-monitor-admins,OU=Groups,DC=corp,DC=dominigames,DC=com",
   "thresholds": {
     "latency_good_ms": 150,
     "latency_bad_ms": 500,
@@ -44,7 +49,7 @@
       "id": "confluence",
       "name": "Confluence",
       "role": "light",
-      "url": "https://confluence.corp.dominigames.com/spaces/IT/pages/37980442",
+      "url": "https://confluence.corp.dominigames.com/spaces/IT/pages/46499140",
       "url_env": "CONFLUENCE_TEST_PAGE_URL",
       "auth": "confluence",
       "timeout_sec": 20
@@ -86,7 +91,12 @@
       "role_kind": "world",
       "url": "https://chatgpt.com/",
       "auth": "none",
-      "timeout_sec": 10
+      "timeout_sec": 10,
+      "processes": [
+        "ChatGPT.exe",
+        "Codex.exe",
+        "codex.exe"
+      ]
     },
     {
       "id": "claude",
@@ -95,7 +105,11 @@
       "role_kind": "world",
       "url": "https://claude.ai/",
       "auth": "none",
-      "timeout_sec": 10
+      "timeout_sec": 10,
+      "processes": [
+        "Claude.exe",
+        "claude.exe"
+      ]
     },
     {
       "id": "luma",
@@ -113,7 +127,14 @@
       "role_kind": "world",
       "url": "https://gemini.google.com/",
       "auth": "none",
-      "timeout_sec": 10
+      "timeout_sec": 10,
+      "processes": [
+        "Antigravity.exe",
+        "Antigravity IDE.exe",
+        "agy.exe",
+        "gemini.exe",
+        "cloudcode_cli.exe"
+      ]
     },
     {
       "id": "glm",
@@ -122,7 +143,11 @@
       "role_kind": "world",
       "url": "https://chat.z.ai/",
       "auth": "none",
-      "timeout_sec": 10
+      "timeout_sec": 10,
+      "processes": [
+        "ZCode.exe",
+        "zcode.exe"
+      ]
     },
     {
       "id": "deepseek",
@@ -131,7 +156,11 @@
       "role_kind": "world",
       "url": "https://chat.deepseek.com/",
       "auth": "none",
-      "timeout_sec": 10
+      "timeout_sec": 10,
+      "processes": [
+        "DeepSeek.exe",
+        "DeepSeek Desktop.exe"
+      ]
     },
     {
       "id": "kimi",
@@ -140,7 +169,12 @@
       "role_kind": "world",
       "url": "https://www.kimi.com/",
       "auth": "none",
-      "timeout_sec": 10
+      "timeout_sec": 10,
+      "processes": [
+        "Kimi.exe",
+        "Kimi Code.exe",
+        "kimi.exe"
+      ]
     },
     {
       "id": "grok",
@@ -149,7 +183,12 @@
       "role_kind": "world",
       "url": "https://grok.com/",
       "auth": "none",
-      "timeout_sec": 10
+      "timeout_sec": 10,
+      "processes": [
+        "Grok.exe",
+        "Grok-Desktop.exe",
+        "Grok Bot.exe"
+      ]
     },
     {
       "id": "midjourney",
@@ -158,7 +197,10 @@
       "role_kind": "world",
       "url": "https://www.midjourney.com/",
       "auth": "none",
-      "timeout_sec": 10
+      "timeout_sec": 10,
+      "processes": [
+        "Midjourney.exe"
+      ]
     },
     {
       "id": "kling",

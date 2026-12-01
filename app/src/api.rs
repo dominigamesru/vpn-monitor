@@ -17,13 +17,15 @@ use vpn_monitor::{VERSION, diag, error, info, log, warn};
 const PAGE: &str = include_str!("../web/index.html");
 const HELP: &str = include_str!("../web/api-help.md");
 const FLYOUT: &str = include_str!("../web/flyout.html");
+const ADMIN_HEURISTICS: &str = include_str!("../web/admin-heuristics.html");
+const ADMIN_ARCHITECTURE: &str = include_str!("../../docs/architecture.html");
 const POPPER: &str = include_str!("../web/vendor/popper.min.js");
 const TIPPY: &str = include_str!("../web/vendor/tippy.min.js");
 const TIPPY_CSS: &str = include_str!("../web/vendor/tippy.css");
 const CHANGELOG: &str = include_str!("../CHANGELOG.md");
 pub const BASE_PORT: u16 = 5151;
 
-/// Поднимает сервер в фоне; возвращает адрес окна.
+/// Поднимает сервер в фоне; возвращает красивый локальный адрес окна (`domini-vpn.localhost`, RFC 6761).
 pub fn start(
     shared: SharedRef,
     cmd: Sender<Cmd>,
@@ -33,7 +35,7 @@ pub fn start(
     for port in BASE_PORT..BASE_PORT + 10 {
         match Server::http(("127.0.0.1", port)) {
             Ok(server) => {
-                let url = format!("http://127.0.0.1:{port}/");
+                let url = format!("http://domini-vpn.localhost:{port}/");
                 std::thread::spawn(move || serve(server, port, shared, cmd, update_now));
                 return Ok(url);
             }
@@ -160,7 +162,10 @@ fn handle(
     update_now: &Sender<()>,
 ) -> Result<(), String> {
     let host = header(&req, "Host").unwrap_or_default();
-    if host != format!("127.0.0.1:{port}") && host != format!("localhost:{port}") {
+    if host != format!("127.0.0.1:{port}")
+        && host != format!("localhost:{port}")
+        && host != format!("domini-vpn.localhost:{port}")
+    {
         return req
             .respond(json_resp(&json!({"error": "bad host"}), 403))
             .map_err(|e| e.to_string());
@@ -221,6 +226,9 @@ fn handle(
                 | "/api/update"
                 | "/api/custom-targets"
                 | "/api/pending-targets/dismiss"
+                | "/api/admin/bundles/upload"
+                | "/api/admin/bundles/self"
+                | "/api/admin/check"
         );
     if needs_token && header(&req, "X-Domini-Token").as_deref() != Some(api_token()) {
         return req
@@ -229,6 +237,56 @@ fn handle(
                 403,
             ))
             .map_err(|e| e.to_string());
+    }
+    if method == Method::Post && path == "/api/admin/bundles/upload" {
+        if !lock(shared).admin.is_admin {
+            return req
+                .respond(json_resp(
+                    &json!({"error": "требуются права администратора"}),
+                    403,
+                ))
+                .map_err(|e| e.to_string());
+        }
+        let fname = header(&req, "X-Bundle-Name")
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| vpn_monitor::bundle::BUNDLE_FILENAME.to_string());
+        let mut raw = Vec::new();
+        let _ = req
+            .as_reader()
+            .take(20 * 1024 * 1024 + 1)
+            .read_to_end(&mut raw);
+        let resp = if raw.len() > 20 * 1024 * 1024 {
+            json_resp(&json!({"error": "файл больше 20 МБ"}), 413)
+        } else {
+            let id = format!("b{:x}", vpn_monitor::metrics::now_ms());
+            match vpn_monitor::bundle::parse_zip(&raw, id, "upload", &fname, None, None, None) {
+                Ok(parsed) => {
+                    let out = serde_json::to_value(&parsed).unwrap_or(Value::Null);
+                    crate::app::store_admin_bundle(shared, parsed);
+                    json_resp(&out, 200)
+                }
+                Err(e) => json_resp(&json!({"error": e}), 400),
+            }
+        };
+        return req.respond(resp).map_err(|e| e.to_string());
+    }
+    if method == Method::Post && path == "/api/admin/check" {
+        let shared = shared.clone();
+        std::thread::spawn(move || {
+            let st = crate::app::run_admin_ldap_check(&shared);
+            let group_dn = lock(&shared).settings.admin_group_dn.clone();
+            let _ = req.respond(json_resp(
+                &json!({
+                    "is_admin": st.is_admin,
+                    "checked_at_ms": st.checked_at_ms,
+                    "login": st.login,
+                    "error": st.error,
+                    "group_dn": group_dn,
+                }),
+                200,
+            ));
+        });
+        return Ok(());
     }
     let mut body = String::new();
     if method == Method::Post {
@@ -294,6 +352,10 @@ fn handle(
                     os_facts_reset();
                     lock(&shared).store.set_login(&r.login);
                     let _ = cmd.send(Cmd::CheckNow);
+                    let sh_adm = shared.clone();
+                    std::thread::spawn(move || {
+                        crate::app::run_admin_ldap_check(&sh_adm);
+                    });
                 }
                 json_resp(&serde_json::to_value(&r).unwrap_or(Value::Null), 200)
             };
@@ -308,6 +370,105 @@ fn handle(
     let resp = match (&method, path) {
         (Method::Get, "/") | (Method::Get, "/index.html") => html_resp(inject_token(PAGE)),
         (Method::Get, "/flyout") => html_resp(inject_token(FLYOUT)),
+        (Method::Get, "/admin/heuristics") => {
+            if lock(shared).admin.is_admin {
+                html_resp(inject_token(ADMIN_HEURISTICS))
+            } else {
+                admin_denied_html()
+            }
+        }
+        (Method::Get, "/admin/architecture") => {
+            if lock(shared).admin.is_admin {
+                html_resp(inject_token(ADMIN_ARCHITECTURE))
+            } else {
+                admin_denied_html()
+            }
+        }
+        (Method::Get, "/api/admin/status") => {
+            let sh = lock(shared);
+            json_resp(
+                &json!({
+                    "is_admin": sh.admin.is_admin,
+                    "checked_at_ms": sh.admin.checked_at_ms,
+                    "login": sh.admin.login,
+                    "error": sh.admin.error,
+                    "group_dn": sh.settings.admin_group_dn,
+                }),
+                200,
+            )
+        }
+        (Method::Get, "/api/admin/bundles") => {
+            let sh = lock(shared);
+            if !sh.admin.is_admin {
+                json_resp(&json!({"error": "требуются права администратора"}), 403)
+            } else {
+                let items: Vec<Value> = sh
+                    .admin_bundles
+                    .iter()
+                    .map(vpn_monitor::bundle::summary_item)
+                    .collect();
+                json_resp(&json!({"bundles": items}), 200)
+            }
+        }
+        (Method::Get, p) if p.starts_with("/api/admin/bundles/") => {
+            let sh = lock(shared);
+            if !sh.admin.is_admin {
+                json_resp(&json!({"error": "требуются права администратора"}), 403)
+            } else {
+                let id = p.trim_start_matches("/api/admin/bundles/");
+                match sh.admin_bundles.iter().find(|b| b.id == id) {
+                    Some(b) => json_resp(&serde_json::to_value(b).unwrap_or(Value::Null), 200),
+                    None => json_resp(&json!({"error": "пакет не найден"}), 404),
+                }
+            }
+        }
+        (Method::Post, "/api/admin/bundles/self") => {
+            if !lock(shared).admin.is_admin {
+                json_resp(&json!({"error": "требуются права администратора"}), 403)
+            } else {
+                let zip =
+                    support_bundle_zip(shared, None, None, &["diagnostics", "log", "metrics"]);
+                let id = format!("self{:x}", vpn_monitor::metrics::now_ms());
+                match vpn_monitor::bundle::parse_zip(
+                    &zip,
+                    id,
+                    "self",
+                    vpn_monitor::bundle::BUNDLE_FILENAME,
+                    None,
+                    None,
+                    Some("Снимок этого компьютера".into()),
+                ) {
+                    Ok(parsed) => {
+                        let out = serde_json::to_value(&parsed).unwrap_or(Value::Null);
+                        crate::app::store_admin_bundle(shared, parsed);
+                        json_resp(&out, 200)
+                    }
+                    Err(e) => json_resp(&json!({"error": e}), 500),
+                }
+            }
+        }
+        (Method::Post, "/api/admin/inspect") => {
+            if !lock(shared).admin.is_admin {
+                json_resp(&json!({"error": "требуются права администратора"}), 403)
+            } else {
+                let v: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+                let p = v["path"].as_str().unwrap_or("").trim();
+                let tk = v["ticket_key"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                let tu = v["ticket_url"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                let ti = v["title"].as_str().map(str::trim).filter(|s| !s.is_empty());
+                let open = v["open_browser"].as_bool().unwrap_or(true);
+                match inspect_bundle_local(shared, port, p, tk, tu, ti, open) {
+                    Ok(res) => json_resp(&res, 200),
+                    Err(e) => json_resp(&json!({"error": e}), 400),
+                }
+            }
+        }
         (Method::Get, "/llms.txt") => Response::from_string(vpn_monitor::mcp::llms_txt(
             &format!("http://127.0.0.1:{port}"),
             VERSION,
@@ -600,7 +761,12 @@ fn handle(
             Ok(()) => {
                 os_facts_reset();
                 info!("login", "вход AD удалён из Диспетчера учётных данных");
-                lock(shared).store.set_login("");
+                {
+                    let mut sh = lock(shared);
+                    sh.store.set_login("");
+                    sh.admin = Default::default();
+                    sh.admin_bundles.clear();
+                }
                 // сразу перепроверить без входа — иконка, подсказка и окно покажут «Требуется вход»
                 let _ = cmd.send(Cmd::CheckNow);
                 json_resp(&credentials(), 200)
@@ -609,15 +775,20 @@ fn handle(
         },
         (Method::Get, "/api/support") => json_resp(&support_draft(shared), 200),
         (Method::Get, "/api/support/bundle.zip") => {
-            let data = support_bundle_zip(shared);
-            let mut r = Response::from_data(data).with_header(ctype("application/zip"));
-            if let Ok(cd) = Header::from_bytes(
-                &b"Content-Disposition"[..],
-                &b"attachment; filename=\"vpn-monitor-support.zip\""[..],
-            ) {
-                r = r.with_header(cd);
-            }
-            r
+            let data = support_bundle_zip(shared, None, None, &["diagnostics", "log", "metrics"]);
+            zip_download_resp(data)
+        }
+        (Method::Post, "/api/support/bundle.zip") => {
+            let v: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+            let title = v["summary"].as_str();
+            let desc = v["description"].as_str();
+            let inc: Vec<&str> = v["attach"]
+                .as_array()
+                .map(|a| a.iter().filter_map(|x| x.as_str()).collect())
+                .filter(|v: &Vec<&str>| !v.is_empty())
+                .unwrap_or_else(|| vec!["diagnostics", "log", "metrics"]);
+            let data = support_bundle_zip(shared, title, desc, &inc);
+            zip_download_resp(data)
         }
         (Method::Post, "/api/taskbar-anim/test") => {
             let v: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
@@ -1305,14 +1476,55 @@ fn summary(shared: &SharedRef) -> String {
                 .join("; ")
         }
     ));
-    let adv = vpn_monitor::advice::advice(
+    let vis_world_ids: Vec<String> = {
+        let cat: Vec<String> = sh
+            .settings
+            .targets
+            .iter()
+            .filter(|t| {
+                t.enabled
+                    && t.role == vpn_monitor::settings::Role::World
+                    && !t.id.starts_with("custom_")
+            })
+            .map(|t| t.id.clone())
+            .collect();
+        let run_ai = vpn_monitor::prefs::detect_local_ai_apps_with_targets(
+            &vpn_monitor::vpn::processes(),
+            &sh.settings.targets,
+        );
+        vpn_monitor::prefs::effective_world_visible(
+            sh.prefs.world_visible.as_deref(),
+            &run_ai,
+            &cat,
+        )
+    };
+    let adv = vpn_monitor::advice::advice_with_context(
         sn.route.as_ref(),
         &sn.targets,
         client,
         matches!(v.badge, vpn_monitor::score::Badge::Captive),
+        sn.net.as_ref().map(|n| n.kind.as_str()),
+        Some(&vis_world_ids),
+        sh.degraded_for_min,
     );
     if !adv.is_empty() {
         out.push(format!("Советы приложения: {}", adv.join(" ")));
+    }
+    if let Some(c) = &sn.call {
+        let raw = if c.samples_ms.is_empty() {
+            String::new()
+        } else {
+            let s: Vec<String> = c
+                .samples_ms
+                .iter()
+                .map(|x| x.map_or_else(|| "×".into(), |v| format!("{v:.0}")))
+                .collect();
+            format!(" [{} мс]", s.join(", "))
+        };
+        out.push(format!(
+            "Звонок (8 TCP до интернета): {} (медианный разброс {:.0} мс, потери {:.1}%){raw}",
+            c.st, c.jitter_ms, c.loss_pct
+        ));
     }
     let week = sh
         .store
@@ -1533,7 +1745,7 @@ struct OsFacts {
 static OS_FACTS: std::sync::Mutex<Option<(std::time::Instant, OsFacts)>> =
     std::sync::Mutex::new(None);
 
-fn os_facts() -> OsFacts {
+fn os_facts_for(targets: &[vpn_monitor::settings::Target]) -> OsFacts {
     if let Some((t, f)) = OS_FACTS.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
         && t.elapsed() < std::time::Duration::from_secs(15)
     {
@@ -1551,7 +1763,7 @@ fn os_facts() -> OsFacts {
             .and_then(|p| std::fs::metadata(p).ok())
             .and_then(|m| m.modified().ok())
             .map(ms),
-        running_ai: vpn_monitor::prefs::detect_local_ai_apps(&procs),
+        running_ai: vpn_monitor::prefs::detect_local_ai_apps_with_targets(&procs, targets),
     };
     let took = t0.elapsed().as_millis();
     if took > 500 {
@@ -1565,22 +1777,64 @@ fn os_facts() -> OsFacts {
     f
 }
 
+fn os_facts() -> OsFacts {
+    os_facts_for(&[])
+}
+
 /// Сбросить кэш (вошли, вышли, переключили автозапуск) — следующий `/api/state` прочитает заново.
 fn os_facts_reset() {
     *OS_FACTS.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
 fn state(shared: &SharedRef) -> Value {
-    let os = os_facts();
+    let targets_for_os = lock(shared).settings.targets.clone();
+    let os = os_facts_for(&targets_for_os);
     let sh = lock(shared);
     let s = &sh.settings;
+    let world_catalog_ids: Vec<String> = s
+        .targets
+        .iter()
+        .filter(|t| {
+            t.enabled
+                && t.role == vpn_monitor::settings::Role::World
+                && !t.id.starts_with("custom_")
+        })
+        .map(|t| t.id.clone())
+        .collect();
+    let world_catalog: Vec<Value> = s
+        .targets
+        .iter()
+        .filter(|t| {
+            t.enabled
+                && t.role == vpn_monitor::settings::Role::World
+                && !t.id.starts_with("custom_")
+        })
+        .map(|t| {
+            json!({
+                "id": t.id,
+                "name": t.name,
+                "url": t.url,
+                "processes": t.processes,
+                "running_process": os.running_ai.get(&t.id),
+                "is_default": vpn_monitor::prefs::DEFAULT_WORLD_VISIBLE.contains(&t.id.as_str()),
+            })
+        })
+        .collect();
+    let world_visible_effective = vpn_monitor::prefs::effective_world_visible(
+        sh.prefs.world_visible.as_deref(),
+        &os.running_ai,
+        &world_catalog_ids,
+    );
     let snap = sh.snapshot.as_ref().map(|sn| {
         let v = &sn.verdict;
-        let mut adv = vpn_monitor::advice::advice(
+        let mut adv = vpn_monitor::advice::advice_with_context(
             sn.route.as_ref(),
             &sn.targets,
             sn.client.as_ref().map(|c| c.name.as_str()).unwrap_or("клиент VPN"),
             matches!(v.badge, vpn_monitor::score::Badge::Captive),
+            sn.net.as_ref().map(|n| n.kind.as_str()),
+            Some(&world_visible_effective),
+            sh.degraded_for_min,
         );
         if let Some(d) = &sh.what_changed
             && d.kind != "same_env_drop"
@@ -1637,40 +1891,7 @@ fn state(shared: &SharedRef) -> Value {
                 })
                 .collect::<Vec<_>>()
     };
-    let world_catalog_ids: Vec<String> = s
-        .targets
-        .iter()
-        .filter(|t| {
-            t.enabled
-                && t.role == vpn_monitor::settings::Role::World
-                && !t.id.starts_with("custom_")
-        })
-        .map(|t| t.id.clone())
-        .collect();
-    let world_catalog: Vec<Value> = s
-        .targets
-        .iter()
-        .filter(|t| {
-            t.enabled
-                && t.role == vpn_monitor::settings::Role::World
-                && !t.id.starts_with("custom_")
-        })
-        .map(|t| {
-            json!({
-                "id": t.id,
-                "name": t.name,
-                "url": t.url,
-                "running_process": os.running_ai.get(&t.id),
-                "is_default": vpn_monitor::prefs::DEFAULT_WORLD_VISIBLE.contains(&t.id.as_str()),
-            })
-        })
-        .collect();
-    let world_visible_effective = vpn_monitor::prefs::effective_world_visible(
-        sh.prefs.world_visible.as_deref(),
-        &os.running_ai,
-        &world_catalog_ids,
-    );
-    json!({
+    let mut out = json!({
         "version": VERSION,
         "latest": sh.latest,
         "update_error": sh.update_error,
@@ -1711,6 +1932,7 @@ fn state(shared: &SharedRef) -> Value {
         "world_catalog": world_catalog,
         "world_visible_effective": world_visible_effective,
         "support_url": s.support_url,
+        "passport_url": s.passport_url,
         "announce": sh.announce,
         "notify_blocked": os.notify_blocked,
         "office": {"keys": sh.office_keys, "at_ms": sh.office_at},
@@ -1718,8 +1940,14 @@ fn state(shared: &SharedRef) -> Value {
         "security": sh.security,
         "security_checking": sh.security_checking,
         "what_changed": sh.what_changed,
+        "degraded_for_min": sh.degraded_for_min,
+        "is_admin": sh.admin.is_admin,
         "updated_ms": os.updated_ms,
-    })
+    });
+    if let Some(m) = out.as_object_mut() {
+        m.insert("release_page_url".into(), json!(s.release_page_url));
+    }
+    out
 }
 
 fn history(shared: &SharedRef, range: &str) -> Value {
@@ -1854,6 +2082,11 @@ impl vpn_monitor::mcp::Data for McpData {
             "jobs": st["jobs"],
             "custom_targets": st["prefs"]["custom_targets"],
             "pending_targets": st["prefs"]["pending_targets"],
+            "world_catalog": st["world_catalog"],
+            "world_visible_effective": st["world_visible_effective"],
+            "what_changed": st["what_changed"],
+            "degraded_for_min": st["degraded_for_min"],
+            "is_admin": st["is_admin"],
             "tickets": tickets,
             "snapshot": {
                 "at": st["snapshot"]["at"],
@@ -2216,15 +2449,138 @@ impl vpn_monitor::mcp::Data for McpData {
             Err(e) => format!("Не удалось показать уведомление: {e}"),
         }
     }
+    fn diagnostics_bundle_doc(&self) -> Value {
+        diagnostics_document(&self.shared, &summary(&self.shared))
+    }
+    fn admin_check(&self) -> Value {
+        let st = crate::app::run_admin_ldap_check(&self.shared);
+        let group_dn = lock(&self.shared).settings.admin_group_dn.clone();
+        let admin_url = st
+            .is_admin
+            .then(|| format!("http://domini-vpn.localhost:{}/#admin", self.port));
+        json!({
+            "is_admin": st.is_admin,
+            "checked_at_ms": st.checked_at_ms,
+            "login": st.login,
+            "group_dn": group_dn,
+            "error": st.error,
+            "admin_url": admin_url,
+            "heuristics_url": st.is_admin.then(|| format!("http://domini-vpn.localhost:{}/admin/heuristics", self.port)),
+            "architecture_url": st.is_admin.then(|| format!("http://domini-vpn.localhost:{}/admin/architecture", self.port)),
+        })
+    }
+    fn inspect_bundle(
+        &self,
+        path: &str,
+        ticket_key: Option<&str>,
+        ticket_url: Option<&str>,
+        title: Option<&str>,
+        open_browser: bool,
+    ) -> Result<Value, String> {
+        if !lock(&self.shared).admin.is_admin {
+            return Err(
+                "Нет прав администратора для диагностики пакетов — сначала подтвердите членство в группе AD через vpn_admin_check."
+                    .into(),
+            );
+        }
+        inspect_bundle_local(
+            &self.shared,
+            self.port,
+            path,
+            ticket_key,
+            ticket_url,
+            title,
+            open_browser,
+        )
+    }
 }
 
-/// Файлы для заявки: сводка, диагностика (если запускали), хвост лога — без паролей и токенов.
-fn support_files(shared: &SharedRef, summary: &str) -> Vec<(String, Vec<u8>)> {
-    // 0.11.1: структурированный diagnostics.json со сводкой, окружением (environment), историей клиентов VPN,
-    // состоянием сервисов, диагностикой подключения, сетями за неделю и микроджобами
+fn zip_download_resp(data: Vec<u8>) -> Response<std::io::Cursor<Vec<u8>>> {
+    let mut r = Response::from_data(data)
+        .with_header(ctype("application/zip"))
+        .with_header(no_store());
+    if let Ok(cd) = Header::from_bytes(
+        &b"Content-Disposition"[..],
+        format!(
+            "attachment; filename=\"{}\"",
+            vpn_monitor::bundle::BUNDLE_FILENAME
+        )
+        .as_bytes(),
+    ) {
+        r = r.with_header(cd);
+    }
+    r
+}
+
+fn admin_denied_html() -> Response<std::io::Cursor<Vec<u8>>> {
+    let html = r#"<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Доступ закрыт — Domini VPN Monitor</title><style>:root{--bg:#eef1f5;--sf:#fff;--ink:#15202e;--mut:#5a6b80;--ln:#e2e7ee;--ac:#2f5bea}@media(prefers-color-scheme:dark){:root{--bg:#0d131b;--sf:#161f2a;--ink:#e6edf5;--mut:#8d9db2;--ln:#263342;--ac:#6f93ff}}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "Segoe UI",system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;padding:16px}.box{max-width:440px;background:var(--sf);border:1px solid var(--ln);border-radius:14px;padding:22px}h1{font-size:18px;margin:0 0 8px}p{color:var(--mut);margin:0 0 14px}a{color:var(--ac);font-weight:600;text-decoration:none}</style></head><body><div class="box"><h1>Раздел доступен только администраторам</h1><p>Нужно подтверждённое членство в группе AD (проверяется через корпоративный LDAP). Если вы в группе, перейдите на страницу проверки прав.</p><a href="/#admin">Перейти в #admin →</a></div></body></html>"#;
+    html_resp(html.to_string()).with_status_code(403)
+}
+
+fn inspect_bundle_local(
+    shared: &SharedRef,
+    port: u16,
+    raw_path: &str,
+    ticket_key: Option<&str>,
+    ticket_url: Option<&str>,
+    title: Option<&str>,
+    open_browser: bool,
+) -> Result<Value, String> {
+    let path = std::path::Path::new(raw_path);
+    if !path.exists() {
+        return Err(format!("путь не найден: {raw_path}"));
+    }
+    let id = format!("b{:x}", vpn_monitor::metrics::now_ms());
+    let parsed = if path.is_dir() {
+        vpn_monitor::bundle::parse_dir(
+            path,
+            id.clone(),
+            "mcp",
+            ticket_key.map(String::from),
+            ticket_url.map(String::from),
+            title.map(String::from),
+        )?
+    } else {
+        let meta = std::fs::metadata(path).map_err(|e| format!("файл {raw_path}: {e}"))?;
+        if meta.len() > 25 * 1024 * 1024 {
+            return Err("файл больше 25 МБ".into());
+        }
+        let bytes = std::fs::read(path).map_err(|e| format!("чтение {raw_path}: {e}"))?;
+        let fname = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or(vpn_monitor::bundle::BUNDLE_FILENAME);
+        vpn_monitor::bundle::parse_zip(
+            &bytes,
+            id.clone(),
+            "mcp",
+            fname,
+            ticket_key.map(String::from),
+            ticket_url.map(String::from),
+            title.map(String::from),
+        )?
+    };
+    let summary_val = vpn_monitor::bundle::summary_item(&parsed);
+    let url = format!("http://domini-vpn.localhost:{port}/#admin?bundle={id}");
+    crate::app::store_admin_bundle(shared, parsed);
+    if open_browser {
+        win::open_url(&url);
+    }
+    info!("admin", "подгружен пакет диагностики {id} из {raw_path}");
+    Ok(json!({
+        "ok": true,
+        "id": id,
+        "url": url,
+        "opened": open_browser,
+        "bundle": summary_val,
+    }))
+}
+
+/// Полный структурированный документ `diagnostics.json` — общий источник правды для пакета Jira и MCP `vpn_report`.
+fn diagnostics_document(shared: &SharedRef, summary: &str) -> Value {
     let st = state(shared);
     let env = environment_json(shared);
-    let (diag, nets, vpn_clients, geo_week, custom_targets, jobs, security) = {
+    let (diag, nets, vpn_clients, geo_week, custom_targets, jobs, security, what_changed) = {
         let sh = lock(shared);
         let week = sh
             .store
@@ -2238,24 +2594,31 @@ fn support_files(shared: &SharedRef, summary: &str) -> Vec<(String, Vec<u8>)> {
             serde_json::to_value(&sh.prefs.custom_targets).unwrap_or(Value::Null),
             serde_json::to_value(sh.jobs.list()).unwrap_or(Value::Null),
             serde_json::to_value(&sh.security).unwrap_or(Value::Null),
+            sh.what_changed.clone(),
         )
     };
-    let doc = json!({
+    json!({
         "app": {"version": VERSION, "computer": st["computer"], "user": st["user"], "login": st["login"],
                 "channel": st["prefs"]["channel"], "latest": st["latest"], "dir": st["dir"]},
         "environment": env,
         "summary": summary.lines().filter(|l| !l.trim().is_empty()).collect::<Vec<_>>(),
         "state": {"snapshot": st["snapshot"], "services": st["services"], "checking": st["checking"],
-                  "next_check_ms": st["next_check_ms"], "thresholds": st["thresholds"], "intervals": st["intervals"]},
+                  "next_check_ms": st["next_check_ms"], "thresholds": st["thresholds"], "intervals": st["intervals"],
+                  "world_catalog": st["world_catalog"], "world_visible_effective": st["world_visible_effective"]},
         "diagnostics": diag,
-        "what_changed": lock(shared).what_changed,
+        "what_changed": what_changed,
         "security": security,
         "custom_targets": custom_targets,
         "geo_week": geo_week,
         "vpn_clients_week": vpn_clients,
         "networks_week": nets,
         "jobs": jobs,
-    });
+    })
+}
+
+/// Файлы для предпросмотра в окне заявки (галочки «что включить в пакет»).
+fn support_files(shared: &SharedRef, summary: &str) -> Vec<(String, Vec<u8>)> {
+    let doc = diagnostics_document(shared, summary);
     let mut files = vec![(
         "diagnostics.json".to_string(),
         serde_json::to_string_pretty(&doc)
@@ -2266,7 +2629,6 @@ fn support_files(shared: &SharedRef, summary: &str) -> Vec<(String, Vec<u8>)> {
     if !log.is_empty() {
         files.push(("vpn-monitor.log".into(), log.into_bytes()));
     }
-    // история проверок за сутки, неделю и 30 дней — в metrics.zip
     let dir = lock(shared).dir.clone();
     let parts: Vec<(&str, Vec<u8>)> = ["metrics_1d.json", "metrics_7d.json", "metrics_30d.json"]
         .into_iter()
@@ -2279,28 +2641,86 @@ fn support_files(shared: &SharedRef, summary: &str) -> Vec<(String, Vec<u8>)> {
     files
 }
 
-/// Один готовый ZIP-архив для ручной отправки в Jira (фолбэк, когда заявка из приложения не ушла):
-/// `summary.txt`, `diagnostics.json`, `vpn-monitor.log` и файлы истории `metrics_*.json` (без секретов).
-fn support_bundle_zip(shared: &SharedRef) -> Vec<u8> {
+/// Единый ZIP-пакет диагностики `vpn-monitor-bundle.zip` (v2, ADR 0022):
+/// в корне — `manifest.json` и `summary.txt` (тема + текст из поля тикета, без ссылки на тикет),
+/// в подпапках — `diagnostics/diagnostics.json`, `logs/vpn-monitor.log`, `metrics/metrics_*.json`.
+/// Идёт и в тикет Jira одним вложением, и на скачивание при ошибке/недоступности Jira.
+fn support_bundle_zip(
+    shared: &SharedRef,
+    title_opt: Option<&str>,
+    description_opt: Option<&str>,
+    include: &[&str],
+) -> Vec<u8> {
     let text = summary(shared);
-    let mut entries: Vec<(String, Vec<u8>)> =
-        vec![("summary.txt".into(), text.as_bytes().to_vec())];
-    for (name, data) in support_files(shared, &text) {
-        if name != "metrics.zip" {
-            entries.push((name, data));
+    let title = title_opt
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .unwrap_or_else(|| {
+            let st = text
+                .lines()
+                .find_map(|l| l.strip_prefix("Состояние: "))
+                .and_then(|l| l.split(';').next())
+                .unwrap_or("нужна помощь с VPN");
+            format!("VPN Monitor: {st}")
+        });
+    let description = description_opt
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .unwrap_or_else(|| text.clone());
+
+    let want = |key: &str, legacy_name: &str| {
+        include.is_empty()
+            || include
+                .iter()
+                .any(|x| *x == key || *x == legacy_name || x.contains(key))
+    };
+
+    let diag_bytes = if want("diagnostics", "diagnostics.json") {
+        let doc = diagnostics_document(shared, &text);
+        Some(
+            serde_json::to_string_pretty(&doc)
+                .unwrap_or_default()
+                .into_bytes(),
+        )
+    } else {
+        None
+    };
+    let log_bytes = if want("log", "vpn-monitor.log") {
+        let l = tail_log(2000);
+        (!l.is_empty()).then(|| l.into_bytes())
+    } else {
+        None
+    };
+    let (dir, computer, user, login) = {
+        let sh = lock(shared);
+        (
+            sh.dir.clone(),
+            std::env::var("COMPUTERNAME").unwrap_or_default(),
+            std::env::var("USERNAME").unwrap_or_default(),
+            vpn_monitor::creds::load_ad_login().unwrap_or_default(),
+        )
+    };
+    let mut metrics = Vec::new();
+    if want("metrics", "metrics.zip") {
+        for m in ["metrics_1d.json", "metrics_7d.json", "metrics_30d.json"] {
+            if let Ok(d) = std::fs::read(dir.join(m)) {
+                metrics.push((m, d));
+            }
         }
     }
-    let dir = lock(shared).dir.clone();
-    for m in ["metrics_1d.json", "metrics_7d.json", "metrics_30d.json"] {
-        if let Ok(d) = std::fs::read(dir.join(m)) {
-            entries.push((m.into(), d));
-        }
-    }
-    let refs: Vec<(&str, &[u8])> = entries
-        .iter()
-        .map(|(n, d)| (n.as_str(), d.as_slice()))
-        .collect();
-    vpn_monitor::zipfile::many(&refs)
+    vpn_monitor::bundle::build_zip(vpn_monitor::bundle::BuildInput {
+        title: &title,
+        description: &description,
+        app_version: VERSION,
+        login: &login,
+        user: &user,
+        computer: &computer,
+        diagnostics_json: diag_bytes.as_deref(),
+        log_bytes: log_bytes.as_deref(),
+        metrics,
+    })
 }
 
 /// Первая строка описания заявки — сотрудник пишет под ней суть своими словами.
@@ -2370,10 +2790,16 @@ fn support_create(shared: &SharedRef, v: &Value) -> Result<vpn_monitor::jsm::Cre
         .as_array()
         .map(|a| a.iter().filter_map(|x| x.as_str()).collect())
         .unwrap_or_default();
-    let files: Vec<(String, Vec<u8>)> = support_files(shared, &summary(shared))
-        .into_iter()
-        .filter(|(n, _)| want.contains(&n.as_str()))
-        .collect();
+    // 0.14.0 (ADR 0022): в тикет Jira всегда уходит один единый пакет `vpn-monitor-bundle.zip`
+    // с выбранными секциями в подпапках и корневыми `summary.txt` (тема + описание из формы) + `manifest.json`.
+    let files: Vec<(String, Vec<u8>)> = if want.is_empty() {
+        vec![]
+    } else {
+        vec![(
+            vpn_monitor::bundle::BUNDLE_FILENAME.to_string(),
+            support_bundle_zip(shared, Some(&title), Some(&description), &want),
+        )]
+    };
     let r = vpn_monitor::jsm::create(
         &portal,
         &ad.login,

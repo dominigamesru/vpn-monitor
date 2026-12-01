@@ -100,19 +100,26 @@ button:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--accent
 .svc small { color: var(--muted); font-size: 10.5px; }
 
 /* маршрут */
-.route { display: grid; }
-.hop { display: grid; grid-template-columns: 18px 1fr auto; gap: 10px; padding: 6px 0; position: relative; }
+.route { display: grid; grid-template-columns: minmax(0, 1fr); position: relative; }
+.hop { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 10px; padding: 6px 0; position: relative; min-width: 0; }
+.hop > * { min-width: 0; }
 .hop::before { content: ""; position: absolute; left: 6px; top: 22px; bottom: -8px; width: 2px; background: var(--rail, var(--line)); }
 .hop:last-child::before { display: none; }
 /* v0.9.3: мир напрямую — ветка от «Интернета»: основная линия кончается на «Офисе», «Мир» сдвинут вправо */
-.route { position: relative; }
 .route.branched .hop[data-k="office"]::before { display: none; }
 /* две полосы, как в git: основная (Интернет, VPN, Офис) и ветка мира — у каждой свой коридор, текст после обеих */
-.route.branched .hop { grid-template-columns: 40px 1fr auto; }
+.route.branched .hop { grid-template-columns: 40px minmax(0, 1fr) auto; }
 .route.branched .hop[data-k="world"] .pin { margin-left: 22px; }
 .route.branched .hop[data-k="world"]::before { display: none; }
 svg.branchline { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
 svg.branchline path { fill: none; stroke-width: 2; }
+.hop[data-k="world"] { grid-template-columns: 18px minmax(0, 1fr); }
+.route.branched .hop[data-k="world"] { grid-template-columns: 40px minmax(0, 1fr); }
+.hop-w-hd { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
+.hop-w-hd .sub { font-size: 11.5px; color: var(--muted); font-weight: 400; white-space: nowrap; }
+.glist.world-wrap { display: flex; flex-wrap: wrap; gap: 4px; padding-left: 14px; }
+.glist.world-wrap > span { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; padding: 1px 7px; border-radius: 6px; background: var(--bg); }
+.glist.world-wrap small { color: var(--muted); font-size: 10.5px; }
 .hop .pin { width: 14px; height: 14px; border-radius: 50%; border: 3px solid currentColor; margin-top: 3px; background: var(--bg); }
 .hop.cause .pin { background: currentColor; box-shadow: 0 0 0 4px color-mix(in srgb, currentColor 20%, transparent); }
 .hop .nm { font-weight: 600; font-size: 13.5px; }
@@ -199,9 +206,9 @@ svg.branchline path { fill: none; stroke-width: 2; }
 .scrim[hidden] { display: none; }
 .pop { position: fixed; left: 12px; right: 12px; padding: 4px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); box-shadow: 0 12px 32px rgba(0,0,0,.22); max-height: calc(100vh - 80px); overflow: auto; }
 .pop[hidden] { display: none; }
-/* v0.9: значок сети у «Интернета», плашки контекста, сообщения админов */
-.nico { display: inline-grid; place-items: center; width: 18px; height: 18px; margin-left: 4px; color: var(--muted); vertical-align: -3px; cursor: help; }
-.nico svg { width: 15px; height: 15px; } .nico.warn { color: var(--warn); }
+/* v0.9 / v0.14: компактный бабл-значок сети прямо у «Интернета» (заменяет отдельный бабл «новая сеть») */
+.nico { display: inline-flex; align-items: center; justify-content: center; height: 20px; padding: 0 6px; margin-left: 6px; border-radius: 7px; background: var(--bg-2); color: var(--muted); vertical-align: -3px; cursor: help; }
+.nico svg { width: 14px; height: 14px; } .nico.warn { color: var(--warn); background: var(--warn-bg); }
 .ctx { display: flex; flex-wrap: wrap; gap: 6px; }
 .cx { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; padding: 3px 8px 3px 6px; border-radius: 7px; background: var(--bg-2); color: var(--muted); cursor: help; }
 .cx svg { width: 14px; height: 14px; } .cx.warn { color: var(--warn); background: var(--warn-bg); } .cx.bad { color: var(--bad); background: var(--bad-bg); }
@@ -266,7 +273,9 @@ svg.branchline path { fill: none; stroke-width: 2; }
 .wz-form { display: grid; gap: 9px; }
 .wz-f { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
 .wz-inp-wrap { position: relative; display: flex; align-items: center; }
+.wz-inp-wrap input { padding-right: 76px; }
 .wz-f input { width: 100%; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg-2); color: var(--ink); font: inherit; font-size: 13px; user-select: text; }
+.wz-f input::-ms-reveal, .wz-f input::-ms-clear { display: none; }
 .wz-f input:focus { outline: 2px solid var(--accent); outline-offset: -1px; background: var(--bg); }
 .wz-eye { position: absolute; right: 6px; border: 0; background: none; color: var(--muted); padding: 4px 6px; border-radius: 6px; font-size: 11.5px; }
 .wz-eye:hover { color: var(--ink); }
@@ -750,10 +759,10 @@ function aiRunIcon(proc) {
     ),
   );
 }
-function worldChip(t) {
+function worldChip(t, showRoute = false) {
   const st = S?.paused ? "idle" : t.ok ? "good" : t.reachable ? "warn" : "bad";
   const proc = aiProcOf(t);
-  return tip(h("span", {}, h("span", { class: `dot d-${st}` }), aiRunIcon(proc), t.name, t.via_vpn != null ? h("small", { text: t.via_vpn ? "VPN" : "напрямую" }) : null), () => worldTip(t, st));
+  return tip(h("span", {}, h("span", { class: `dot d-${st}` }), aiRunIcon(proc), t.name, showRoute && t.via_vpn != null ? h("small", { text: t.via_vpn ? "VPN" : "напрямую" }) : null), () => worldTip(t, st));
 }
 function worldTip(t, st) {
   const proc = aiProcOf(t);
@@ -811,16 +820,18 @@ function tipNet() {
 function tipCall() {
   const c = S?.snapshot?.call; if (!c) return null;
   const word = { good: "звонок пойдёт", warn: "лучше без видео", bad: "связь рвётся" }[c.st];
-  return tipBox(h("div", { class: "big", text: `Звонок: ${word}` }), kv([["задержка скачет", `на ${num(c.jitter_ms)} мс`], ["потери", `${num(c.loss_pct, 1)}%`]]),
-    h("span", { text: c.st === "warn" ? "Голос пойдёт, видео будет подвисать — выключите камеру." : c.st === "bad" ? "Связь рвётся: подключитесь с телефона или перенесите звонок." : "Видео и экран пойдут." }));
+  const onPhone = NET()?.kind === "phone";
+  const rawTxt = Array.isArray(c.samples_ms) && c.samples_ms.length
+    ? c.samples_ms.map((x) => x == null ? "×" : Math.round(x)).join(", ") + " мс"
+    : null;
+  return tipBox(h("div", { class: "big", text: `Звонок: ${word}` }),
+    kv([["задержка скачет (мед.)", `на ${num(c.jitter_ms)} мс`], ["потери", `${num(c.loss_pct, 1)}%`], rawTxt ? ["8 замеров", rawTxt] : null]),
+    h("span", { text: c.st === "warn" ? "Голос пойдёт, видео может подвисать — выключите камеру." : c.st === "bad" ? (onPhone ? "Связь нестабильна на мобильной сети — по возможности перейдите на Wi‑Fi или перенесите звонок." : "Связь рвётся: подключитесь с телефона или перенесите звонок.") : "Видео и экран пойдут." }));
 }
-// плашки — только когда что-то не в норме (вариант C)
+// плашки — только несетевые предупреждения (звонок, долгий 1 ГБ); сеть и «новая сеть» — в компактном значке у «Интернета»
 function ctxRow() {
-  if (S?.paused || !S?.snapshot) return null; const n = NET(), c = S.snapshot.call, r = R(), out = [];
+  if (S?.paused || !S?.snapshot) return null; const c = S.snapshot.call, r = R(), out = [];
   const chip = (st, ic, text, fn) => tip(h("span", { class: `cx ${st}`, tabindex: "0" }, icon(ic), h("span", { text })), fn);
-  if (weakWifi()) out.push(chip("warn", "wifi1", `слабый Wi‑Fi ${n.signal}%`, tipNet));
-  else if (n && (n.kind === "phone" || n.metered)) out.push(chip("warn", "phone", n.kind === "phone" ? "через телефон" : "лимитная сеть", tipNet));
-  else if (netNew()) out.push(chip("", netIconName() || "wifi4", "новая сеть", tipNet));
   if (c && c.st !== "good") out.push(chip(c.st, "cam", c.st === "warn" ? "лучше без видео" : "связь рвётся", tipCall));
   const now = r?.svn?.value, usual = S.snapshot.baseline?.speed_mbps;
   if (now && usual && !netNew() && gbMin(now) > 2 * gbMin(usual)) out.push(chip("warn", "down", `1 ГБ ≈ ${dur(gbMin(now))}`, tipSvn));
@@ -869,42 +880,55 @@ function verdictBlock() {
 }
 const P = (st) => (S?.paused || !R() ? "idle" : st);
 function viewRoute() {
-  const r = R(), sn = S?.snapshot;
+  const r = R(), sn = S?.snapshot, n = NET();
+  const netWarn = weakWifi() || !!(n && (n.kind === "phone" || n.metered));
   const hop = (key, st, name, desc, val, small, tipFn, tag) => {
     const cause = r?.cause === key;
-    const n = h("div", { class: `hop${cause ? " cause" : ""}`, "data-k": key, style: `--rail: var(--${st === "idle" ? "line" : st})` },
+    const nEl = h("div", { class: `hop${cause ? " cause" : ""}`, "data-k": key, style: `--rail: var(--${st === "idle" ? "line" : st})` },
       h("span", { class: `pin c-${st}` }),
-      h("div", { style: "min-width:0" }, h("div", { class: "nm" }, name, key === "inet" && netIconName() ? tip(h("span", { class: `nico ${weakWifi() ? "warn" : ""}`, tabindex: "0", "aria-label": "Сеть" }, icon(netIconName())), tipNet) : null, cause ? h("span", { class: `tag bg-${st}`, text: "причина" }) : tag ? h("span", { class: "tag bg-idle", text: tag }) : null), desc),
+      h("div", { style: "min-width:0" }, h("div", { class: "nm" }, name, key === "inet" && netIconName() ? tip(h("span", { class: `nico ${netWarn ? "warn" : ""}`, tabindex: "0", "aria-label": "Сеть" }, icon(netIconName())), tipNet) : null, cause ? h("span", { class: `tag bg-${st}`, text: "причина" }) : tag ? h("span", { class: "tag bg-idle", text: tag }) : null), desc),
       h("div", { class: "v" }, val, small ? h("small", { text: small }) : null));
-    return tip(n, tipFn);
+    return tip(nEl, tipFn);
   };
   const latBad = r && r.st_inet_lat !== "good";
   const ul = S?.snapshot?.internet?.upload_mbps;
-  const inetVal = r ? (ul != null ? `↓${num(r.inet.value, r.inet.value < 10 ? 1 : 0)} ↑${num(ul, ul < 10 ? 1 : 0)} Мбит/с` : mbps(r.inet.value)) : "—";
-  const wl = worldLink(r, worldT());
+  const inetVal = r ? (ul != null ? `↓${num(r.inet.value, r.inet.value < 10 ? 1 : 0)} ↑${num(ul, ul < 10 ? 1 : 0)} Мбит/с` : `↓${mbps(r.inet.value)}`) : "—";
+  const wt = worldT(), wl = worldLink(r, wt);
+  const wMixed = wt.some((t) => t.via_vpn === true) && wt.some((t) => t.via_vpn === false);
+  const worldHop = wl ? h("div", { class: "hop", "data-k": "world", style: `--rail: var(--${P(wl.st) === "idle" ? "line" : P(wl.st)})` },
+    h("span", { class: `pin c-${P(wl.st)}` }),
+    h("div", { style: "min-width:0" },
+      h("div", { class: "hop-w-hd" },
+        h("div", { class: "nm" }, "Мир", wl.because ? h("span", { class: "tag bg-idle", text: wl.because }) : null),
+        h("span", { class: "sub", text: wMixed ? "часть через VPN" : wl.direct ? "напрямую, без VPN" : "через VPN" }),
+      ),
+      h("div", { class: "svc" }, ...wt.map((t) => worldChip(t, wMixed))),
+    ),
+  ) : null;
   return [...annBlocks(), verdictBlock(), ...notes(), h("div", { class: "route" },
     hop("inet", P(r?.st_inet), "Интернет", h("div", { class: "ds", text: latBad ? `задержка ${ms(r.inet_ms.value)}` : S?.snapshot?.internet?.physical_bound ? "напрямую (физ. канал)" : "без VPN" }), inetVal, r ? (latBad ? "медленно отвечает" : `задержка ${ms(r.inet_ms.value)}`) : "", tipInet),
     hop("vpn", P(r?.st_vpn), "VPN", h("div", { class: "ds", text: clientFull(), title: clientFull() }), r?.vpn.value == null ? "нет" : ms(r.vpn.value), r?.vpn.value == null ? (r?.why === "stall" ? "не пропускает" : "не подключён") : B()?.latency_ms != null ? `обычно ${ms(B().latency_ms)}` : `норма до ${ms(TH().vpn_good_ms)}`, tipVpn, r?.because_vpn),
-    hop("office", P(r?.st_office), "Офис", h("div", { class: "svc" }, ...office().map(svcChip)), r?.svn.value == null ? "—" : mbps(r.svn.value), r?.svn.value == null ? "" : B()?.speed_mbps != null ? `SVN · обычно ${num(B().speed_mbps, 1)}` : `SVN · комфортно от ${num(TH().svn_good_mbps)}`, tipSvn, r?.because_office),
-    wl ? hop("world", P(wl.st), "Мир", h("div", { class: "svc" }, ...worldT().map(worldChip)), "", wl.direct ? "напрямую, без VPN" : "через VPN", null, wl.because) : null)];
+    hop("office", P(r?.st_office), "Офис", h("div", { class: "svc" }, ...office().map(svcChip)), r?.svn.value == null ? "—" : `↓${mbps(r.svn.value)}`, r?.svn.value == null ? "" : B()?.speed_mbps != null ? `SVN · обычно ${num(B().speed_mbps, 1)}` : `SVN · комфортно от ${num(TH().svn_good_mbps)}`, tipSvn, r?.because_office),
+    worldHop)];
 }
 function viewDash() {
-  const r = R(), th = TH();
+  const r = R(), th = TH(), wt = worldT();
+  const wMixed = wt.some((t) => t.via_vpn === true) && wt.some((t) => t.via_vpn === false);
   const gauge = (v, max, mark, st, norm) => h("div", { class: "gauge" }, h("i", { class: `d-${st}`, style: `width:${Math.min(100, ((v ?? 0) / max) * 100)}%` }), h("b", { style: `left:${(mark / max) * 100}%` }), norm != null ? h("b", { class: "norm", style: `left:${Math.min(99, (norm / max) * 100)}%` }) : null);
   const tile = (k, st, val, unit, g, nb, tipFn) => tip(h("div", { class: "tile" }, h("div", { class: "k" }, h("span", { class: `dot d-${st}` }), k), h("div", { class: "val" }, val, unit ? h("small", { text: ` ${unit}` }) : null), g, h("div", { class: "nb", text: nb })), tipFn);
   const svn = r?.svn.value, vpn = r?.vpn.value;
   return [...annBlocks(), verdictBlock(), ...notes(), h("div", { class: "tiles" },
-    tile("Скорость SVN", P(r?.st_svn), svn == null ? "—" : num(svn, 1), "Мбит/с", gauge(svn, Math.max(16, th.svn_good_mbps * 2), th.svn_good_mbps, P(r?.st_svn), B()?.speed_mbps), r?.because_office ? `${r.because_office} · норма от ${num(th.svn_good_mbps)}` : `норма от ${num(th.svn_good_mbps)}`, tipSvn),
+    tile("Скорость SVN (↓)", P(r?.st_svn), svn == null ? "—" : `↓${num(svn, 1)}`, "Мбит/с", gauge(svn, Math.max(16, th.svn_good_mbps * 2), th.svn_good_mbps, P(r?.st_svn), B()?.speed_mbps), r?.because_office ? `${r.because_office} · норма от ${num(th.svn_good_mbps)}` : `норма от ${num(th.svn_good_mbps)}`, tipSvn),
     tile("Задержка VPN", P(r?.st_vpn_lat ?? r?.st_vpn), vpn == null ? "нет" : vpn >= 1000 ? num(vpn / 1000, 1) : num(vpn), vpn == null ? "" : vpn >= 1000 ? "с" : "мс", gauge(vpn == null ? 0 : Math.min(vpn, th.vpn_bad_ms * 1.15), th.vpn_bad_ms * 1.15, th.vpn_good_ms, P(r?.st_vpn_lat ?? r?.st_vpn), B()?.latency_ms != null ? Math.min(B().latency_ms, th.vpn_bad_ms * 1.15) : null), vpn == null ? "не подключён" : r?.because_vpn ? `${r.because_vpn} · норма до ${ms(th.vpn_good_ms)}` : `норма до ${ms(th.vpn_good_ms)}`, tipVpn),
-    // приборная панель: мир — под интернетом (ChatGPT и др. идут напрямую или через VPN), справа — только офис
-    groupTile("Интернет", P(r?.st_inet), r?.inet.value == null ? "—" : (S?.snapshot?.internet?.upload_mbps != null ? `↓${num(r.inet.value, r.inet.value < 10 ? 1 : 0)} ↑${num(S.snapshot.internet.upload_mbps, S.snapshot.internet.upload_mbps < 10 ? 1 : 0)} Мбит/с` : mbps(r.inet.value)), `задержка ${ms(r?.inet_ms.value)}${r && r.st_inet_lat !== "good" ? " — медленно" : ""}`, tipInet, worldT().map(worldRow)),
-    groupTile("Сервисы в офисе", P(r?.st_office), office().length ? `отвечают ${office().filter((t) => t.ok).length} из ${office().length}` : "—", "", null, office().map(officeRow))
+    // приборная панель: мир — компактно в строку с переносом под интернетом
+    groupTile("Интернет и Мир", P(r?.st_inet), r?.inet.value == null ? "—" : (S?.snapshot?.internet?.upload_mbps != null ? `↓${num(r.inet.value, r.inet.value < 10 ? 1 : 0)} ↑${num(S.snapshot.internet.upload_mbps, S.snapshot.internet.upload_mbps < 10 ? 1 : 0)} Мбит/с` : `↓${mbps(r.inet.value)}`), `задержка ${ms(r?.inet_ms.value)}${r && r.st_inet_lat !== "good" ? " — медленно" : ""}`, tipInet, wt.map((t) => worldChip(t, wMixed)), true),
+    groupTile("Сервисы в офисе", P(r?.st_office), office().length ? `отвечают ${office().filter((t) => t.ok).length} из ${office().length}` : "—", "", null, office().map(officeRow), false)
   )];
 }
-// 0.9.10: группа — заголовок слева, цифры справа (главное и под ним второе), сервисы — списком с отступом
-function groupTile(name, st, main, second, tipFn, rows) {
+// 0.9.10: группа — заголовок слева, цифры справа (главное и под ним второе), сервисы — списком или строкой чипов
+function groupTile(name, st, main, second, tipFn, rows, wrap = false) {
   const head = tip(h("div", { class: "ghead" }, h("div", { class: "k" }, h("span", { class: `dot d-${st}` }), name), h("div", { class: "gv" }, h("b", { text: main }), second ? h("small", { text: second }) : null)), tipFn);
-  return h("div", { class: "tile group" }, head, h("div", { class: "glist" }, ...rows));
+  return h("div", { class: "tile group" }, head, h("div", { class: wrap ? "glist world-wrap" : "glist" }, ...rows));
 }
 const watched = (id) => (S?.jobs || []).some((j) => j.key === id || j.key === `watch:${id}`);
 function monTag() { return tip(h("span", { class: "g-mon", "aria-label": "На мониторинге" }, h("i")), () => tipBox(h("span", { text: "На мониторинге: сам проверяю раз в минуту и сообщу, когда заработает." }))); }

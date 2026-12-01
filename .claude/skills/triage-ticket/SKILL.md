@@ -20,7 +20,8 @@ description: Разбор пользовательской заявки VPN Moni
    Скрипт создаст `reports/tickets/<KEY>/`:
    - `summary.md` — метаданные, красные флаги авто-проверки, окружение, описание, комментарии, WARN/ERROR из лога;
    - `issue.json` — полный JSON заявки;
-   - `diagnostics.json`, `vpn-monitor.log`, `metrics/` (распакованный `metrics.zip`), скриншоты (если приложены).
+   - `diagnostics.json`, `vpn-monitor.log`, `metrics/` (распакованный `vpn-monitor-bundle.zip` или `metrics.zip`), скриншоты (если приложены).
+   - Если локальный VPN Monitor запущен и права администратора подтверждены, скрипт сам откроет тикет в `http://domini-vpn.localhost:5151/#admin`. Если не открылось — вызови через MCP `vpn_admin_check` (если нужно) и `vpn_inspect_bundle(path="reports/tickets/<KEY>", ticket_key="<KEY>", ticket_url="<URL>", open_browser=true)`, чтобы у заказчика в браузере сразу открылась модалка диагностики с графиками, логом и ссылкой на Sentry.
 
 2. **Прочитать первоисточники (не ограничиваться одной сводкой):**
    - Прочитай `reports/tickets/<KEY>/summary.md`.

@@ -91,13 +91,7 @@ pub fn is_trusted_notify_link(url: &str) -> bool {
         return false;
     };
     let h = host.to_ascii_lowercase();
-    if h == "dominigames.com" || h.ends_with(".dominigames.com") {
-        return true;
-    }
-    if h == "github.com" {
-        return uri.path().starts_with("/dominigamesru/");
-    }
-    false
+    h == "dominigames.com" || h.ends_with(".dominigames.com")
 }
 
 /// Кэш подтверждённой офисной корпоративной LAN: `(время подтверждения, имя адаптера, физический шлюз)`.
@@ -933,6 +927,9 @@ mod tests {
             "https://jira.corp.dominigames.com/browse/IT-1"
         ));
         assert!(is_trusted_notify_link(
+            "https://gitlab.dominigames.com/vpn-monitor-public/releases/-/releases"
+        ));
+        assert!(!is_trusted_notify_link(
             "https://github.com/dominigamesru/vpn-monitor/releases"
         ));
         assert!(!is_trusted_notify_link("https://evil.example/phish"));

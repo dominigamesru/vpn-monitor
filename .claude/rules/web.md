@@ -24,3 +24,6 @@ paths: ["app/web/**", "docs/**/*.html", "scripts/screens.py"]
 - **Страницы встроены в exe и отдаются с `Cache-Control: no-store`** — папка данных WebView2 одна на все версии.
 - **Галерея** `docs/screens.html` собирается `python scripts/screens.py`; CI (`--check`) падает, если страницы
   менялись, а галерея — нет.
+- **Поля пароля в WebView2 (Edge):** для `<input type="password">` со своей кнопкой «Показать» обязательно скрывать
+  нативный глаз (`::-ms-reveal, ::-ms-clear { display: none; }`) — в Chromium это не видно, а в Edge/WebView2
+  элементы наслаиваются (v0.13.0).

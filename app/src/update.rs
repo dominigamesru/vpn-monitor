@@ -1,4 +1,5 @@
-//! Обновление из GitHub Releases ([ADR 0004]): `latest/latest.version` → версия, которую ставят все.
+//! Обновление из публичного GitLab Generic Package Registry ([ADR 0023], наследует контракт [ADR 0004]):
+//! `latest/latest.version` → версия, которую ставят все.
 //! Сравнение на равенство: если последняя версия старше своей — это откат, тоже ставим.
 //!
 //! Раскладка (контракт со всеми установленными копиями):
@@ -320,7 +321,7 @@ mod tests {
 
     #[test]
     fn channel_urls() {
-        let b = "https://github.com/o/r/releases/download";
+        let b = "https://gitlab.dominigames.com/api/v4/projects/218/packages/generic/vpn-monitor";
         assert_eq!(
             channel_version_url(b, "beta"),
             format!("{b}/beta/latest.version")
@@ -337,14 +338,14 @@ mod tests {
 
     #[test]
     fn urls() {
-        let b = "https://github.com/o/r/releases/download/";
+        let b = "https://gitlab.dominigames.com/api/v4/projects/218/packages/generic/vpn-monitor/";
         assert_eq!(
             latest_version_url(b),
-            "https://github.com/o/r/releases/download/latest/latest.version"
+            "https://gitlab.dominigames.com/api/v4/projects/218/packages/generic/vpn-monitor/latest/latest.version"
         );
         assert_eq!(
             asset_url(b, "0.1.0", EXE_ASSET),
-            "https://github.com/o/r/releases/download/v0.1.0/domini-vpn-monitor.exe"
+            "https://gitlab.dominigames.com/api/v4/projects/218/packages/generic/vpn-monitor/v0.1.0/domini-vpn-monitor.exe"
         );
     }
 }

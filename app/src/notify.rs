@@ -129,7 +129,7 @@ impl Notifier {
                 out.push(Notice {
                     kind: Kind::WorldUp,
                     title: "Доступ к сервисам в мире вернулся".into(),
-                    body: "ChatGPT, Claude и Luma открываются.".into(),
+                    body: "Выбранные сервисы в мире снова открываются.".into(),
                 });
             }
         }

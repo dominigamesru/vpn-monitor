@@ -31,9 +31,15 @@ cd app && cargo clippy --target x86_64-pc-windows-gnu --all-targets -- -D warnin
 
 ## Выпуск версии
 Скилл `release` (`.claude/skills/release/SKILL.md`). Коротко: поднять `version` в `app/Cargo.toml` (`0.6.0` —
-стабильная, `0.6.0-beta.1` — бета) → pull request → зелёный CI → слияние в `main` → CI публикует релиз и обновляет
-канал; установленные копии переходят сами. Откат — Actions → `promote` → старая версия
+стабильная, `0.6.0-beta.1` — бета) → pull request → зелёный CI → слияние в `main` → CI публикует релиз на GitHub и
+зеркалирует бинари с заметками в публичный GitLab (`GITLAB_RELEASE_REPO_URL`, [ADR 0023](docs/adr/0023-gitlab-releases-mirror.md));
+установленные копии переходят сами. Откат — Actions → `promote` → старая версия
 ([ADR 0004](docs/adr/0004-delivery-github-releases.md)).
+
+- **Напоминалка по токену GitLab (`GITLAB_RELEASE_TOKEN`):** текущий токен действует **до 30 ноября 2027 года**.
+  Обновление: перевыпустить токен (`GITLAB_RELEASE_RENEW_TOKEN_URL`, scope `api`, роль `Maintainer`), положить в
+  секрет GitHub Actions `GITLAB_RELEASE_TOKEN` (и локальный `.env`). Проверка: `python scripts/gitlab_release.py check-token`;
+  синхронизация пропущенных релизов с GitHub: `python scripts/gitlab_release.py sync-github`.
 
 ## Скрипты
 ```bash

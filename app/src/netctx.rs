@@ -55,9 +55,18 @@ pub fn phone_hotspot_with_gw(ipv4: &[String], gateway: Option<&str>, ssid: &str)
     let by_name = s.contains("iphone")
         || s.contains("android")
         || s.contains("galaxy")
+        || s.contains("samsung")
         || s.contains("redmi")
+        || s.contains("poco")
         || s.contains("pixel")
         || s.contains("xiaomi")
+        || s.contains("oneplus")
+        || s.contains("realme")
+        || s.contains("oppo")
+        || s.contains("vivo")
+        || s.contains("nothing")
+        || s.contains("tecno")
+        || s.contains("infinix")
         || s.contains("honor")
         || s.contains("huawei")
         || s.contains("hotspot");
@@ -84,13 +93,17 @@ pub fn phone_hotspot(ipv4: &[String], ssid: &str) -> bool {
     phone_hotspot_with_gw(ipv4, None, ssid)
 }
 
-/// Звонок по задержкам серии пингов (мс; `None` — не ответил): разброс (средняя разница соседних) и потери, %.
+/// Звонок по задержкам серии пингов (мс; `None` — не ответил): медианный разброс соседних замеров и потери, %.
+/// В 0.14.0 джиттер считается медианой (устойчив к одиночному выбросу), а сырые мс сохраняются в `samples_ms`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Call {
     pub jitter_ms: f64,
     pub loss_pct: f64,
     /// `good` — звонок пойдёт, `warn` — лучше без видео, `bad` — связь рвётся.
     pub st: String,
+    /// Сырые задержки серии (мс, `None` — таймаут), для прозрачной диагностики в логе, MCP и `#admin`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub samples_ms: Vec<Option<f64>>,
 }
 
 pub fn call_quality(pings: &[Option<f64>]) -> Option<Call> {
@@ -100,21 +113,33 @@ pub fn call_quality(pings: &[Option<f64>]) -> Option<Call> {
     let ok: Vec<f64> = pings.iter().flatten().copied().collect();
     let loss = 100.0 * (pings.len() - ok.len()) as f64 / pings.len() as f64;
     let jitter = if ok.len() > 1 {
-        ok.windows(2).map(|w| (w[1] - w[0]).abs()).sum::<f64>() / (ok.len() - 1) as f64
+        let mut diffs: Vec<f64> = ok.windows(2).map(|w| (w[1] - w[0]).abs()).collect();
+        diffs.sort_by(|a, b| a.total_cmp(b));
+        let n = diffs.len();
+        if n % 2 == 1 {
+            diffs[n / 2]
+        } else {
+            (diffs[n / 2 - 1] + diffs[n / 2]) / 2.0
+        }
     } else {
         0.0
     };
-    let st = if loss > 10.0 || jitter > 80.0 {
+    let st = if loss > 10.0 || jitter > 150.0 || (jitter > 120.0 && loss > 0.0) {
         "bad"
-    } else if loss > 2.0 || jitter > 30.0 {
+    } else if loss > 2.0 || jitter > 40.0 {
         "warn"
     } else {
         "good"
     };
+    let samples_ms: Vec<Option<f64>> = pings
+        .iter()
+        .map(|p| p.map(|v| (v * 10.0).round() / 10.0))
+        .collect();
     Some(Call {
         jitter_ms: (jitter * 10.0).round() / 10.0,
         loss_pct: (loss * 10.0).round() / 10.0,
         st: st.into(),
+        samples_ms,
     })
 }
 
@@ -155,6 +180,16 @@ pub fn bubbles(
         ));
     }
     if let Some(c) = call.filter(|c| c.st != "good") {
+        let raw = if c.samples_ms.is_empty() {
+            String::new()
+        } else {
+            let s: Vec<String> = c
+                .samples_ms
+                .iter()
+                .map(|x| x.map_or_else(|| "×".into(), |v| format!("{v:.0}")))
+                .collect();
+            format!(", замеры: [{}] мс", s.join(", "))
+        };
         out.push((
             "call",
             if c.st == "warn" {
@@ -164,8 +199,11 @@ pub fn bubbles(
             }
             .into(),
             format!(
-                "потери {:.1}%, разброс задержки {:.0} мс (8 TCP-соединений до офиса)",
-                c.loss_pct, c.jitter_ms
+                "потери {:.1}%, медианный разброс задержки {:.0} мс{} ({} TCP до интернета)",
+                c.loss_pct,
+                c.jitter_ms,
+                raw,
+                c.samples_ms.len().max(8)
             ),
         ));
     }
@@ -346,10 +384,43 @@ mod tests {
         ));
         assert!(!phone_hotspot(&["172.20.10.96".into()], "DominiGames-5.0"));
         assert!(phone_hotspot(&[], "iPhone Сергея"));
+        // Реальный кейс заказчика (01.12.2026): хотспот POCO F7 Pro
+        assert!(phone_hotspot(
+            &["10.208.33.136".into()],
+            "Sergio POCO F7 Pro"
+        ));
+        assert!(phone_hotspot(&[], "OnePlus 13"));
         assert!(!phone_hotspot(&["192.168.1.5".into()], "Rykov_5G"));
         let good =
             call_quality(&[Some(50.0), Some(52.0), Some(49.0), Some(51.0), Some(50.0)]).unwrap();
         assert_eq!(good.st, "good");
+        // Реальный кейс заказчика (01.12.2026): 1 разовый спайк +360 мс при 0% потерь не должен давать «связь рвётся»!
+        let spike = call_quality(&[
+            Some(160.0),
+            Some(160.0),
+            Some(520.0),
+            Some(160.0),
+            Some(160.0),
+            Some(160.0),
+            Some(160.0),
+            Some(160.0),
+        ])
+        .unwrap();
+        assert_eq!(spike.st, "good");
+        assert_eq!(spike.samples_ms.len(), 8);
+        // Реальный живой замер на POCO-хотспоте к 1.1.1.1
+        let poco_live = call_quality(&[
+            Some(54.4),
+            Some(48.1),
+            Some(37.2),
+            Some(36.3),
+            Some(25.2),
+            Some(67.0),
+            Some(34.7),
+            Some(32.6),
+        ])
+        .unwrap();
+        assert_eq!(poco_live.st, "good");
         let bad = call_quality(&[Some(50.0), Some(180.0), None, Some(40.0), Some(200.0)]).unwrap();
         assert_eq!(bad.st, "bad");
         assert!(call_quality(&[Some(1.0)]).is_none());
