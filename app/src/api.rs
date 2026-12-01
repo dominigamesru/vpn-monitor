@@ -1836,8 +1836,13 @@ fn state(shared: &SharedRef) -> Value {
             Some(&world_visible_effective),
             sh.degraded_for_min,
         );
+        let is_svn_slow = sn
+            .route
+            .as_ref()
+            .is_some_and(|r| r.cause == Some("office") && r.why == Some("svn_slow"));
         if let Some(d) = &sh.what_changed
             && d.kind != "same_env_drop"
+            && !is_svn_slow
         {
             let tip = format!("{} {}", d.summary, d.action);
             if !adv.iter().any(|x| x == &tip) {

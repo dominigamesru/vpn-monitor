@@ -811,7 +811,7 @@ const mbps = (x) => x == null ? "—" : `${num(x, x < 10 ? 1 : 0)} Мбит/с`;
 const msf = (x) => x == null ? "—" : x >= 1000 ? `${num(x / 1000, 1)} с` : `${num(x)} мс`;
 const clientName = () => S?.snapshot?.client?.name || "VPN";
 // адрес сервера — только для админов (лог, отчёт); сотруднику — название, версия и профиль (0.11.1)
-const clientFull = () => { const c = S?.snapshot?.client; return c ? [c.name, c.version ? `v${c.version}` : "", c.profile || ""].filter(Boolean).join(" · ") : "клиент VPN не определён"; };
+const clientFull = () => { const c = S?.snapshot?.client; return c ? [c.name, c.version ? `v${c.version}` : "", c.profile || ""].filter(Boolean).join(" · ") : ""; };
 const officeT = () => (S?.snapshot?.targets || []).filter((x) => x.role === "light" || x.role === "speed" || x.role === "custom");
 const PHRASES = {
   good: {
@@ -2327,7 +2327,7 @@ async function loadNets() { try { const r = await api("/api/networks"); const li
       el("td", { class: "num", text: `${num(n.bad * 100)}%` }), el("td", { class: "num", text: when(n.last_ms) }), el("td", {}, fg))); }
   $("#netsTable").replaceChildren(list.length ? el("table", {}, el("thead", {}, el("tr", {}, ...["Сеть", "Проверок", "Интернет", "VPN", "SVN, Мбит/с", "Плохо", "Последний раз", ""].map((t) => el("th", { text: t })))), tb) : el("div", { class: "empty", text: "Данные о сетях появятся после обновления — с первой проверки." })); } catch {} }
 async function loadHistory() { try { if (!TICKETS.length) { const r = await api("/api/tickets").catch(() => ({})); TICKETS = r.tickets || []; } H = await api(`/api/history?range=${range}`); renderHistory(); } catch {} }
-let pt = null, off = false;
+let pt = null, off = false, bootVersion = null;
 // 0.9.11: ошибка отрисовки — не «приложение не отвечает»: показать текст и записать в лог приложения
 function pageError(e) { const msg = `${e?.message || e}${e?.stack ? " @ " + String(e.stack).split("\n").slice(1, 3).join(" | ").trim() : ""}`.slice(0, 600);
   $("#jsErrText").textContent = `Ошибка окна: ${msg}`; $("#jsErr").hidden = false;
@@ -2336,6 +2336,20 @@ addEventListener("error", (e) => pageError(e.error || e.message));
 addEventListener("unhandledrejection", (e) => pageError(e.reason));
 async function poll(once) { clearTimeout(pt);
   try { S = await api("/api/state"); } catch { off = true; $("#offlineBanner").hidden = false; pt = setTimeout(() => poll(), 4000); return; }
+  // 0.15.3: если приложение перезапустилось с новой версией — обновить открытую вкладку браузера автоматически
+  if (S?.version) {
+    if (!bootVersion) bootVersion = S.version;
+    else if (S.version !== bootVersion) {
+      const busyDialog = !!document.querySelector("dialog[open]");
+      const tag = document.activeElement?.tagName;
+      const typing = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+      if (!busyDialog && !typing) {
+        try { localStorage.setItem("vpnmon.state", JSON.stringify(S)); } catch {}
+        location.reload();
+        return;
+      }
+    }
+  }
   // 0.9.11: последнее состояние — в браузер, чтобы после перезагрузки сразу показать его, а не «нет данных» и вход
   try { localStorage.setItem("vpnmon.state", JSON.stringify(S)); } catch {}
   renderAll(once); pt = setTimeout(() => poll(), S?.checking || S?.security_checking ? 1000 : 4000); }

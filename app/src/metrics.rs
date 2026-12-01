@@ -94,6 +94,12 @@ pub struct Record {
     pub vc_cc: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vc_ci: Option<String>,
+    /// 0.15.3: коды сработавших правил диагностики/советов (для пост-анализа, в UI не показываются).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rules: Vec<String>,
+    /// 0.15.3: тексты выданных советов на этой проверке (для пост-анализа).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub adv: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -202,6 +208,8 @@ impl Record {
             rci: None,
             vc_cc: None,
             vc_ci: None,
+            rules: Vec::new(),
+            adv: Vec::new(),
         }
     }
 
@@ -218,6 +226,12 @@ impl Record {
             self.vc_cc = vpn_cc.filter(|s| !s.is_empty());
             self.vc_ci = vpn_city.filter(|s| !s.is_empty());
         }
+        self
+    }
+
+    pub fn with_advice(mut self, rules: Vec<String>, adv: Vec<String>) -> Self {
+        self.rules = rules;
+        self.adv = adv;
         self
     }
 }
@@ -873,6 +887,8 @@ mod tests {
             rci: None,
             vc_cc: None,
             vc_ci: None,
+            rules: Vec::new(),
+            adv: Vec::new(),
         }
     }
 
