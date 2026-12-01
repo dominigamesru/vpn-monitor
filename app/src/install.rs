@@ -90,11 +90,10 @@ pub fn uninstall_cli(quiet: bool) {
     if !quiet && !win::confirm_uninstall() {
         return;
     }
-    log::init(&dir.join("vpn-monitor.log"), false);
-    info!("uninstall", "удаление через --uninstall (quiet={quiet})");
+    // Не открываем vpn-monitor.log в удаляемой папке, чтобы не держать дескриптор файла.
     if win::is_running() {
         win::signal_quit();
-        for _ in 0..25 {
+        for _ in 0..35 {
             if !win::is_running() {
                 break;
             }
@@ -106,6 +105,7 @@ pub fn uninstall_cli(quiet: bool) {
     let _ = vpn_monitor::creds::delete_ad();
     let _ = win::unregister_uninstall();
     let _ = win::unregister_notifications();
+    win::wipe_install_data(&dir);
     win::schedule_dir_delete(&dir);
 }
 

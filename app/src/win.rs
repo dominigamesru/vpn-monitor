@@ -218,13 +218,38 @@ pub fn confirm_uninstall() -> bool {
     r == IDYES
 }
 
-/// Запускает скрытый `cmd`, который через 3 с удаляет папку установки (после выхода exe).
+/// Синхронно удаляет все файлы настроек, истории, секретов и кэша из папки установки,
+/// чтобы даже мгновенная переустановка через секунду начиналась с чистого листа (мастера).
+pub fn wipe_install_data(dir: &Path) {
+    for name in [
+        "user.json",
+        "prefs.json",
+        "metrics_1d.json",
+        "metrics_7d.json",
+        "metrics_30d.json",
+        "secrets.env",
+        "settings.json",
+        "announce.json",
+        "office.json",
+        "tickets.json",
+        "notify-icon.ico",
+        "vpn-monitor.log.1",
+        "vpn-monitor.log",
+    ] {
+        let _ = std::fs::remove_file(dir.join(name));
+    }
+    let _ = std::fs::remove_dir_all(dir.join("WebView2"));
+}
+
+/// Запускает скрытый `cmd` с `cwd = %TEMP%` (иначе `cmd` сам держит дескриптор папки и `rmdir` падает!),
+/// который до 10 раз с паузой 1 с пробует удалить всю папку установки после выхода exe.
 pub fn schedule_dir_delete(dir: &Path) {
+    let dir_s = dir.display().to_string();
     let script = format!(
-        "ping -n 4 127.0.0.1 >nul & rmdir /s /q \"{}\"",
-        dir.display()
+        "for /l %i in (1,1,10) do (ping -n 2 127.0.0.1 >nul & rmdir /s /q \"{dir_s}\" 2>nul & if not exist \"{dir_s}\" exit /b 0)"
     );
     let _ = std::process::Command::new("cmd")
+        .current_dir(std::env::temp_dir())
         .args(["/c", &script])
         .creation_flags(CREATE_NO_WINDOW)
         .spawn();

@@ -72,6 +72,7 @@ button:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--accent
 .hd .beta { font-size: 10.5px; padding: 0 5px; border-radius: 4px; background: var(--warn-bg); color: var(--warn); font-weight: 600; }
 .hd .sp { flex: 1; }
 .loc-sub { display: flex; align-items: center; gap: 6px; padding: 2px 16px 0; font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; }
+.loc-sub.with-shield { padding-left: 42px; }
 .loc-sub[hidden] { display: none; }
 .loc-sub .loc-in { display: inline-flex; align-items: center; gap: 5px; min-width: 0; cursor: help; }
 .loc-sub .vpn-city { color: var(--ink); font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
@@ -999,6 +1000,7 @@ function header() {
   const shieldBtn = S?.prefs?.security_tray_shield ? tip(h("button", { class: `sec-shield ${secSt}`, type: "button", "aria-label": `Защита ПК: ${S?.security?.title || "нет данных"}`, onclick: () => toApp("open:security") }, shieldSvg(secSt)), secTipBox) : null;
   $("#hd").replaceChildren(...[shieldBtn, h("b", { text: "Domini VPN" }), ver, beta ? h("span", { class: "beta", text: "бета" }) : null, h("span", { class: "sp" }), when, viewBtn, themeBtn].filter(Boolean));
   const locSub = $("#locSub");
+  locSub.classList.toggle("with-shield", !!shieldBtn);
   const vpnOn = !!(sn?.client && sn.badge !== "novpn" && sn.badge !== "offline" && sn.badge !== "captive");
   const realFl = flagSvg(S?.country_code), realTxt = S?.city || S?.country_code || "";
   const vpnFl = vpnOn ? flagSvg(S?.vpn_country_code) : null, vpnTxt = vpnOn ? (S?.vpn_city || S?.vpn_country_code || "") : "";

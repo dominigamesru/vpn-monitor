@@ -448,7 +448,7 @@ fn handle(
             json_resp(&json!({"ok": true}), 200)
         }
         (Method::Post, "/api/uninstall") => {
-            // убрать автозапуск, запись Add/Remove Programs, вход AD и ярлык, папку — после выхода
+            // убрать автозапуск, запись Add/Remove Programs, вход AD, ярлык и все файлы данных/настроек
             let dir = lock(shared).dir.clone();
             info!("api", "удаление VPN Monitor с этого компьютера");
             let _ = win::autostart_remove();
@@ -456,6 +456,7 @@ fn handle(
             let _ = vpn_monitor::creds::delete_ad();
             let _ = win::unregister_uninstall();
             let _ = win::unregister_notifications();
+            win::wipe_install_data(&dir);
             win::schedule_dir_delete(&dir);
             win::signal_quit();
             json_resp(&json!({"ok": true}), 200)
