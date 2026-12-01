@@ -1891,7 +1891,7 @@ fn state(shared: &SharedRef) -> Value {
                 })
                 .collect::<Vec<_>>()
     };
-    json!({
+    let mut out = json!({
         "version": VERSION,
         "latest": sh.latest,
         "update_error": sh.update_error,
@@ -1943,7 +1943,11 @@ fn state(shared: &SharedRef) -> Value {
         "degraded_for_min": sh.degraded_for_min,
         "is_admin": sh.admin.is_admin,
         "updated_ms": os.updated_ms,
-    })
+    });
+    if let Some(m) = out.as_object_mut() {
+        m.insert("release_page_url".into(), json!(s.release_page_url));
+    }
+    out
 }
 
 fn history(shared: &SharedRef, range: &str) -> Value {

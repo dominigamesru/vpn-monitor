@@ -1,6 +1,7 @@
 {
   "schema": 1,
-  "release_base_url": "https://github.com/dominigamesru/vpn-monitor/releases/download",
+  "release_base_url": "https://gitlab.dominigames.com/api/v4/projects/218/packages/generic/vpn-monitor",
+  "release_page_url": "https://gitlab.dominigames.com/vpn-monitor-public/releases/-/releases",
   "install_dir": "%LOCALAPPDATA%\\DominiVPNMonitor",
   "check_interval_green_sec": 900,
   "check_interval_alert_sec": 600,

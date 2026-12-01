@@ -1685,7 +1685,8 @@ async function renderNotes() {
 // версия a новее b: 0.9.8 > 0.9.7, 0.9.8 > 0.9.8-beta.1
 function newer(a, b) { if (!a || !b) return false; const p = (v) => { const [m, pre] = v.split("-"); return [...m.split(".").map(Number), pre ? 0 : 1, Number((pre || "").replace(/\D+/g, "")) || 0]; }; const x = p(a), y = p(b); for (let i = 0; i < x.length; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; }
 function renderUpdate() { const has = newer(S?.latest, S?.version); $("#updBanner").hidden = !has; if (!has) return;
-  const rel = `https://github.com/dominigamesru/vpn-monitor/releases/tag/v${S.latest}`;
+  const relBase = (S?.release_page_url || "https://gitlab.dominigames.com/vpn-monitor-public/releases/-/releases").replace(/\/+$/, "");
+  const rel = `${relBase}/v${S.latest}`;
   $("#updText").replaceChildren(el("b", { text: S.installing ? `Ставлю ${S.latest}…` : `Доступна версия ${S.latest}` }), el("span", { class: "sub", text: S.installing ? " Приложение перезапустится само через минуту-две." : ` У вас ${S.version}. Поставится само в ближайшие минуты — или сейчас. ` }), ...(S.installing ? [] : [el("a", { href: rel, target: "_blank", rel: "noopener", text: "Что нового" })]));
   const b = $("#updNow"); b.hidden = !!S.installing; }
 $("#updNow").addEventListener("click", async () => { const b = $("#updNow"); b.disabled = true; b.classList.add("busy"); b.textContent = "Ставлю…";

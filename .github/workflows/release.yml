@@ -115,7 +115,8 @@ jobs:
           # заметки релиза — scripts/release_notes.py: эта версия и все невыпущенные после последней опубликованной
           import subprocess, urllib.request
           try:
-              prev = urllib.request.urlopen(f"https://github.com/{os.environ['GH_REPO']}/releases/download/latest/latest.version", timeout=20).read().decode().strip()
+              base_u = settings["release_base_url"].rstrip("/")
+              prev = urllib.request.urlopen(f"{base_u}/latest/latest.version", timeout=20).read().decode().strip()
           except Exception:
               prev = ""
           subprocess.run([sys.executable, "scripts/release_notes.py", "--version", ver, "--prev", prev, "--asset", asset, "--stdout"], check=True)

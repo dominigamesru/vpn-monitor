@@ -167,7 +167,7 @@ pub fn register_uninstall(exe: &Path, dir: &Path, version: &str) -> Result<(), S
     .map_err(|e| format!("uninstall реестр: {e}"))?;
     key.set_value(
         "URLInfoAbout",
-        &"https://github.com/dominigamesru/vpn-monitor",
+        &"https://gitlab.dominigames.com/vpn-monitor-public/releases/-/releases",
     )
     .map_err(|e| format!("uninstall реестр: {e}"))?;
     key.set_value("NoModify", &1u32)

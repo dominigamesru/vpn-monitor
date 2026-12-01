@@ -56,6 +56,9 @@ pub struct Settings {
     /// 0.14.0: ссылка на паспорт приложения в Confluence (показывается в Настройках и «Что нового»).
     #[serde(default = "d_passport_url")]
     pub passport_url: String,
+    /// 0.14.0 (ADR 0023): страница релизов в публичном GitLab (для ссылки «Что нового» при обновлении).
+    #[serde(default = "d_release_page_url")]
+    pub release_page_url: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -135,6 +138,9 @@ fn d_admin_group_dn() -> String {
 }
 fn d_passport_url() -> String {
     "https://confluence.corp.dominigames.com/spaces/IT/pages/46499140/IT+%D0%A2%D1%80%D0%B5%D0%B9+%D0%BF%D1%80%D0%B8%D0%BB%D0%BE%D0%B6%D0%B5%D0%BD%D0%B8%D0%B5+Domini+VPN+Monitor".into()
+}
+fn d_release_page_url() -> String {
+    "https://gitlab.dominigames.com/vpn-monitor-public/releases/-/releases".into()
 }
 fn d_support_url() -> String {
     "https://jira.corp.dominigames.com/servicedesk/customer/portal/1/create/23".into()
@@ -425,7 +431,10 @@ mod tests {
                 .iter()
                 .any(|t| t.id == "confluence" && t.role == Role::Light)
         );
-        assert!(s.release_base_url.starts_with("https://github.com/"));
+        assert!(
+            s.release_base_url
+                .starts_with("https://gitlab.dominigames.com/")
+        );
     }
 
     /// Контракт с установленными копиями (ADR 0004): старый обновлятель (v0.2) разбирает `settings.json` новой

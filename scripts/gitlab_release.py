@@ -85,6 +85,7 @@ class GitLabClient:
         self.repo_url = repo_url.rstrip("/")
         self.origin, self.project_path, self.encoded = parse_repo_url(repo_url)
         self.api_base = f"{self.origin}/api/v4/projects/{self.encoded}"
+        self.project_id: int | None = None
         self._token = token
 
     def _request(
@@ -120,12 +121,15 @@ class GitLabClient:
 
     def get_project(self) -> dict:
         _, raw = self._request("GET", "")
-        return json.loads(raw.decode("utf-8"))
+        proj = json.loads(raw.decode("utf-8"))
+        self.project_id = proj.get("id")
+        return proj
 
     def package_file_url(self, pkg_version: str, filename: str) -> str:
         v = urllib.parse.quote(pkg_version, safe="")
         fn = urllib.parse.quote(filename, safe="")
-        return f"{self.api_base}/packages/generic/{PACKAGE_NAME}/{v}/{fn}"
+        base = f"{self.origin}/api/v4/projects/{self.project_id}" if self.project_id else self.api_base
+        return f"{base}/packages/generic/{PACKAGE_NAME}/{v}/{fn}"
 
     def delete_package_if_exists(self, pkg_version: str) -> None:
         st, raw = self._request(
@@ -170,9 +174,12 @@ class GitLabClient:
                 print(f"  [skip] {tag} уже опубликован ({len(wanted)} файлов)")
                 return existing
 
+        # Версия пакета в Generic Package Registry — с ведущей `v` (например `v0.14.0`), чтобы раскладка
+        # `{base}/v{ver}/settings.json` и `{base}/v{ver}/{asset}` совпадала 1-в-1 с контрактом `update.rs`.
+        pkg_ver = tag if tag.startswith("v") else f"v{version}"
         links = []
         for fn, data in files:
-            pkg_url = self.upload_package_file(version, fn, data)
+            pkg_url = self.upload_package_file(pkg_ver, fn, data)
             links.append({
                 "name": fn,
                 "url": pkg_url,
@@ -323,6 +330,10 @@ def cmd_sync_github(args) -> int:
     # От старых к новым, чтобы хронология в GitLab совпадала с GitHub
     version_releases.sort(key=lambda r: r.get("published_at") or r.get("created_at") or "")
 
+    if args.only_tag:
+        want_tags = set(args.only_tag)
+        version_releases = [r for r in version_releases if r["tag_name"] in want_tags]
+
     print(f"Найдено релизов на GitHub ({gh_repo}): {len(version_releases)} версионных")
     for rel in version_releases:
         tag = rel["tag_name"]
@@ -401,6 +412,7 @@ def main() -> int:
 
     p_sync = sub.add_parser("sync-github", help="Перенести все выпущенные релизы из GitHub в GitLab")
     p_sync.add_argument("--github-repo", default="dominigamesru/vpn-monitor")
+    p_sync.add_argument("--only-tag", action="append", default=[], help="Перенести только указанные теги (например v0.13.0)")
     p_sync.add_argument("--no-skip-existing", dest="skip_existing", action="store_false", default=True)
     p_sync.set_defaults(func=cmd_sync_github)
 
