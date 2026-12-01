@@ -709,8 +709,31 @@ document.getElementById("themeBtn").addEventListener("click", async () => { if (
   try { await api("/api/prefs", { method: "POST", body: JSON.stringify({ window_theme: next }) }); } catch {} });
 const sv = (tag, attrs = {}) => { const n = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v); return n; };
 const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
-const API_TOKEN = document.querySelector('meta[name="vpnmon-token"]')?.content || "";
-async function api(path, opts = {}) { const init = { ...opts, headers: { ...(opts.headers || {}) } }; if (init.method && init.method !== "GET") { init.headers["X-Domini-VPN-Monitor"] = "1"; if (API_TOKEN) init.headers["X-Domini-Token"] = API_TOKEN; init.headers["Content-Type"] = "application/json"; } const r = await fetch(path, init); return (r.headers.get("content-type") || "").includes("json") ? r.json() : r.text(); }
+let API_TOKEN = document.querySelector('meta[name="vpnmon-token"]')?.content || "";
+async function refreshApiToken() {
+  try {
+    const html = await fetch("/", { cache: "no-store" }).then((r) => (r.ok ? r.text() : ""));
+    const m = /<meta\s+name="vpnmon-token"\s+content="([^"]+)"/i.exec(html);
+    if (m && m[1]) { API_TOKEN = m[1]; return true; }
+  } catch {}
+  return false;
+}
+async function api(path, opts = {}, _retried = false) {
+  const init = { ...opts, headers: { ...(opts.headers || {}) } };
+  const isMut = !!(init.method && init.method !== "GET");
+  if (isMut) {
+    init.headers["X-Domini-VPN-Monitor"] = "1";
+    if (API_TOKEN) init.headers["X-Domini-Token"] = API_TOKEN;
+    if (!init.headers["Content-Type"]) init.headers["Content-Type"] = "application/json";
+  }
+  const r = await fetch(path, init);
+  // После автообновления / перезапуска приложения сессионный токен меняется:
+  // молча подтягиваем свежий токен из GET / и повторяем POST 1 раз, чтобы кнопки не «молчали» без F5.
+  if (r.status === 403 && isMut && !_retried && await refreshApiToken()) {
+    return api(path, opts, true);
+  }
+  return (r.headers.get("content-type") || "").includes("json") ? r.json() : r.text();
+}
 function flagParts(code) {
   const cc = (code || "").toUpperCase();
   if (!/^[A-Z]{2}$/.test(cc)) return null;
@@ -892,6 +915,12 @@ function worldT() {
   if (!Array.isArray(vis)) return all;
   return all.filter((t) => (t.id || "").startsWith("custom_") || vis.includes(t.id));
 }
+function corpAltTarget() {
+  const tgs = S?.snapshot?.targets || [];
+  return tgs.find((t) => (t.id === "confluence" || t.id === "jira") && t.mbps != null && t.via_vpn !== false)
+    || tgs.find((t) => t.id === "gitlab" && t.mbps != null && t.via_vpn === true)
+    || null;
+}
 function verdict() {
   const sn = S?.snapshot, r = R(), th = TH();
   if (S?.paused) return { st: "idle", idx: "II", title: `${pickPhrase("paused", "Проверки на паузе")} (до ${hhmm(S.prefs.pause_until_ms)})`, sub: "«Проверить» — разовая проверка" };
@@ -913,9 +942,9 @@ function verdict() {
   else if (r.cause === "vpn" && r.why === "stall") { title = pickPhrase("vpn_stall", `${clientName()} включён, но не пропускает трафик`, { vpn: clientName() }); sub = "Офис не отвечает через туннель. Обычно проходит за минуту; если нет — переподключите VPN или выберите другой сервер."; }
   else if (r.cause === "vpn" && r.why === "lat") { title = pickPhrase("vpn_lat", "VPN медленный"); sub = `Задержка до офиса ${msf(r.vpn.value)} (норма до ${msf(th.vpn_good_ms)}). Переподключите ${clientName()}.`; }
   else if (r.cause === "vpn" && r.why === "speed") { title = pickPhrase("svn_speed", "SVN качает медленно"); sub = `${mbps(r.svn.value)} при интернете ${mbps(r.inet.value)} — скорость режет VPN. Переподключите ${clientName()}.`; }
-  else if (r.cause === "office" && r.why === "svn_slow") { title = pickPhrase("svn_slow", "Сервер SVN отвечает медленно"); sub = `SVN ${mbps(r.svn.value)} при быстром туннеле VPN — проблема на стороне сервера SVN.`; }
+  else if (r.cause === "office" && r.why === "svn_slow") { title = pickPhrase("svn_slow", "Сервер SVN отвечает медленно"); const alt = corpAltTarget(); sub = alt ? `SVN ${mbps(r.svn.value)}, но ${alt.name} через VPN качает ${mbps(alt.mbps)} — туннель в порядке, медленный сервер SVN.` : `SVN ${mbps(r.svn.value)} при быстром туннеле VPN — проблема на стороне сервера SVN.`; }
   else if (r.cause === "office" && r.why === "auth") { title = pickPhrase("auth", "Пароль AD не подошёл"); sub = `${list(r.auth_failed)} не приняли вход. Войдите заново.`; }
-  else if (r.cause === "office") { const bad = r.services.filter((x) => x.st !== "good").map((x) => x.name); title = pickPhrase("svc_down", `${list(bad)} ${bad.length > 1 ? "не отвечают" : "не отвечает"}`, { svc: list(bad) }); sub = "Остальное работает."; }
+  else if (r.cause === "office") { const bad = r.services.filter((x) => x.st !== "good" && !/^качает /.test(x.what || "")).map((x) => x.name); title = pickPhrase("svc_down", `${list(bad)} ${bad.length > 1 ? "не отвечают" : "не отвечает"}`, { svc: list(bad) }); sub = "Остальное работает."; }
   else { title = pickPhrase("good", "Можно работать"); sub = r.svn.value != null ? `SVN ${mbps(r.svn.value)} · VPN ${msf(r.vpn.value)}` : `VPN ${msf(r.vpn.value)}`; if (sn.world_warning) sub = `Офис работает, но ${sn.world_warning}`; else if (worldDown.length) sub = `Офис работает, ${list(worldDown)} — ${worldDown.length > 1 ? "не открываются" : "не открывается"}`; }
   if (down.length && r.cause !== "office" && r.why !== "off" && r.why !== "stall") sub += ` ${list(down)} ${down.length > 1 ? "не отвечают" : "не отвечает"}.`;
   return { st, idx, title, sub };
@@ -965,17 +994,18 @@ function renderNow() {
   const world = worldT();
   const P = (x) => S?.paused || !r ? "idle" : x;
   const svcSt = (x) => { const s = r?.services?.find((y) => y.name === x.name); return P(s ? s.st : x.ok ? "good" : "bad"); };
-  const chips = (arr, isWorld) => { const c = el("div", { class: "chips" }); for (const x of arr) { const st = isWorld ? P(x.ok ? "good" : x.reachable ? "warn" : "bad") : svcSt(x); const proc = isWorld ? aiProcOf(x) : null; const ch = el("span", { class: `chip ${st}` }, el("span", { class: "dot" }), aiRunIcon(proc), x.name, isWorld && x.via_vpn != null ? el("em", { text: x.via_vpn ? "VPN" : "напрямую" }) : null); tip(ch, () => tipTarget(x)); c.append(ch); } return c; };
+  const chips = (arr, isWorld) => { const c = el("div", { class: "chips" }); for (const x of arr) { const st = isWorld ? P(x.ok ? "good" : x.reachable ? "warn" : "bad") : svcSt(x); const proc = isWorld ? aiProcOf(x) : null; const showRoute = (isWorld || x.id === "gitlab" || x.via_vpn === false) && x.via_vpn != null; const ch = el("span", { class: `chip ${st}` }, el("span", { class: "dot" }), aiRunIcon(proc), x.name, showRoute ? el("em", { text: x.via_vpn ? "VPN" : "напрямую" }) : null); tip(ch, () => tipTarget(x)); c.append(ch); } return c; };
   const hop = (name, st, sub, val, small, extra, tf, cause, tag) => { const row = el("div", { class: `hop ${st}${cause ? " fault" : ""}` }, el("span", { class: "node", "aria-hidden": "true" }), el("div", { class: "t" }, el("b", {}, name, cause ? el("span", { class: `tag ${st}`, text: " причина" }) : tag ? el("span", { class: "tag idle", text: ` ${tag}` }) : null), sub ? el("div", { text: sub }) : null, extra), el("div", { class: "v" }, val, small ? el("small", { text: small }) : null)); if (tf) tip(row, tf); return row; };
   const raw = (m, f) => m?.raw?.length ? `проверки: ${m.raw.map(f).join(" · ")} → медиана ${f(m.value)}` : "";
   const wl = worldLink(r, world);
+  const alt = corpAltTarget();
   const ul = sn.internet?.upload_mbps;
   const inetVal = r ? (ul != null ? `↓ ${num(r.inet.value, r.inet.value < 10 ? 1 : 0)} / ↑ ${num(ul, ul < 10 ? 1 : 0)} Мбит/с` : mbps(r.inet.value)) : "—";
   $("#route").replaceChildren(
     hop("Интернет", P(r?.st_inet), r && r.st_inet_lat !== "good" ? `задержка ${msf(r.inet_ms.value)} — медленно` : sn.internet?.physical_bound ? "напрямую (физ. интерфейс)" : "без VPN", inetVal, r ? `задержка ${msf(r.inet_ms.value)}` : "", null,
       () => el("div", { class: "tip" }, el("span", { class: "big", text: `Интернет без VPN: ${inetVal}` }), el("span", { class: "mut", text: `Для SVN нужно от ${mbps(th.inet_good_mbps)}; задержка больше ${msf(th.inet_lat_warn_ms)} — уже медленно.` }), el("span", { class: "mut", text: raw(r?.inet, (x) => num(x, 1)) })), r?.cause === "inet"),
     hop("VPN", P(r?.st_vpn), clientFull(), r?.vpn.value == null ? "нет" : msf(r.vpn.value), r?.vpn.value == null ? (r?.why === "stall" ? "не пропускает" : "не подключён") : `норма до ${msf(th.vpn_good_ms)}`, null,
-      () => el("div", { class: "tip" }, el("span", { class: "big", text: r?.vpn.value == null ? "VPN не подключён" : `VPN: средняя задержка ${msf(r.vpn.value)}` }), el("span", { class: "mut", text: raw(r?.vpn, msf) }), sn.client?.adapter ? el("span", { class: "mut", text: `Адаптер: ${sn.client.adapter}` }) : null), r?.cause === "vpn", r?.because_vpn),
+      () => el("div", { class: "tip" }, el("span", { class: "big", text: r?.vpn.value == null ? "VPN не подключён" : `VPN: средняя задержка ${msf(r.vpn.value)}` }), el("span", { class: "mut", text: raw(r?.vpn, msf) }), alt ? el("span", { class: "mut", text: `${alt.name} через VPN: ↓${mbps(alt.mbps)}${r?.why === "svn_slow" ? " — туннель в порядке, медленный сервер SVN" : ""}` }) : null, sn.client?.adapter ? el("span", { class: "mut", text: `Адаптер: ${sn.client.adapter}` }) : null), r?.cause === "vpn", r?.because_vpn),
     hop("Офис", P(r?.st_office), "", r?.svn.value == null ? "" : mbps(r.svn.value), r?.svn.value == null ? "" : `SVN · норма от ${num(th.svn_good_mbps)}`, chips(officeT(), false), null, r?.cause === "office", r?.because_office),
     wl ? hop("Мир", P(wl.st), wl.direct ? "напрямую, без VPN" : "через VPN", "", "", chips(world, true), null, false, wl.because) : null);
   // 0.9.5: мир — всегда ветка: напрямую — от «Интернета», через VPN — от «VPN»
@@ -988,7 +1018,7 @@ function renderNow() {
   const row = (name, st, val, frac, mark, cmp) => { const tr = el("div", { class: "track" }, el("i", { style: `width:${Math.max(3, Math.min(1, frac) * 100)}%` })); if (mark != null) tr.append(el("em", { style: `left:calc(${Math.min(1, mark) * 100}% - 1px)` })); norms.append(el("div", { class: `nr ${st}` }, badge(st, name), el("span", { class: "val", text: val }), tr, el("span", { class: "cmp", text: cmp }))); };
   if (r) {
     const sMax = th.svn_good_mbps * 2, vMax = th.vpn_bad_ms * 1.15;
-    row("Скорость SVN", P(r.st_svn), mbps(r.svn.value), (r.svn.value ?? 0) / sMax, th.svn_good_mbps / sMax, r.svn.value == null ? "Не мерили — проверка без скачивания или VPN выключен" : `Норма — от ${mbps(th.svn_good_mbps)}${sn.baseline?.speed_mbps != null ? `, обычно у вас ${mbps(sn.baseline.speed_mbps)}` : ""}; ${raw(r.svn, (x) => num(x, 1))}${r.inet.value ? `; до SVN доходит ${num((r.svn.value / r.inet.value) * 100)}% интернета` : ""}`);
+    row("Скорость SVN", P(r.st_svn), mbps(r.svn.value), (r.svn.value ?? 0) / sMax, th.svn_good_mbps / sMax, r.svn.value == null ? "Не мерили — проверка без скачивания или VPN выключен" : `Норма — от ${mbps(th.svn_good_mbps)}${sn.baseline?.speed_mbps != null ? `, обычно у вас ${mbps(sn.baseline.speed_mbps)}` : ""}; ${raw(r.svn, (x) => num(x, 1))}${r.inet.value ? `; до SVN доходит ${num((r.svn.value / r.inet.value) * 100)}% интернета` : ""}${r.why === "svn_slow" && alt ? `; ${alt.name} через тот же VPN: ↓${mbps(alt.mbps)} (туннель в порядке)` : ""}`);
     row("Задержка VPN", P(r.st_vpn_lat ?? r.st_vpn), msf(r.vpn.value), Math.min(r.vpn.value ?? 0, vMax) / vMax, th.vpn_good_ms / vMax, r.vpn.value == null ? "VPN не подключён" : `Норма — до ${msf(th.vpn_good_ms)}${sn.baseline?.latency_ms != null ? `, обычно у вас ${msf(sn.baseline.latency_ms)}` : ""}; ${raw(r.vpn, msf)}`);
     const inetCmp = [`Нужно от ${mbps(th.inet_good_mbps)}`, ul != null ? `отдача ${mbps(ul)}` : null, `задержка ${msf(r.inet_ms.value)} (медленно — больше ${msf(th.inet_lat_warn_ms)})`, sn.internet?.physical_bound ? "напрямую через физ. интерфейс" : null].filter(Boolean).join("; ");
     row("Интернет", P(r.st_inet), inetVal, (r.inet.value ?? 0) / Math.max(th.inet_good_mbps * 4, r.inet.value ?? 0), th.inet_good_mbps / Math.max(th.inet_good_mbps * 4, r.inet.value ?? 0), inetCmp);
@@ -1100,13 +1130,18 @@ $("#ctForm").addEventListener("submit", async (e) => {
   poll(true);
 });
 function tipTarget(x) {
-  const st = x.ok ? "good" : x.reachable ? "warn" : "bad";
+  const s = x.role === "world" ? null : R()?.services?.find((y) => y.name === x.name);
+  const st = s ? s.st : x.ok ? "good" : x.reachable ? "warn" : "bad";
   const proc = x.role === "world" ? aiProcOf(x) : null;
-  return el("div", { class: "tip" }, el("span", { class: "big", text: x.name }),
-    el("span", { class: "mut", text: x.ok ? [x.latency != null ? `${num(x.latency)} мс` : "", x.mbps != null && x.role !== "world" ? `${num(x.mbps, 1)} Мбит/с` : ""].filter(Boolean).join(" · ") || "отвечает" : (x.error || "не отвечает") }),
+  const isDirectGitlab = x.id === "gitlab" && x.via_vpn === false;
+  const isVpnGitlab = x.id === "gitlab" && x.via_vpn === true;
+  return el("div", { class: "tip" }, el("span", { class: "big", text: s ? `${x.name} — ${s.what}` : x.name }),
+    el("span", { class: "mut", text: x.ok ? [x.latency != null ? `${num(x.latency)} мс` : "", x.mbps != null && x.role !== "world" ? `↓${num(x.mbps, 1)} Мбит/с` : ""].filter(Boolean).join(" · ") || "отвечает" : (x.error || "не отвечает") }),
     x.via_vpn != null ? el("span", { class: "mut", text: x.via_vpn ? `через VPN${x.adapter ? ` (${x.adapter})` : ""}` : `напрямую${x.adapter ? ` (${x.adapter})` : ""}` }) : null,
+    isDirectGitlab ? el("span", { class: "mut", text: "Идёт напрямую, без VPN — на оценку VPN не влияет." })
+      : isVpnGitlab ? el("span", { class: "mut", text: "Идёт через VPN — участвует в проверке скорости туннеля." }) : null,
     proc ? el("span", { class: "mut", text: `Работает на этом ПК: ${proc}` }) : null,
-    el("span", { class: "mut", text: WORD[st] }));
+    !s ? el("span", { class: "mut", text: WORD[st] }) : null);
 }
 
 // ---------- ИСТОРИЯ ----------
@@ -1415,14 +1450,42 @@ function svcRefresh() { if (!svcRefresh.b) { const b = el("button", { class: "bt
 // 0.9.10: «На мониторинге» — сервис не ответил, приложение само проверяет его раз в минуту и сообщит, когда заработает
 function monTag() { const t = el("span", { class: "svc-mon", tabindex: "0", "aria-label": "На мониторинге" }, el("i"), "на мониторинге"); tip(t, () => el("div", { class: "tip" }, el("span", { text: "Сам проверяю раз в минуту и пришлю уведомление, когда заработает." }))); return t; }
 let editing = false;
+// 0.15.1: не пересоздаём кнопки выбора при каждом poll() (1–4 с) — иначе mousedown до тика и mouseup после тика теряли клик.
+function syncChoice(host, items, onPick) {
+  if (!host) return;
+  const sig = items.map((x) => x.key).join("|");
+  if (host.dataset.sig !== sig) {
+    host.dataset.sig = sig;
+    host.replaceChildren(...items.map((it) => {
+      const b = el("button", { type: "button", "data-k": it.key, "aria-pressed": String(!!it.active), text: it.label });
+      b.addEventListener("click", async () => {
+        host.querySelectorAll("button[data-k]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+        await onPick(it.value, it.key);
+      });
+      return b;
+    }));
+    return;
+  }
+  const btns = host.querySelectorAll("button[data-k]");
+  items.forEach((it, i) => {
+    const b = btns[i]; if (!b) return;
+    b.setAttribute("aria-pressed", String(!!it.active));
+    if (b.textContent !== it.label) b.textContent = it.label;
+  });
+}
 function renderConn() {
-  const host = $("#loginState"); host.replaceChildren(); const form = $("#loginForm");
-  if (S.login && !editing) { form.hidden = true;
-    const ch = el("button", { class: "btn ghost", type: "button", text: "Сменить" }), out = el("button", { class: "btn ghost", type: "button", text: "Выйти" });
-    ch.addEventListener("click", () => { editing = true; $("#loginInput").value = S.login; renderConn(); $("#passInput").focus(); });
-    out.addEventListener("click", async () => { out.disabled = true; await api("/api/credentials", { method: "DELETE" }); try { localStorage.removeItem("vpnmon.state"); } catch {} S.login = null; editing = false; $("#loginInput").value = ""; $("#passInput").value = ""; renderConn(); poll(true); });
-    host.append(el("div", { class: "row" }, badge("good", `Вошли как ${S.login}`), ch, out));
-  } else { form.hidden = false; if (!S.login) host.append(el("p", { class: "sub", text: "Вход не выполнен." })); }
+  const host = $("#loginState"), form = $("#loginForm");
+  const loginKey = `${S.login || ""}|${editing ? 1 : 0}`;
+  if (host.dataset.lkey !== loginKey) {
+    host.dataset.lkey = loginKey;
+    host.replaceChildren();
+    if (S.login && !editing) { form.hidden = true;
+      const ch = el("button", { class: "btn ghost", type: "button", text: "Сменить" }), out = el("button", { class: "btn ghost", type: "button", text: "Выйти" });
+      ch.addEventListener("click", () => { editing = true; $("#loginInput").value = S.login; renderConn(); $("#passInput").focus(); });
+      out.addEventListener("click", async () => { out.disabled = true; await api("/api/credentials", { method: "DELETE" }); try { localStorage.removeItem("vpnmon.state"); } catch {} S.login = null; editing = false; $("#loginInput").value = ""; $("#passInput").value = ""; renderConn(); poll(true); });
+      host.append(el("div", { class: "row" }, badge("good", `Вошли как ${S.login}`), ch, out));
+    } else { form.hidden = false; if (!S.login) host.append(el("p", { class: "sub", text: "Вход не выполнен." })); }
+  }
   // справа — по каждому сервису: каким входом проверяем и когда последний раз ответил (история за 7 дней)
   const ago = (t) => { if (!t) return "ни разу за неделю"; const m = Math.round((Date.now() - t) / 60000); return m < 2 ? "только что" : m < 60 ? `${m} мин назад` : new Date(t).toDateString() === new Date().toDateString() ? `сегодня в ${hhmm(t)}` : when(t); };
   // 0.9.6: «сейчас» — что показала последняя проверка: вход не принят (Auth) — это пароль, остальное — связь; кнопка
@@ -1447,7 +1510,11 @@ function renderConn() {
   if (lc.childElementCount && net?.length) lc.append(el("p", { class: "sub svcnote", style: "margin:6px 0 0", text: `Вход принят. ${net.join(", ")} сейчас не ${net.length > 1 ? "отвечают" : "отвечает"} по сети — дело в связи, а не в пароле.` }));
   const views = { route: "Маршрут", dash: "Приборная панель", strip: "Лента часа" };
   const curView = S.prefs.view === "gauge" || S.prefs.view === "panel" ? "dash" : S.prefs.view;
-  $("#viewChoice").replaceChildren(...Object.entries(views).map(([k, n]) => { const b = el("button", { type: "button", "aria-pressed": String(curView === k), text: n }); b.addEventListener("click", async () => { await api("/api/prefs", { method: "POST", body: JSON.stringify({ view: k }) }); poll(true); }); return b; }));
+  syncChoice($("#viewChoice"), Object.entries(views).map(([k, n]) => ({ key: k, value: k, label: n, active: curView === k })), async (k) => {
+    S.prefs.view = k;
+    await api("/api/prefs", { method: "POST", body: JSON.stringify({ view: k }) });
+    poll(true);
+  });
   const curSh = !!S.prefs.security_tray_shield, curBl = !!S.prefs.security_tray_block;
   const secTrayOpts = [
     ["off", "Не показывать", false, false],
@@ -1455,48 +1522,74 @@ function renderConn() {
     ["block", "Блок", false, true],
     ["both", "Оба", true, true],
   ];
-  $("#secTrayChoice").replaceChildren(...secTrayOpts.map(([, label, sh, bl]) => {
-    const b = el("button", { type: "button", "aria-pressed": String(curSh === sh && curBl === bl), text: label });
-    b.addEventListener("click", async () => { await api("/api/prefs", { method: "POST", body: JSON.stringify({ security_tray_shield: sh, security_tray_block: bl }) }); poll(true); });
-    return b;
-  }));
+  syncChoice($("#secTrayChoice"), secTrayOpts.map(([k, label, sh, bl]) => ({ key: k, value: [sh, bl], label, active: curSh === sh && curBl === bl })), async ([sh, bl]) => {
+    S.prefs.security_tray_shield = sh; S.prefs.security_tray_block = bl;
+    await api("/api/prefs", { method: "POST", body: JSON.stringify({ security_tray_shield: sh, security_tray_block: bl }) });
+    poll(true);
+  });
   const tones = { ny: "Новогодний", fun: "С юмором", strict: "Обычный" };
   const curTone = S.prefs.tone || "ny";
-  $("#toneChoice").replaceChildren(...Object.entries(tones).map(([k, n]) => { const b = el("button", { type: "button", "aria-pressed": String(curTone === k), text: n }); b.addEventListener("click", async () => { await api("/api/prefs", { method: "POST", body: JSON.stringify({ tone: k }) }); poll(true); }); return b; }));
+  syncChoice($("#toneChoice"), Object.entries(tones).map(([k, n]) => ({ key: k, value: k, label: n, active: curTone === k })), async (k) => {
+    S.prefs.tone = k;
+    await api("/api/prefs", { method: "POST", body: JSON.stringify({ tone: k }) });
+    poll(true);
+  });
   $("#taskbarAnim").checked = S.prefs.taskbar_anim !== false;
   const chans = { latest: "Стабильный", beta: "Бета" };
-  $("#channelChoice").replaceChildren(...Object.entries(chans).map(([k, n]) => { const b = el("button", { type: "button", "aria-pressed": String(S.prefs.channel === k), text: n }); b.addEventListener("click", async () => { await api("/api/prefs", { method: "POST", body: JSON.stringify({ channel: k }) }); poll(true); }); return b; }));
+  syncChoice($("#channelChoice"), Object.entries(chans).map(([k, n]) => ({ key: k, value: k, label: n, active: S.prefs.channel === k })), async (k) => {
+    S.prefs.channel = k;
+    await api("/api/prefs", { method: "POST", body: JSON.stringify({ channel: k }) });
+    poll(true);
+  });
   const nopts = [["vpn", "VPN в офис или в мир упал и вернулся"], ["auth", "Пароль AD не подошёл"], ["update", "Обновлено до новой версии"], ["slow", "VPN медленнее обычного"], ["tickets", "Запрос в поддержку сменил статус"]];
-  $("#notifyOpts").replaceChildren(...nopts.map(([k, n]) => { const c = el("input", { type: "checkbox", id: `n-${k}` }); c.checked = !!S.prefs.notify[k]; c.addEventListener("change", () => api("/api/prefs", { method: "POST", body: JSON.stringify({ notify: { [k]: c.checked } }) })); return el("label", { class: "opt", for: `n-${k}` }, el("div", { text: n }), c); }));
-  $("#notifyOpts").append(el("small", { class: "st", text: "Не чаще 4 уведомлений в час; во время паузы — никаких." }));
+  const nHost = $("#notifyOpts");
+  if (!nHost.dataset.built) {
+    nHost.dataset.built = "1";
+    nHost.replaceChildren(
+      ...nopts.map(([k, n]) => {
+        const c = el("input", { type: "checkbox", id: `n-${k}` });
+        c.addEventListener("change", () => { S.prefs.notify[k] = c.checked; api("/api/prefs", { method: "POST", body: JSON.stringify({ notify: { [k]: c.checked } }) }); });
+        return el("label", { class: "opt", for: `n-${k}` }, el("div", { text: n }), c);
+      }),
+      el("small", { class: "st", text: "Не чаще 4 уведомлений в час; во время паузы — никаких." }),
+    );
+  }
+  for (const [k] of nopts) { const c = $(`#n-${k}`); if (c) c.checked = !!S.prefs.notify[k]; }
   $("#autostart").checked = S.autostart;
   const wp = S.prefs?.world_requires_happ;
-  const wpOpts = [[null, `Авто (${S.country_code === "RU" ? "РФ · вкл" : S.country_code || "выкл"})`], [true, "Да, я в России"], [false, "Нет"]];
-  $("#worldPolicyChoice").replaceChildren(...wpOpts.map(([val, label]) => {
-    const b = el("button", { type: "button", "aria-pressed": String((wp ?? null) === val), text: label });
-    b.addEventListener("click", async () => { await api("/api/prefs", { method: "POST", body: JSON.stringify({ world_requires_happ: val }) }); poll(true); });
-    return b;
-  }));
+  const wpOpts = [["auto", null, `Авто (${S.country_code === "RU" ? "РФ · вкл" : S.country_code || "выкл"})`], ["ru", true, "Да, я в России"], ["no", false, "Нет"]];
+  syncChoice($("#worldPolicyChoice"), wpOpts.map(([k, val, label]) => ({ key: k, value: val, label, active: (wp ?? null) === val })), async (val) => {
+    S.prefs.world_requires_happ = val;
+    await api("/api/prefs", { method: "POST", body: JSON.stringify({ world_requires_happ: val }) });
+    poll(true);
+  });
   const wCat = S.world_catalog || [];
   const wVis = new Set(S.world_visible_effective || []);
   const wHost = $("#worldVisChoice");
   if (wHost) {
-    wHost.replaceChildren(...wCat.map((c) => {
-      const on = wVis.has(c.id);
-      const b = el("button", { class: "ai-pick", type: "button", "aria-pressed": String(on) },
-        aiRunIcon(c.running_process),
-        c.name,
-        c.running_process ? el("span", { class: "ai-live", text: "работает" }) : null,
-      );
-      b.addEventListener("click", async () => {
-        const next = new Set(S.world_visible_effective || []);
-        if (next.has(c.id)) next.delete(c.id); else next.add(c.id);
-        const arr = wCat.map((x) => x.id).filter((id) => next.has(id));
-        await api("/api/prefs", { method: "POST", body: JSON.stringify({ world_visible: arr }) });
-        poll(true);
-      });
-      return b;
-    }));
+    const wSig = wCat.map((c) => `${c.id}:${c.running_process || ""}`).join("|");
+    if (wHost.dataset.sig !== wSig) {
+      wHost.dataset.sig = wSig;
+      wHost.replaceChildren(...wCat.map((c) => {
+        const b = el("button", { class: "ai-pick", type: "button", "data-wid": c.id, "aria-pressed": String(wVis.has(c.id)) },
+          aiRunIcon(c.running_process),
+          c.name,
+          c.running_process ? el("span", { class: "ai-live", text: "работает" }) : null,
+        );
+        b.addEventListener("click", async () => {
+          const next = new Set(S.world_visible_effective || []);
+          if (next.has(c.id)) next.delete(c.id); else next.add(c.id);
+          const arr = (S.world_catalog || []).map((x) => x.id).filter((id) => next.has(id));
+          S.world_visible_effective = arr;
+          b.setAttribute("aria-pressed", String(next.has(c.id)));
+          await api("/api/prefs", { method: "POST", body: JSON.stringify({ world_visible: arr }) });
+          poll(true);
+        });
+        return b;
+      }));
+    } else {
+      wHost.querySelectorAll("button[data-wid]").forEach((b) => b.setAttribute("aria-pressed", String(wVis.has(b.dataset.wid))));
+    }
   }
   const wReset = $("#worldVisReset");
   if (wReset && !wReset.dataset.bound) {
@@ -1639,7 +1732,7 @@ $("#supForm").addEventListener("submit", async (e) => { e.preventDefault(); cons
   loadTickets(); });
 $("#copyBtn").addEventListener("click", async () => { const t = await api("/api/summary"); try { await navigator.clipboard.writeText(t); $("#copyBtn").textContent = "Скопировано"; } catch { $("#copyBtn").textContent = "Не удалось скопировать"; } setTimeout(() => { $("#copyBtn").textContent = "Скопировать сводку для поддержки"; }, 2500); });
 $("#updBtn").addEventListener("click", async () => { const res = $("#updRes"); res.textContent = "Проверяю…"; const r = await api("/api/update", { method: "POST", body: "{}" });
-  if (r.error) res.textContent = "Не удалось проверить — нет связи с GitHub"; else if (r.available) { res.replaceChildren(`Доступна ${r.latest}. `); const b = el("button", { class: "btn", type: "button", text: "Установить" }); b.addEventListener("click", () => { api("/api/update", { method: "POST", body: JSON.stringify({ install: true }) }); res.textContent = "Ставлю — окно переподключится само"; }); res.append(b); } else res.textContent = `У вас последняя версия ${r.current}`; });
+  if (r.error) res.textContent = `Не удалось проверить: ${r.error}`; else if (r.available) { res.replaceChildren(`Доступна ${r.latest}. `); const b = el("button", { class: "btn", type: "button", text: "Установить" }); b.addEventListener("click", () => { api("/api/update", { method: "POST", body: JSON.stringify({ install: true }) }); res.textContent = "Ставлю — окно переподключится само"; }); res.append(b); } else res.textContent = `У вас последняя версия ${r.current}`; });
 $("#autostart").addEventListener("change", (e) => api("/api/autostart", { method: "POST", body: JSON.stringify({ on: e.target.checked }) }));
 $("#taskbarAnim").addEventListener("change", (e) => api("/api/prefs", { method: "POST", body: JSON.stringify({ taskbar_anim: e.target.checked }) }));
 document.querySelectorAll("[data-tanim]").forEach((b) => b.addEventListener("click", () => api("/api/taskbar-anim/test", { method: "POST", body: JSON.stringify({ kind: b.dataset.tanim }) }).catch(() => {})));
