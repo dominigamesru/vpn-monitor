@@ -78,7 +78,7 @@ pub struct Shared {
     pub jobs: vpn_monitor::jobs::Jobs,
     /// 0.9.9: следующая проверка — по «Обновить» в «Подключении по сервисам»: не ответившим — уведомляющие джобы.
     pub watch_next: bool,
-    /// Диагностика безопасности ПК (антивирус, CFA, BitLocker, брандмауэр, обновления Windows), обновляется раз в 6 ч.
+    /// Диагностика безопасности ПК (антивирус, CFA, BitLocker, брандмауэр, обновления Windows), проверяется раз в сутки.
     pub security: Option<vpn_monitor::security::SecurityReport>,
     pub security_checking: bool,
 }
@@ -118,6 +118,8 @@ struct Ui {
     quit: MenuItem,
     checking: bool,
     paused: bool,
+    /// Режим мастера настройки (до завершения показываем логотип Domini в трее).
+    wizard: bool,
     last: Option<Snapshot>,
     latest: Option<String>,
     update_error: Option<String>,
@@ -226,7 +228,19 @@ pub fn run(replace: bool, first_run: bool) {
         "история: {} проверок из metrics_7d.json",
         store.records.len()
     );
-    let prefs = vpn_monitor::prefs::Prefs::load(&dir);
+    let mut prefs = vpn_monitor::prefs::Prefs::load(&dir);
+    let secrets_init = vpn_monitor::secrets::Secrets::load(&crate::secrets_path(&dir));
+    let has_creds_init =
+        secrets_init.ad_login().is_some() || secrets_init.get("CONFLUENCE_TOKEN").is_some();
+    let has_history_init = !store.records.is_empty();
+    // Миграция существующих копий (автообновление): если вход AD или история уже есть — мастер не включаем.
+    if !prefs.onboarded && (has_creds_init || has_history_init) {
+        prefs.onboarded = true;
+        let _ = prefs.save(&dir);
+        info!("tray", "существующая установка — мастер настройки пропущен");
+    }
+    let wizard_initial = !prefs.onboarded;
+    let mut auto_show_pending = first_run || wizard_initial;
     let mut settings = settings;
     settings.targets.retain(|t| !t.id.starts_with("custom_"));
     settings
@@ -281,12 +295,7 @@ pub fn run(replace: bool, first_run: bool) {
     match crate::api::start(shared.clone(), cmd_tx.clone(), upd_tx) {
         Ok(url) => {
             info!("api", "окно и API: {url}");
-            // первый запуск после установки и нет входа — сразу открыть окно на вкладке входа
-            let creds = vpn_monitor::secrets::Secrets::load(&crate::secrets_path(&dir));
-            if first_run && creds.ad_login().is_none() && creds.get("CONFLUENCE_TOKEN").is_none() {
-                info!("tray", "входа нет — открываю окно на вкладке «Подключение»");
-                win::open_url(&format!("{url}#welcome")); // v0.9: три шага первого запуска
-            }
+            // Первый запуск больше не уводит в браузер: мастер открывается сразу в окне трея.
             lock(&shared).api_url = Some(url);
         }
         Err(e) => {
@@ -365,44 +374,50 @@ pub fn run(replace: bool, first_run: bool) {
             f.hide();
         }
         match event {
-            Event::NewEvents(StartCause::Init) => match build_ui(&settings, api_url.is_some()) {
-                Ok(u) => {
-                    // меню у иконки на WebView2; не вышло — остаётся системное меню и левый клик = «Проверить»
-                    if let Some(url) = &api_url {
-                        match crate::flyout::Flyout::new(
-                            target,
-                            &format!("{url}flyout"),
-                            dir.join("WebView2"),
-                            fly_proxy.clone(),
-                            UserEvent::FlyoutIpc,
-                        ) {
-                            Ok(mut f) => {
-                                info!("tray", "меню у иконки — WebView2");
-                                u.tray.set_show_menu_on_right_click(false);
-                                // для проверки в CI: открыть меню сразу, без клика по иконке
-                                if std::env::var_os("VPN_MONITOR_SHOW_FLYOUT").is_some() {
-                                    info!("flyout", "VPN_MONITOR_SHOW_FLYOUT — открываю меню");
-                                    f.toggle(tray_icon::Rect {
-                                        position: tao::dpi::PhysicalPosition::new(1200.0, 1040.0),
-                                        size: tao::dpi::PhysicalSize::new(24, 24),
-                                    });
+            Event::NewEvents(StartCause::Init) => {
+                match build_ui(&settings, api_url.is_some(), wizard_initial) {
+                    Ok(u) => {
+                        // меню у иконки на WebView2; не вышло — остаётся системное меню и левый клик = «Проверить»
+                        if let Some(url) = &api_url {
+                            match crate::flyout::Flyout::new(
+                                target,
+                                &format!("{url}flyout"),
+                                dir.join("WebView2"),
+                                fly_proxy.clone(),
+                                UserEvent::FlyoutIpc,
+                            ) {
+                                Ok(mut f) => {
+                                    info!("tray", "меню у иконки — WebView2");
+                                    u.tray.set_show_menu_on_right_click(false);
+                                    // для проверки в CI: открыть меню сразу, без клика по иконке
+                                    if std::env::var_os("VPN_MONITOR_SHOW_FLYOUT").is_some() {
+                                        info!("flyout", "VPN_MONITOR_SHOW_FLYOUT — открываю меню");
+                                        auto_show_pending = false;
+                                        f.toggle(tray_icon::Rect {
+                                            position: tao::dpi::PhysicalPosition::new(1200.0, 1040.0),
+                                            size: tao::dpi::PhysicalSize::new(24, 24),
+                                        });
+                                    }
+                                    flyout = Some(f);
                                 }
-                                flyout = Some(f);
-                            }
-                            Err(e) => {
-                                warn!("tray", "меню на WebView2 не создано ({e}) — системное меню, повторю через 10 с");
-                                fly_last_err = e.to_string();
-                                fly_retry = Some(std::time::Instant::now());
+                                Err(e) => {
+                                    warn!("tray", "меню на WebView2 не создано ({e}) — системное меню, повторю через 10 с");
+                                    fly_last_err = e.to_string();
+                                    fly_retry = Some(std::time::Instant::now());
+                                    if first_run && wizard_initial {
+                                        win::open_url(&format!("{url}#welcome"));
+                                    }
+                                }
                             }
                         }
+                        ui = Some(u);
                     }
-                    ui = Some(u);
+                    Err(e) => {
+                        error!("tray", "не создать иконку в трее: {e}");
+                        *flow = ControlFlow::Exit;
+                    }
                 }
-                Err(e) => {
-                    error!("tray", "не создать иконку в трее: {e}");
-                    *flow = ControlFlow::Exit;
-                }
-            },
+            }
             Event::UserEvent(ev) => {
                 let Some(u) = ui.as_mut() else { return };
                 match ev {
@@ -477,7 +492,26 @@ pub fn run(replace: bool, first_run: bool) {
                             if let Some(f) = flyout.as_mut() {
                                 f.resize(h);
                             }
+                        } else if msg == "ready" {
+                            if auto_show_pending {
+                                auto_show_pending = false;
+                                if let Some(f) = flyout.as_mut() {
+                                    info!("flyout", "автопоказ окна трея после запуска");
+                                    f.show_near_tray();
+                                }
+                            }
+                        } else if msg == "wizard:done" {
+                            info!("tray", "мастер настройки завершён — переключаю иконку на светофор");
+                            u.wizard = false;
+                            refresh(u);
                         } else if msg == "loaded" {
+                            if auto_show_pending {
+                                auto_show_pending = false;
+                                if let Some(f) = flyout.as_mut() {
+                                    info!("flyout", "автопоказ окна трея после загрузки");
+                                    f.show_near_tray();
+                                }
+                            }
                             // страница загрузилась — через 0 с и ещё раз, когда скрипт точно отработал
                             if let Some(f) = flyout.as_ref() {
                                 f.probe();
@@ -525,10 +559,12 @@ pub fn run(replace: bool, first_run: bool) {
                     }
                     UserEvent::Checking => {
                         u.checking = true;
+                        u.wizard = !lock(&shared).prefs.onboarded;
                         refresh(u);
                     }
                     UserEvent::Snapshot(s) => {
                         u.checking = false;
+                        u.wizard = !lock(&shared).prefs.onboarded;
                         u.last = Some(*s);
                         refresh(u);
                     }
@@ -560,9 +596,16 @@ pub fn run(replace: bool, first_run: bool) {
             // Focused(false) приходит и когда фокус уходит внутрь WebView2 — по нему не прячем (см. lost_to_other_window)
             Event::NewEvents(StartCause::ResumeTimeReached { .. }) => {
                 if let Some(u) = ui.as_mut() {
-                    let paused = lock(&shared).prefs.paused(vpn_monitor::metrics::now_ms());
-                    if paused != u.paused {
+                    let (paused, wizard) = {
+                        let sh = lock(&shared);
+                        (
+                            sh.prefs.paused(vpn_monitor::metrics::now_ms()),
+                            !sh.prefs.onboarded,
+                        )
+                    };
+                    if paused != u.paused || wizard != u.wizard {
                         u.paused = paused;
+                        u.wizard = wizard;
                         refresh(u);
                     }
                 }
@@ -575,16 +618,16 @@ pub fn run(replace: bool, first_run: bool) {
     });
 }
 
-/// Фоновая диагностика безопасности ПК: первый раз через 15 с после запуска (не тормозит старт), затем раз в 6 ч.
+/// Фоновая диагностика безопасности ПК: асинхронно через 5 минут после запуска (не нагружает старт), далее раз в сутки.
 fn spawn_security(shared: SharedRef) {
     std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_secs(15));
+        std::thread::sleep(Duration::from_secs(5 * 60));
         loop {
             {
                 let mut sh = lock(&shared);
                 if sh.security_checking {
                     drop(sh);
-                    std::thread::sleep(Duration::from_secs(6 * 3600));
+                    std::thread::sleep(Duration::from_secs(24 * 3600));
                     continue;
                 }
                 sh.security_checking = true;
@@ -596,7 +639,7 @@ fn spawn_security(shared: SharedRef) {
                 sh.security = Some(rep);
                 sh.security_checking = false;
             }
-            std::thread::sleep(Duration::from_secs(6 * 3600));
+            std::thread::sleep(Duration::from_secs(24 * 3600));
         }
     });
 }
@@ -701,6 +744,8 @@ fn spawn_checker(
                     }
                     sh.city_at = None;
                 }
+                m.skip_auth_targets =
+                    !sh.prefs.onboarded && vpn_monitor::creds::load_ad_login().is_none();
                 m.require_world_vpn = sh
                     .prefs
                     .world_requires_happ
@@ -765,8 +810,8 @@ fn spawn_checker(
                         sh.vpn_country_code = None;
                     }
                 }
-                // «после сна» в историю не пишем — это не данные о VPN
-                if !snap.waking {
+                // «после сна» и во время мастера настройки в историю не пишем — это не данные о VPN
+                if !snap.waking && sh.prefs.onboarded {
                     let rec = Record::from_snapshot(&snap, snap.internet_fresh).with_geo(
                         sh.country_code.clone(),
                         sh.city.clone(),
@@ -895,16 +940,17 @@ fn spawn_checker(
             // 0.9.10: проверка увидела зелёным то, что сторожилось с уведомлением, — снять и сообщить сразу
             settle_watches(&snap, &shared);
             // уведомления: только о подтверждённой смене состояния и с лимитами (notify.rs)
-            let (prefs, paused, tone, taskbar_anim_on) = {
+            let (prefs, paused, tone, taskbar_anim_on, onboarded) = {
                 let sh = lock(&shared);
                 (
                     sh.prefs.notify.clone(),
                     sh.prefs.paused(vpn_monitor::metrics::now_ms()),
                     sh.prefs.tone.clone(),
                     sh.prefs.taskbar_anim,
+                    sh.prefs.onboarded,
                 )
             };
-            if !paused {
+            if !paused && onboarded {
                 for n in notifier.observe(&observation(&snap), &prefs, std::time::Instant::now()) {
                     info!("notify", "{}: {}", n.title, n.body);
                     if let Err(e) = win::toast(&n.title, &n.body) {
@@ -1412,7 +1458,7 @@ fn toggle_autostart(u: &mut Ui) {
     }
 }
 
-fn build_ui(settings: &Settings, api_ok: bool) -> Result<Ui, String> {
+fn build_ui(settings: &Settings, api_ok: bool, wizard: bool) -> Result<Ui, String> {
     let menu = Menu::new();
     let item = |t: &str| MenuItem::new(t, false, None);
     let title = item("Domini VPN");
@@ -1466,8 +1512,16 @@ fn build_ui(settings: &Settings, api_ok: bool) -> Result<Ui, String> {
     let tray = TrayIconBuilder::new()
         .with_menu(Box::new(menu))
         .with_menu_on_left_click(false)
-        .with_tooltip("Domini VPN — первая проверка…")
-        .with_icon(make_icon(Badge::Unknown, Color::Red, false, false))
+        .with_tooltip(if wizard {
+            "Domini VPN Monitor — завершите настройку"
+        } else {
+            "Domini VPN — первая проверка…"
+        })
+        .with_icon(if wizard {
+            make_logo_icon()
+        } else {
+            make_icon(Badge::Unknown, Color::Red, false, false)
+        })
         .build()
         .map_err(|e| e.to_string())?;
     info!("tray", "иконка в трее создана");
@@ -1488,19 +1542,22 @@ fn build_ui(settings: &Settings, api_ok: bool) -> Result<Ui, String> {
         quit,
         checking: false,
         paused: false,
+        wizard,
         last: None,
         latest: None,
         update_error: None,
     })
 }
 
+fn make_logo_icon() -> Icon {
+    let sz = icon::native_tray_size();
+    Icon::from_rgba(icon::render_logo_sized(sz), sz, sz).expect("иконка логотипа RGBA")
+}
+
 fn make_icon(b: Badge, c: Color, checking: bool, world_warn: bool) -> Icon {
-    Icon::from_rgba(
-        icon::render_full(b, c, checking, world_warn),
-        icon::SIZE,
-        icon::SIZE,
-    )
-    .expect("иконка 32×32 RGBA")
+    let sz = icon::native_tray_size();
+    Icon::from_rgba(icon::render_sized(b, c, checking, world_warn, sz), sz, sz)
+        .expect("иконка трея RGBA")
 }
 
 /// Сервисы офиса проверялись без входа AD (проба пишет «нет входа…» в `note`).
@@ -1513,6 +1570,13 @@ fn need_login(s: &vpn_monitor::monitor::Snapshot) -> bool {
 }
 
 fn refresh(u: &mut Ui) {
+    if u.wizard {
+        let _ = u.tray.set_icon(Some(make_logo_icon()));
+        let _ = u
+            .tray
+            .set_tooltip(Some("Domini VPN Monitor — завершите настройку"));
+        return;
+    }
     let (badge, color) = u.last.as_ref().map_or((Badge::Unknown, Color::Red), |s| {
         (s.verdict.badge, s.verdict.color)
     });

@@ -21,6 +21,8 @@ pub trait Data {
     fn check(&self, target: Option<&str>) -> String;
     /// Диагностика подключения: шаги проверки каждого сервиса (`fresh=true` форсирует новый прогон).
     fn diagnostics(&self, fresh: bool) -> Value;
+    /// Диагностика безопасности ПК (антивирус, CFA, BitLocker, брандмауэр, обновления Windows) — всегда доступна, независимо от настроек показа в трее.
+    fn security(&self, fresh: bool) -> Value;
     /// Read-only проба произвольного хоста: системный DNS vs физический, маршрут Windows, TCP, HTTP(S) HEAD.
     fn probe_host(&self, host: &str, port: Option<u16>, scheme: Option<&str>) -> Value;
     /// Парное к `vpn_probe_host`: предложить сотруднику добавить сервис в мониторинг (утверждает в UI).
@@ -62,7 +64,8 @@ pub fn llms_txt(base_url: &str, version: &str) -> String {
 - Протокол: `{PROTOCOL}`
 
 ## Инструменты MCP
-- `vpn_status` — текущее состояние, оценка 1–99, звенья маршрута (`интернет → VPN → офис → мир`), скорость скачивания и отдачи (`DL/UL`), клиент VPN (название, версия, профиль), окружение (`environment`), активные объявления админов (`announce`), микроджобы (`jobs`), открытые заявки Jira (`tickets`), пользовательские сервисы (`custom_targets`).
+- `vpn_status` — текущее состояние, оценка 1–99, звенья маршрута (`интернет → VPN → офис → мир`), скорость скачивания и отдачи (`DL/UL`), клиент VPN (название, версия, профиль), окружение (`environment`), статус защиты ПК (`security`, всегда включён независимо от настроек показа в трее), активные объявления админов (`announce`), микроджобы (`jobs`), открытые заявки Jira (`tickets`), пользовательские сервисы (`custom_targets`).
+- `vpn_security(fresh?)` — диагностика безопасности ПК (антивирус и базы, защита от вымогателей CFA, BitLocker, брандмауэр, свежесть обновлений Windows и последние патчи KB). Всегда возвращает актуальный статус (если ещё не проверялось или передан `fresh: true` — запускает проверку сразу).
 - `vpn_probe_host(host, port?, scheme?)` — read-only проверка любого корпоративного или внешнего хоста: системный DNS vs физический UDP DNS, маршрут Windows (адаптер и `via_vpn`), TCP-коннект (`fake-ip` детектируется), TLS и `HTTP HEAD`.
 - `vpn_suggest_target(name, url, role?, reason?)` — парный инструмент к `vpn_probe_host`: предлагает сотруднику добавить проверенный хост в постоянный мониторинг, историю (30 дней) и отчёты сисадминам. Сотрудник сам утверждает или правит короткое имя в окне приложения.
 - `vpn_history(range?)` — история за `hour` | `day` | `week` | `month` (30 дней): отрезки «плохо» с клиентом VPN и сетью, разбивка `by_client` (Happ vs OpenVPN, версии и профили), `by_network` и `by_custom_target`, медианы `vpn_ms`, `svn_mbps`, `inet_mbps`, `inet_upload_mbps`.
@@ -106,8 +109,12 @@ fn tools() -> Value {
     let no_args = json!({"type": "object", "properties": {}, "additionalProperties": false});
     json!([
         {"name": "vpn_status", "title": "Состояние VPN и окружение",
-         "description": "Можно ли сейчас работать и в чём причина: вывод, оценка 1–99, маршрут интернет (DL+UL) → VPN → офис → мир, клиент VPN (название, версия, профиль), окружение (ОС, сеть, прокси, адаптеры, токены без секретов), объявления админов, микроджобы, заявки Jira и пользовательские сервисы.",
+         "description": "Можно ли сейчас работать и в чём причина: вывод, оценка 1–99, маршрут интернет (DL+UL) → VPN → офис → мир, клиент VPN (название, версия, профиль), окружение (ОС, сеть, прокси, адаптеры, токены без секретов), статус защиты ПК (security — всегда, независимо от настроек трея), объявления админов, микроджобы, заявки Jira и пользовательские сервисы.",
          "inputSchema": no_args, "annotations": {"readOnlyHint": true}},
+        {"name": "vpn_security", "title": "Защита ПК (антивирус, BitLocker, обновления)",
+         "description": "Диагностика безопасности ПК без прав админа: антивирус и свежесть баз, защита от вымогателей (CFA), BitLocker, брандмауэр, свежесть обновлений Windows и список последних KB. Всегда отдаёт текущий статус независимо от настроек показа в трее; если проверка ещё не шла или fresh=true — собирает сразу.",
+         "inputSchema": {"type": "object", "properties": {"fresh": {"type": "boolean", "description": "true — запустить свежую проверку защиты сейчас, не брать кэш"}}, "additionalProperties": false},
+         "annotations": {"readOnlyHint": true}},
         {"name": "vpn_history", "title": "История VPN (до 30 дней)",
          "description": "История за hour, day, week или month (30 дней): отрезки «плохо» с клиентом VPN и сетью, разбивка по клиентам (версии/профили), сетям и пользовательским сервисам, медианы задержки VPN, SVN и интернета (DL и UL).",
          "inputSchema": {"type": "object", "properties": {"range": {"type": "string", "enum": ["hour", "day", "week", "month"], "description": "период: hour, day, week или month (30 дней); по умолчанию day"}}, "additionalProperties": false},
@@ -313,6 +320,13 @@ pub fn handle(req: &Value, data: &dyn Data) -> Option<Value> {
                     r["structuredContent"] = data.status();
                     ok(&id, r)
                 }
+                "vpn_security" => {
+                    let fresh = args.get("fresh").and_then(|v| v.as_bool()).unwrap_or(false);
+                    let s = data.security(fresh);
+                    let mut r = text(pretty(&s));
+                    r["structuredContent"] = s;
+                    ok(&id, r)
+                }
                 "vpn_history" => {
                     let range = args.get("range").and_then(|r| r.as_str()).unwrap_or("day");
                     let range = if ["hour", "day", "week", "month"].contains(&range) {
@@ -498,6 +512,9 @@ mod tests {
         fn diagnostics(&self, fresh: bool) -> Value {
             json!({"targets": [], "fresh": fresh})
         }
+        fn security(&self, fresh: bool) -> Value {
+            json!({"status": "good", "code": "sec_ok", "fresh": fresh})
+        }
         fn probe_host(&self, host: &str, port: Option<u16>, scheme: Option<&str>) -> Value {
             json!({"ok": true, "host": host, "port": port.unwrap_or(443), "scheme": scheme.unwrap_or("https")})
         }
@@ -559,6 +576,7 @@ mod tests {
             names,
             [
                 "vpn_status",
+                "vpn_security",
                 "vpn_history",
                 "vpn_check",
                 "vpn_probe_host",
@@ -603,6 +621,11 @@ mod tests {
                 .contains("SVN")
         );
         assert_eq!(r["result"]["structuredContent"]["score"], 47);
+        let r = call(
+            json!({"jsonrpc": "2.0", "id": 31, "method": "tools/call", "params": {"name": "vpn_security", "arguments": {"fresh": true}}}),
+        );
+        assert_eq!(r["result"]["structuredContent"]["status"], "good");
+        assert_eq!(r["result"]["structuredContent"]["fresh"], true);
         let r = call(
             json!({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "vpn_history", "arguments": {"range": "month"}}}),
         );

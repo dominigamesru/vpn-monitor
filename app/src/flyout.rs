@@ -131,6 +131,20 @@ impl Flyout {
         }
         self.icon = Some(icon);
         self.place(icon);
+        self.show_window();
+    }
+
+    /// Открыть окно трея в правом нижнем углу рабочей области (над часами/треем) — для автопоказа мастера
+    /// сразу после установки, когда клика по иконке ещё не было.
+    pub fn show_near_tray(&mut self) {
+        self.icon = None;
+        self.place_near_tray();
+        if !self.visible {
+            self.show_window();
+        }
+    }
+
+    fn show_window(&mut self) {
         self.window.set_visible(true);
         // Окно создано скрытым: WebView2 сам может не ожить (старый кадр, клики не доходят) — включаем явно.
         let _ = self.webview.set_visible(true);
@@ -176,7 +190,55 @@ impl Flyout {
         self.window.set_inner_size(LogicalSize::new(WIDTH, h));
         if let Some(icon) = self.icon {
             self.place(icon);
+        } else {
+            self.place_near_tray();
         }
+    }
+
+    /// Правый нижний угол рабочей области (над панелью задач), не вылезая за экран.
+    fn place_near_tray(&self) {
+        use windows_sys::Win32::Foundation::RECT;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{SPI_GETWORKAREA, SystemParametersInfoW};
+        let scale = self.window.scale_factor();
+        let size = self.window.outer_size();
+        let (w, h) = (size.width as f64, size.height as f64);
+        let gap = 12.0 * scale;
+        let mut rc = RECT {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        };
+        let ok = unsafe {
+            SystemParametersInfoW(
+                SPI_GETWORKAREA,
+                0,
+                &mut rc as *mut RECT as *mut core::ffi::c_void,
+                0,
+            )
+        } != 0;
+        let (wx, wy, wr, wb) = if ok && rc.right > rc.left && rc.bottom > rc.top {
+            (
+                rc.left as f64,
+                rc.top as f64,
+                rc.right as f64,
+                rc.bottom as f64,
+            )
+        } else {
+            let (mx, my, mw, mh) = self
+                .window
+                .primary_monitor()
+                .map(|m| {
+                    let p = m.position();
+                    let s = m.size();
+                    (p.x as f64, p.y as f64, s.width as f64, s.height as f64)
+                })
+                .unwrap_or((0.0, 0.0, 1920.0, 1080.0));
+            (mx, my, mx + mw, my + mh - 48.0 * scale)
+        };
+        let x = (wr - w - gap).max(wx + gap);
+        let y = (wb - h - gap).max(wy + gap);
+        self.window.set_outer_position(PhysicalPosition::new(x, y));
     }
 
     /// Над иконкой, если панель задач снизу; под ней — если сверху; не вылезая за край экрана.

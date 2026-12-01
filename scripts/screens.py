@@ -149,31 +149,58 @@ def state_json(key, now, view="route"):
         "status": "good" if key == "ok" else "warn",
         "code": "sec_ok" if key == "ok" else "sec_warn",
         "title": "ПК защищён" if key == "ok" else "Защита требует внимания",
-        "subtitle": "Windows Defender, шифрование, брандмауэр и обновления в порядке" if key == "ok" else "выключена защита от вымогателей (CFA)",
-        "issues": [] if key == "ok" else ["выключена защита от вымогателей (CFA)"],
+        "subtitle": "Windows Defender, шифрование, брандмауэр и обновления в порядке" if key == "ok" else "выключена защита от вымогателей (CFA) · диск C: не зашифрован",
+        "issues": [] if key == "ok" else ["выключена защита от вымогателей (CFA)", "диск C: не зашифрован"],
+        "issues_detail": [] if key == "ok" else [
+            {"status": "warn", "text": "выключена защита от вымогателей (CFA)"},
+            {"status": "warn", "text": "диск C: не зашифрован"},
+        ],
         "blocks": [
-            {"id": "av", "title": "Антивирус и базы", "status": "good", "summary": "Windows Defender активен, базы актуальны", "details": [["Активный антивирус", "Windows Defender (включён)"], ["Версия баз Defender", "1.463.546.0 (4 ч назад)"], ["Последнее сканирование", "2 дн. назад"]]},
-            {"id": "ransomware", "title": "Защита от вымогателей", "status": "good" if key == "ok" else "warn", "summary": "Контролируемый доступ к папкам включён" if key == "ok" else "Защита от программ-вымогателей (CFA) выключена", "details": [["Режим CFA", "блокировка" if key == "ok" else "выключен"]], "action_label": None if key == "ok" else "Включить защиту папок", "action_target": None if key == "ok" else "cfa"},
-            {"id": "bitlocker", "title": "Шифрование дисков (BitLocker)", "status": "good", "summary": "Системный диск C: — зашифрован и защищён", "details": [["Диск C:", "зашифрован и защищён"]]},
-            {"id": "system", "title": "Сеть и обновления Windows", "status": "good", "summary": "Брандмауэр и обновления Windows в норме", "details": [["Брандмауэр Windows", "Домен: вкл · Частная: вкл · Общая: вкл"], ["Система", "Windows 11 Pro 24H2 (26100.2605)"], ["Обновления Windows", "8 дн. назад"]]},
+            {"id": "av", "title": "Антивирус и базы", "status": "good", "summary": "Windows Defender активен, базы актуальны",
+             "details": [["Активный антивирус", "Windows Defender (включён)"], ["Версия баз Defender", "1.463.546.0 (4 ч назад)"], ["Последнее сканирование", "2 дн. назад"]],
+             "action_label": "Открыть Безопасность Windows", "action_target": "threat",
+             "actions": [["Открыть Безопасность Windows", "threat"]]},
+            {"id": "ransomware", "title": "Защита от вымогателей", "status": "good" if key == "ok" else "warn",
+             "summary": "Контролируемый доступ к папкам включён" if key == "ok" else "Защита от программ-вымогателей (CFA) выключена",
+             "details": [["Режим CFA", "блокировка" if key == "ok" else "выключен"]],
+             "action_label": "Настройки защиты папок" if key == "ok" else "Включить защиту папок", "action_target": "cfa",
+             "actions": [["Настройки защиты папок" if key == "ok" else "Включить защиту папок", "cfa"]]},
+            {"id": "bitlocker", "title": "Шифрование дисков (BitLocker)", "status": "good" if key == "ok" else "warn",
+             "summary": "Системный диск C: — зашифрован и защищён" if key == "ok" else "Системный диск C: — не зашифрован",
+             "details": [["Диск C:", "зашифрован и защищён" if key == "ok" else "не зашифрован"]],
+             "action_label": "Открыть настройки BitLocker", "action_target": "bitlocker",
+             "actions": [["Открыть настройки BitLocker", "bitlocker"]]},
+            {"id": "system", "title": "Сеть и обновления Windows", "status": "good", "summary": "Брандмауэр и обновления Windows в норме",
+             "details": [["Брандмауэр Windows", "Домен: вкл · Частная: вкл · Общая: вкл"], ["Система", "Windows 11 Pro 24H2 (26100.2605)"], ["Последнее обновление", "23.11.2026 (8 дн. назад) · KB5046633"], ["Без перезагрузки", "2 дн."]],
+             "action_label": "Открыть обновления Windows", "action_target": "updates",
+             "actions": [["Открыть обновления Windows", "updates"], ["Открыть брандмауэр", "firewall"]]},
         ],
         "av_products": [{"name": "Windows Defender", "vendor": "defender", "is_defender": True, "state": "enabled", "signatures_up_to_date": True, "raw_state": 397568}],
         "ransomware_mode": "block" if key == "ok" else "off",
-        "bitlocker": [{"drive": "C:", "code": 1, "status": "good", "label": "зашифрован и защищён"}],
+        "bitlocker": [{"drive": "C:", "code": 1 if key == "ok" else 2, "status": "good" if key == "ok" else "warn", "label": "зашифрован и защищён" if key == "ok" else "не зашифрован"}],
         "firewall": {"domain": True, "private": True, "public": True, "third_party": []},
-        "updates": {"os_display": "Windows 11 Pro 24H2", "build": "26100", "ubr": 2605, "last_update_days": 8, "reboot_pending": False, "uac_enabled": True},
-        "jira_line": "Защита ПК: норма · Windows Defender (базы 4 ч назад), CFA: block, BitLocker C:: зашифрован и защищён, FW: вкл",
+        "updates": {
+            "os_display": "Windows 11 Pro 24H2", "build": "26100", "ubr": 2605,
+            "last_update_days": 8, "last_update_date": "2026-11-23", "last_update_kb": "KB5046633",
+            "recent_updates": [
+                {"date": "2026-11-23", "kb": "KB5046633", "title": "2026-11 Cumulative Update for Windows 11 Version 24H2 (KB5046633)"},
+                {"date": "2026-11-12", "kb": "KB5045934", "title": "2026-11 Cumulative Update for .NET Framework 3.5 and 4.8.1 (KB5045934)"},
+                {"date": "2026-10-14", "kb": "KB5044284", "title": "2026-10 Security Update for Windows 11 Version 24H2 (KB5044284)"},
+            ],
+            "reboot_pending": False, "uptime_days": 2, "uac_enabled": True,
+        },
+        "jira_line": "Защита ПК: норма · Windows Defender (базы 4 ч назад), CFA: block, BitLocker C: зашифрован и защищён, FW: вкл, WU: 8 дн. (KB5046633)",
     }
     return {"version": ver, "latest": ver, "checking": False, "thresholds": TH, "snapshot": snap,
-            "login": "rykov_sergey", "city": "Lisbon", "country_code": "PT",
+            "login": "rykov_sergey", "wizard": False, "city": "Lisbon", "country_code": "PT",
             "vpn_city": "Frankfurt" if vpn_on else None, "vpn_country_code": "DE" if vpn_on else None,
             "security": sec_mock, "security_checking": False,
             "updated_ms": now - 5 * 3600000, "autostart": True,
             "intervals": {"green_sec": 180, "alert_sec": 60, "full_min": 30, "internet_min": 15, "update_min": 30},
             "prefs": {"view": view, "channel": "latest", "pause_until_ms": now + 47 * 60000 if paused else None,
-                      "theme": "", "last_seen_version": "0.6.0",
+                      "theme": "", "last_seen_version": "0.6.0", "onboarded": True, "tone": "ny", "taskbar_anim": True,
                       "security_tray_shield": False, "security_tray_block": False,
-                      "notify": {"vpn": True, "auth": True, "update": True, "slow": False}},
+                      "notify": {"vpn": True, "auth": True, "update": True, "slow": False, "tickets": True}},
             "services": [{"id": t["id"], "name": t["name"], "auth": t.get("auth"), "note": None, "ok": t["ok"],
                           "last_ok_ms": now - 60000 if t["ok"] else now - 3 * 3600000} for t in st["targets"] if t["role"] != "world"],
             "paused": paused, "targets": [], "dir": "C:\\Users\\sergi\\AppData\\Local\\DominiVPNMonitor"}
@@ -185,6 +212,12 @@ def frames(now):
     out = []
     for key, name, _ in STATES:
         out.append(("Меню у иконки — состояния", name, "flyout", 446, 0, "", {"state": state_json(key, now), "hour": hour}))
+    wz_state = state_json("ok", now)
+    wz_state["wizard"] = True
+    wz_state["login"] = None
+    wz_state["prefs"]["onboarded"] = False
+    wz_state["snapshot"]["targets"] = [t for t in wz_state["snapshot"]["targets"] if t["role"] == "world"]
+    out.append(("Меню у иконки — состояния", "Мастер первого запуска (шаг 1)", "flyout", 446, 0, "", {"state": wz_state, "hour": hour}))
     for view, name in (("route", "Маршрут"), ("dash", "Приборная панель"), ("strip", "Лента часа")):
         out.append(("Меню у иконки — виды", name, "flyout", 446, 0, "", {"state": state_json("slowsvn", now, view), "hour": hour}))
     for key, name, tab in (("ok", "Окно — «Сейчас», всё в порядке", "now"), ("slowsvn", "Окно — «Сейчас», SVN медленный", "now"),

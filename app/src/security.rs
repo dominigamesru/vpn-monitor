@@ -91,13 +91,36 @@ pub struct FirewallDetails {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateEntry {
+    pub date: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kb: Option<String>,
+    pub title: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UpdatesDetails {
     pub os_display: String,
     pub build: String,
     pub ubr: Option<u32>,
     pub last_update_days: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_update_date: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_update_kb: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recent_updates: Vec<UpdateEntry>,
     pub reboot_pending: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uptime_days: Option<u32>,
     pub uac_enabled: Option<bool>,
+}
+
+/// Замечание или риск с уровнем важности (для подсветки в тултипе и UI).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SecIssue {
+    pub status: SecStatus,
+    pub text: String,
 }
 
 /// Один из 4 блоков диагностики для UI.
@@ -112,6 +135,8 @@ pub struct CheckBlock {
     pub action_label: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub action_target: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub actions: Vec<(String, String)>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -122,6 +147,8 @@ pub struct SecurityReport {
     pub title: String,
     pub subtitle: String,
     pub issues: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub issues_detail: Vec<SecIssue>,
     pub blocks: Vec<CheckBlock>,
     pub av_products: Vec<AvProduct>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -150,7 +177,11 @@ pub struct RawSecurity {
     pub build: String,
     pub ubr: Option<u32>,
     pub last_update_days: Option<u32>,
+    pub last_update_date: Option<String>,
+    pub last_update_kb: Option<String>,
+    pub recent_updates: Vec<UpdateEntry>,
     pub reboot_pending: bool,
+    pub uptime_days: Option<u32>,
     pub uac_enabled: Option<bool>,
 }
 
@@ -198,29 +229,14 @@ pub fn normalize_vendor(display_name: &str) -> &'static str {
 }
 
 fn bitlocker_info(drive: &str, code: u32) -> BitLockerDrive {
-    let is_sys = drive.eq_ignore_ascii_case("C:");
     let (status, label) = match code {
         1 => (SecStatus::Good, "зашифрован и защищён"),
         6 => (SecStatus::Good, "зашифрован (заблокирован)"),
         3 => (SecStatus::Warn, "идёт шифрование"),
         5 => (SecStatus::Warn, "защита приостановлена"),
         8 => (SecStatus::Warn, "ожидает активации"),
-        2 => (
-            if is_sys {
-                SecStatus::Bad
-            } else {
-                SecStatus::Warn
-            },
-            "не зашифрован",
-        ),
-        4 => (
-            if is_sys {
-                SecStatus::Bad
-            } else {
-                SecStatus::Warn
-            },
-            "расшифровывается",
-        ),
+        2 => (SecStatus::Warn, "не зашифрован"),
+        4 => (SecStatus::Warn, "расшифровывается"),
         _ => (SecStatus::Idle, "нет данных"),
     };
     BitLockerDrive {
@@ -229,6 +245,18 @@ fn bitlocker_info(drive: &str, code: u32) -> BitLockerDrive {
         status,
         label: label.to_string(),
     }
+}
+
+fn fmt_ru_date(iso: &str) -> String {
+    let mut parts = iso.split('-');
+    if let (Some(y), Some(m), Some(d)) = (parts.next(), parts.next(), parts.next())
+        && y.len() == 4
+        && m.len() == 2
+        && d.len() == 2
+    {
+        return format!("{d}.{m}.{y}");
+    }
+    iso.to_string()
 }
 
 fn av_state_ru(s: AvState) -> &'static str {
@@ -301,39 +329,44 @@ pub fn evaluate(raw: &RawSecurity, now_ms: i64) -> SecurityReport {
     let conflict = active_avs.len() >= 2;
 
     let mut issues: Vec<String> = vec![];
+    let mut issues_detail: Vec<SecIssue> = vec![];
+    let mut add_issue = |st: SecStatus, text: String| {
+        issues.push(text.clone());
+        issues_detail.push(SecIssue { status: st, text });
+    };
 
     // ---- Блок 1: Антивирус и базы ----
     let mut av_details: Vec<(String, String)> = vec![];
-    let (av_status, av_summary, av_action_label, av_action_target) = if av_products.is_empty() {
-        issues.push("антивирус не определён".into());
+    let (av_status, av_summary, av_actions) = if av_products.is_empty() {
+        add_issue(SecStatus::Warn, "антивирус не определён".into());
         (
             SecStatus::Idle,
             "Не удалось прочитать список антивирусов".into(),
-            Some("Открыть Безопасность Windows".into()),
-            Some("threat".into()),
+            vec![("Открыть Безопасность Windows".into(), "threat".into())],
         )
     } else if active_avs.is_empty() {
         let names: Vec<&str> = av_products.iter().map(|a| a.name.as_str()).collect();
         av_details.push(("Найдены (выключены)".into(), names.join(", ")));
-        issues.push("антивирус выключен".into());
+        add_issue(SecStatus::Bad, "антивирус выключен".into());
         (
             SecStatus::Bad,
             "Нет активного антивируса — защита в реальном времени выключена".into(),
-            Some("Включить защиту".into()),
-            Some("threat".into()),
+            vec![("Включить защиту".into(), "threat".into())],
         )
     } else if conflict {
         let names: Vec<&str> = active_avs.iter().map(|a| a.name.as_str()).collect();
         av_details.push(("Активны одновременно".into(), names.join(" + ")));
-        issues.push("конфликт двух антивирусов".into());
+        add_issue(SecStatus::Warn, "конфликт двух антивирусов".into());
         (
             SecStatus::Warn,
             format!(
                 "Работают два антивируса одновременно ({})",
                 names.join(" и ")
             ),
-            Some("Открыть установленные программы".into()),
-            Some("apps".into()),
+            vec![
+                ("Открыть установленные программы".into(), "apps".into()),
+                ("Открыть Безопасность Windows".into(), "threat".into()),
+            ],
         )
     } else {
         let primary = active_avs[0];
@@ -354,7 +387,7 @@ pub fn evaluate(raw: &RawSecurity, now_ms: i64) -> SecurityReport {
         if !primary.signatures_up_to_date {
             st = SecStatus::Warn;
             warn_reasons.push("базы устарели".into());
-            issues.push("устарели антивирусные базы".into());
+            add_issue(SecStatus::Warn, "устарели антивирусные базы".into());
         }
         if primary.is_defender {
             if let Some(def) = &raw.defender {
@@ -371,7 +404,7 @@ pub fn evaluate(raw: &RawSecurity, now_ms: i64) -> SecurityReport {
                 {
                     st = SecStatus::Warn;
                     warn_reasons.push(format!("базам {} дн.", h / 24));
-                    issues.push(format!("базам Defender {} дн.", h / 24));
+                    add_issue(SecStatus::Warn, format!("базам Defender {} дн.", h / 24));
                 }
                 let scan_days = def
                     .last_quick_scan_days
@@ -393,7 +426,7 @@ pub fn evaluate(raw: &RawSecurity, now_ms: i64) -> SecurityReport {
                                 st = SecStatus::Warn;
                             }
                             warn_reasons.push(format!("не сканировался {d} дн."));
-                            issues.push(format!("нет сканирования {d} дн."));
+                            add_issue(SecStatus::Warn, format!("нет сканирования {d} дн."));
                         }
                     }
                     None => {
@@ -413,7 +446,7 @@ pub fn evaluate(raw: &RawSecurity, now_ms: i64) -> SecurityReport {
                     if !tp && st == SecStatus::Good {
                         st = SecStatus::Warn;
                         warn_reasons.push("Tamper Protection выключен".into());
-                        issues.push("Tamper Protection выключен".into());
+                        add_issue(SecStatus::Warn, "Tamper Protection выключен".into());
                     }
                 }
                 if let Some(bm) = def.behavior {
@@ -450,19 +483,15 @@ pub fn evaluate(raw: &RawSecurity, now_ms: i64) -> SecurityReport {
         } else {
             format!("{}: {}", primary.name, warn_reasons.join(", "))
         };
-        let (al, at) = if st == SecStatus::Good {
-            (None, None)
-        } else {
-            (
-                Some("Открыть Безопасность Windows".into()),
-                Some("threat".into()),
-            )
-        };
-        (st, summary, al, at)
+        (
+            st,
+            summary,
+            vec![("Открыть Безопасность Windows".into(), "threat".into())],
+        )
     };
 
     // ---- Блок 2: Защита от вымогателей (Ransomware / CFA) ----
-    let (ransom_status, ransom_mode, ransom_summary, ransom_details, ransom_act) =
+    let (ransom_status, ransom_mode, ransom_summary, ransom_details, ransom_actions) =
         if !third_party_active.is_empty() && !defender_active {
             let name = &third_party_active[0].name;
             (
@@ -476,7 +505,7 @@ pub fn evaluate(raw: &RawSecurity, now_ms: i64) -> SecurityReport {
                         "не требуется при стороннем AV".into(),
                     ),
                 ],
-                None::<(String, String)>,
+                vec![("Открыть Безопасность Windows".into(), "threat".into())],
             )
         } else {
             match raw.cfa_mode {
@@ -488,7 +517,7 @@ pub fn evaluate(raw: &RawSecurity, now_ms: i64) -> SecurityReport {
                         "Режим CFA".into(),
                         "блокировка несанкционированных изменений".into(),
                     )],
-                    None,
+                    vec![("Настройки защиты папок".into(), "cfa".into())],
                 ),
                 Some(2) => (
                     SecStatus::Good,
@@ -498,10 +527,13 @@ pub fn evaluate(raw: &RawSecurity, now_ms: i64) -> SecurityReport {
                         "Режим CFA".into(),
                         "аудит (фиксирует попытки без блокировки IDE/ПО)".into(),
                     )],
-                    Some(("Настроить защиту папок".into(), "cfa".into())),
+                    vec![("Настроить защиту папок".into(), "cfa".into())],
                 ),
                 Some(0) => {
-                    issues.push("выключена защита от вымогателей (CFA)".into());
+                    add_issue(
+                        SecStatus::Warn,
+                        "выключена защита от вымогателей (CFA)".into(),
+                    );
                     (
                         SecStatus::Warn,
                         "off".to_string(),
@@ -514,7 +546,7 @@ pub fn evaluate(raw: &RawSecurity, now_ms: i64) -> SecurityReport {
                                     .into(),
                             ),
                         ],
-                        Some(("Включить защиту папок".into(), "cfa".into())),
+                        vec![("Включить защиту папок".into(), "cfa".into())],
                     )
                 }
                 _ => (
@@ -522,7 +554,7 @@ pub fn evaluate(raw: &RawSecurity, now_ms: i64) -> SecurityReport {
                     "unknown".to_string(),
                     "Не удалось проверить Controlled Folder Access".into(),
                     vec![("Режим CFA".into(), "нет данных".into())],
-                    Some(("Открыть защиту папок".into(), "cfa".into())),
+                    vec![("Открыть защиту папок".into(), "cfa".into())],
                 ),
             }
         };
@@ -541,32 +573,37 @@ pub fn evaluate(raw: &RawSecurity, now_ms: i64) -> SecurityReport {
         .iter()
         .map(|d| (format!("Диск {}", d.drive), d.label.clone()))
         .collect();
-    let (bl_status, bl_summary, bl_act) = match sys_drive {
+    let (bl_status, bl_summary, bl_actions) = match sys_drive {
         Some(c) => {
             let worst = bitlocker
                 .iter()
                 .map(|d| d.status)
                 .max_by_key(|s| s.rank())
                 .unwrap_or(c.status);
-            if c.status == SecStatus::Bad {
-                issues.push(format!("диск {} {}", c.drive, c.label));
-            } else if c.status == SecStatus::Warn {
-                issues.push(format!("BitLocker {} {}", c.drive, c.label));
+            if c.status == SecStatus::Warn || c.status == SecStatus::Bad {
+                add_issue(c.status, format!("диск {} {}", c.drive, c.label));
+            } else if worst == SecStatus::Warn || worst == SecStatus::Bad {
+                for d in &bitlocker {
+                    if d.drive != c.drive
+                        && (d.status == SecStatus::Warn || d.status == SecStatus::Bad)
+                    {
+                        add_issue(d.status, format!("диск {} {}", d.drive, d.label));
+                    }
+                }
             }
             let summary = format!("Системный диск {} — {}", c.drive, c.label);
-            let act: Option<(String, String)> = if worst == SecStatus::Good {
-                None
-            } else {
-                Some(("Открыть шифрование диска".into(), "bitlocker".into()))
-            };
-            (worst, summary, act)
+            (
+                worst,
+                summary,
+                vec![("Открыть настройки BitLocker".into(), "bitlocker".into())],
+            )
         }
         None => {
             bl_details.push(("Диск C:".into(), "нет данных (без прав админа)".into()));
             (
                 SecStatus::Idle,
                 "Статус шифрования дисков не определён".into(),
-                Some(("Проверить шифрование".into(), "bitlocker".into())),
+                vec![("Открыть настройки BitLocker".into(), "bitlocker".into())],
             )
         }
     };
@@ -575,7 +612,7 @@ pub fn evaluate(raw: &RawSecurity, now_ms: i64) -> SecurityReport {
     let mut net_status = SecStatus::Good;
     let mut net_details: Vec<(String, String)> = vec![];
     let mut net_notes: Vec<String> = vec![];
-    let mut net_act: Option<(String, String)> = None;
+    let mut fw_problem = false;
 
     if !raw.fw_third_party.is_empty() {
         net_details.push((
@@ -599,16 +636,16 @@ pub fn evaluate(raw: &RawSecurity, now_ms: i64) -> SecurityReport {
         ));
         if raw.fw_public == Some(false) {
             net_status = SecStatus::Bad;
+            fw_problem = true;
             net_notes.push("брандмауэр выключен для общих сетей".into());
-            issues.push("выключен брандмауэр (общая сеть)".into());
-            net_act = Some(("Открыть брандмауэр".into(), "firewall".into()));
+            add_issue(SecStatus::Bad, "выключен брандмауэр (общая сеть)".into());
         } else if raw.fw_private == Some(false) || raw.fw_domain == Some(false) {
             if net_status.rank() < SecStatus::Warn.rank() {
                 net_status = SecStatus::Warn;
             }
+            fw_problem = true;
             net_notes.push("часть профилей брандмауэра выключена".into());
-            issues.push("отключён профиль брандмауэра".into());
-            net_act = Some(("Открыть брандмауэр".into(), "firewall".into()));
+            add_issue(SecStatus::Warn, "отключён профиль брандмауэра".into());
         }
     }
 
@@ -623,44 +660,76 @@ pub fn evaluate(raw: &RawSecurity, now_ms: i64) -> SecurityReport {
 
     match raw.last_update_days {
         Some(d) => {
+            let age_txt = if d == 0 {
+                "сегодня".to_string()
+            } else {
+                format!("{d} дн. назад")
+            };
+            let date_part = raw
+                .last_update_date
+                .as_deref()
+                .map(|iso| format!("{} ({age_txt})", fmt_ru_date(iso)))
+                .unwrap_or(age_txt);
+            let kb_part = raw
+                .last_update_kb
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .map(|kb| format!(" · {kb}"))
+                .unwrap_or_default();
             net_details.push((
-                "Обновления Windows".into(),
-                if d == 0 {
-                    "сегодня".into()
-                } else {
-                    format!("{d} дн. назад")
-                },
+                "Последнее обновление".into(),
+                format!("{date_part}{kb_part}"),
             ));
             if d > 90 {
                 net_status = SecStatus::Bad;
                 net_notes.push(format!("обновлений не было {d} дн."));
-                issues.push(format!("Windows не обновлялась {d} дн."));
-                net_act = net_act
-                    .or_else(|| Some(("Открыть обновления Windows".into(), "updates".into())));
+                add_issue(SecStatus::Bad, format!("Windows не обновлялась {d} дн."));
             } else if d > 45 {
                 if net_status.rank() < SecStatus::Warn.rank() {
                     net_status = SecStatus::Warn;
                 }
                 net_notes.push(format!("обновления {d} дн. назад"));
-                issues.push(format!("обновлениям Windows {d} дн."));
-                net_act = net_act
-                    .or_else(|| Some(("Открыть обновления Windows".into(), "updates".into())));
+                add_issue(SecStatus::Warn, format!("обновлениям Windows {d} дн."));
             }
         }
-        None => net_details.push(("Обновления Windows".into(), "нет данных".into())),
+        None => net_details.push(("Последнее обновление".into(), "нет данных".into())),
     }
 
     if raw.reboot_pending {
-        net_details.push((
-            "Перезагрузка".into(),
-            "требуется для завершения обновлений".into(),
-        ));
-        if net_status.rank() < SecStatus::Warn.rank() {
-            net_status = SecStatus::Warn;
+        if let Some(u) = raw.uptime_days
+            && u >= 7
+        {
+            net_details.push((
+                "Перезагрузка".into(),
+                format!("требуется после обновлений (без перезагрузки {u} дн.)"),
+            ));
+            if net_status.rank() < SecStatus::Warn.rank() {
+                net_status = SecStatus::Warn;
+            }
+            net_notes.push(format!("нужна перезагрузка (ПК не перезагружался {u} дн.)"));
+            add_issue(
+                SecStatus::Warn,
+                format!("ожидается перезагрузка Windows ({u} дн. без перезагрузки)"),
+            );
+        } else {
+            let note = match raw.uptime_days {
+                Some(u) => format!(
+                    "ожидается после обновлений (без перезагрузки {u} дн., предупреждение через 7 дн.)"
+                ),
+                None => "ожидается после обновлений (предупреждение через 7 дн. без перезагрузки)"
+                    .into(),
+            };
+            net_details.push(("Перезагрузка".into(), note));
         }
-        net_notes.push("нужна перезагрузка после обновлений".into());
-        issues.push("ожидается перезагрузка Windows".into());
-        net_act = net_act.or_else(|| Some(("Открыть обновления Windows".into(), "updates".into())));
+    } else if let Some(u) = raw.uptime_days {
+        net_details.push((
+            "Без перезагрузки".into(),
+            if u == 0 {
+                "меньше дня".into()
+            } else {
+                format!("{u} дн.")
+            },
+        ));
     }
 
     if let Some(uac) = raw.uac_enabled {
@@ -678,9 +747,21 @@ pub fn evaluate(raw: &RawSecurity, now_ms: i64) -> SecurityReport {
                 net_status = SecStatus::Warn;
             }
             net_notes.push("UAC выключен".into());
-            issues.push("UAC выключен".into());
+            add_issue(SecStatus::Warn, "UAC выключен".into());
         }
     }
+
+    let net_actions = if fw_problem {
+        vec![
+            ("Открыть брандмауэр".into(), "firewall".into()),
+            ("Открыть обновления Windows".into(), "updates".into()),
+        ]
+    } else {
+        vec![
+            ("Открыть обновления Windows".into(), "updates".into()),
+            ("Открыть брандмауэр".into(), "firewall".into()),
+        ]
+    };
 
     let net_summary = if net_notes.is_empty() {
         "Брандмауэр и обновления Windows в норме".into()
@@ -688,43 +769,55 @@ pub fn evaluate(raw: &RawSecurity, now_ms: i64) -> SecurityReport {
         net_notes.join("; ")
     };
 
+    let mk_block = |id: &str,
+                    title: &str,
+                    status: SecStatus,
+                    summary: String,
+                    details: Vec<(String, String)>,
+                    actions: Vec<(String, String)>| CheckBlock {
+        id: id.into(),
+        title: title.into(),
+        status,
+        summary,
+        details,
+        action_label: actions.first().map(|a| a.0.clone()),
+        action_target: actions.first().map(|a| a.1.clone()),
+        actions,
+    };
+
     let blocks = vec![
-        CheckBlock {
-            id: "av".into(),
-            title: "Антивирус и базы".into(),
-            status: av_status,
-            summary: av_summary,
-            details: av_details,
-            action_label: av_action_label,
-            action_target: av_action_target,
-        },
-        CheckBlock {
-            id: "ransomware".into(),
-            title: "Защита от вымогателей".into(),
-            status: ransom_status,
-            summary: ransom_summary,
-            details: ransom_details,
-            action_label: ransom_act.as_ref().map(|x| x.0.clone()),
-            action_target: ransom_act.map(|x| x.1),
-        },
-        CheckBlock {
-            id: "bitlocker".into(),
-            title: "Шифрование дисков (BitLocker)".into(),
-            status: bl_status,
-            summary: bl_summary,
-            details: bl_details,
-            action_label: bl_act.as_ref().map(|x| x.0.clone()),
-            action_target: bl_act.map(|x| x.1),
-        },
-        CheckBlock {
-            id: "system".into(),
-            title: "Сеть и обновления Windows".into(),
-            status: net_status,
-            summary: net_summary,
-            details: net_details,
-            action_label: net_act.as_ref().map(|x| x.0.clone()),
-            action_target: net_act.map(|x| x.1),
-        },
+        mk_block(
+            "av",
+            "Антивирус и базы",
+            av_status,
+            av_summary,
+            av_details,
+            av_actions,
+        ),
+        mk_block(
+            "ransomware",
+            "Защита от вымогателей",
+            ransom_status,
+            ransom_summary,
+            ransom_details,
+            ransom_actions,
+        ),
+        mk_block(
+            "bitlocker",
+            "Шифрование дисков (BitLocker)",
+            bl_status,
+            bl_summary,
+            bl_details,
+            bl_actions,
+        ),
+        mk_block(
+            "system",
+            "Сеть и обновления Windows",
+            net_status,
+            net_summary,
+            net_details,
+            net_actions,
+        ),
     ];
 
     let overall = blocks
@@ -805,13 +898,21 @@ pub fn evaluate(raw: &RawSecurity, now_ms: i64) -> SecurityReport {
     } else {
         "FW: вкл".into()
     };
+    let wu_short = match raw.last_update_days {
+        Some(d) => match raw.last_update_kb.as_deref().filter(|s| !s.is_empty()) {
+            Some(kb) => format!(", WU: {d} дн. ({kb})"),
+            None => format!(", WU: {d} дн."),
+        },
+        None => String::new(),
+    };
     let jira_line = format!(
-        "Защита ПК: {} · {}, CFA: {}, {}, {}",
+        "Защита ПК: {} · {}, CFA: {}, {}, {}{}",
         overall.ru(),
         av_short,
         ransom_mode,
         bl_short,
-        fw_short
+        fw_short,
+        wu_short
     );
 
     SecurityReport {
@@ -821,6 +922,7 @@ pub fn evaluate(raw: &RawSecurity, now_ms: i64) -> SecurityReport {
         title,
         subtitle,
         issues,
+        issues_detail,
         blocks,
         av_products,
         defender: raw.defender.clone(),
@@ -837,14 +939,25 @@ pub fn evaluate(raw: &RawSecurity, now_ms: i64) -> SecurityReport {
             build: raw.build.clone(),
             ubr: raw.ubr,
             last_update_days: raw.last_update_days,
+            last_update_date: raw.last_update_date.clone(),
+            last_update_kb: raw.last_update_kb.clone(),
+            recent_updates: raw.recent_updates.clone(),
             reboot_pending: raw.reboot_pending,
+            uptime_days: raw.uptime_days,
             uac_enabled: raw.uac_enabled,
         },
         jira_line,
     }
 }
 
-/// Белый список системных URI Windows для кнопок починки в 1 клик (работают без прав админа).
+/// Куда ведёт кнопка «Открыть … настройки» (белый список, работает без прав админа).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SecurityAction {
+    Uri(&'static str),
+    Control(&'static str),
+}
+
+/// Белый список системных URI Windows (для обратной совместимости).
 pub fn allowed_action_uri(target: &str) -> Option<&'static str> {
     match target {
         "threat" => Some("windowsdefender://threat/"),
@@ -855,6 +968,63 @@ pub fn allowed_action_uri(target: &str) -> Option<&'static str> {
         "apps" => Some("ms-settings:appsfeatures"),
         _ => None,
     }
+}
+
+/// Выбор команды открытия системного раздела: на Windows Pro/Enterprise `ms-settings:deviceencryption`
+/// часто перекидывает на главную «Параметры» (особенно с локальной учёткой), поэтому открываем
+/// панель управления BitLocker (`control.exe /name Microsoft.BitLockerDriveEncryption`).
+pub fn resolve_action(target: &str, is_windows_home: bool) -> Option<SecurityAction> {
+    match target {
+        "bitlocker" if !is_windows_home => Some(SecurityAction::Control(
+            "Microsoft.BitLockerDriveEncryption",
+        )),
+        other => allowed_action_uri(other).map(SecurityAction::Uri),
+    }
+}
+
+/// Windows Home (`EditionID` начинается с `"Core"`, например `Core`, `CoreSingleLanguage`).
+#[cfg(windows)]
+pub fn is_windows_home() -> bool {
+    let hklm = winreg::RegKey::predef(winreg::enums::HKEY_LOCAL_MACHINE);
+    hklm.open_subkey("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion")
+        .ok()
+        .and_then(|k| k.get_value::<String, _>("EditionID").ok())
+        .is_some_and(|ed| ed.starts_with("Core"))
+}
+
+#[cfg(not(windows))]
+pub fn is_windows_home() -> bool {
+    false
+}
+
+/// Открывает разрешённый раздел настроек безопасности Windows.
+#[cfg(windows)]
+pub fn open_action(target: &str) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let act = resolve_action(target, is_windows_home())
+        .ok_or_else(|| "неизвестный раздел".to_string())?;
+    match act {
+        SecurityAction::Control(name) => std::process::Command::new("control.exe")
+            .args(["/name", name])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| format!("control.exe: {e}")),
+        SecurityAction::Uri(uri) => std::process::Command::new("rundll32")
+            .args(["url.dll,FileProtocolHandler", uri])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| format!("rundll32: {e}")),
+    }
+}
+
+#[cfg(not(windows))]
+pub fn open_action(target: &str) -> Result<(), String> {
+    resolve_action(target, false)
+        .map(|_| ())
+        .ok_or_else(|| "неизвестный раздел".to_string())
 }
 
 /// Собирает диагностику безопасности на текущем ПК (без прав администратора).
@@ -869,6 +1039,16 @@ fn collect_raw() -> RawSecurity {
 }
 
 #[cfg(windows)]
+fn uptime_days_now() -> Option<u32> {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetTickCount64() -> u64;
+    }
+    let ms = unsafe { GetTickCount64() };
+    Some((ms / 86_400_000) as u32)
+}
+
+#[cfg(windows)]
 fn collect_raw() -> RawSecurity {
     use std::os::windows::process::CommandExt;
     use winreg::RegKey;
@@ -876,7 +1056,10 @@ fn collect_raw() -> RawSecurity {
 
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
-    let mut raw = RawSecurity::default();
+    let mut raw = RawSecurity {
+        uptime_days: uptime_days_now(),
+        ..Default::default()
+    };
 
     // 1. OS версия, билд, UBR (мгновенно из реестра)
     if let Ok(k) = hklm.open_subkey("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion") {
@@ -991,7 +1174,7 @@ fn collect_raw() -> RawSecurity {
     // 6. Единый скрытый запрос WMI SecurityCenter2 + MSFT_MpComputerStatus + Shell BitLockerProtection + WU (без прав админа)
     let ps_script = r#"
 $ErrorActionPreference = 'SilentlyContinue'
-$out = @{ av = @(); fw = @(); def = $null; bl = @(); wu_days = $null }
+$out = @{ av = @(); fw = @(); def = $null; bl = @(); wu_days = $null; wu_date = $null; wu_kb = $null; wu_list = @() }
 try {
   $avs = Get-CimInstance -Namespace root\SecurityCenter2 -ClassName AntiVirusProduct
   foreach ($a in @($avs)) {
@@ -1038,17 +1221,52 @@ try {
     }
   }
 } catch {}
+$patches = @()
+$seen = @{}
 try {
   $sess = New-Object -ComObject Microsoft.Update.Session
-  $hist = $sess.CreateUpdateSearcher().QueryHistory(0, 20)
-  $best = $null
+  $hist = $sess.CreateUpdateSearcher().QueryHistory(0, 80)
   foreach ($u in $hist) {
-    if ($u.ResultCode -eq 2 -and $u.Date -and ($u.Title -match 'Cumulative|Security|Update for Windows|Накопительное')) {
-      if ($null -eq $best -or $u.Date -gt $best) { $best = $u.Date }
+    if ($u.ResultCode -eq 2 -and $u.Date -and $u.Title) {
+      $t = [string]$u.Title
+      if ($t -match 'KB2267602|Security Intelligence Update|Definition Update|Обновление аналитики безопасности|Обновление определений') { continue }
+      $m = [regex]::Match($t, 'KB\d{6,8}')
+      $kb = if ($m.Success) { $m.Value } else { '' }
+      if (-not $kb -and ($t -notmatch 'Cumulative|Security Update|Update for Windows|Накопительное')) { continue }
+      $key = if ($kb) { $kb } else { $t.Substring(0, [Math]::Min(48, $t.Length)) }
+      if (-not $seen.ContainsKey($key)) {
+        $seen[$key] = $true
+        $short = if ($t.Length -gt 84) { $t.Substring(0, 81) + '...' } else { $t }
+        $patches += [pscustomobject]@{ dt = [datetime]$u.Date; date = ([datetime]$u.Date).ToString('yyyy-MM-dd'); kb = $kb; title = $short }
+      }
     }
   }
-  if ($best) { $out.wu_days = [int][Math]::Max(0, ((Get-Date) - $best).TotalDays) }
 } catch {}
+try {
+  $qfe = Get-CimInstance -ClassName Win32_QuickFixEngineering
+  foreach ($q in @($qfe)) {
+    if ($q -and $q.HotFixID -and $q.InstalledOn) {
+      $kb = [string]$q.HotFixID
+      if (-not $seen.ContainsKey($kb)) {
+        $seen[$kb] = $true
+        $dt = [datetime]$q.InstalledOn
+        $desc = if ($q.Description) { [string]$q.Description } else { 'Windows Update' }
+        $patches += [pscustomobject]@{ dt = $dt; date = $dt.ToString('yyyy-MM-dd'); kb = $kb; title = "$desc ($kb)" }
+      }
+    }
+  }
+} catch {}
+if ($patches.Count -gt 0) {
+  $sorted = $patches | Sort-Object -Property dt -Descending
+  $top = @($sorted | Select-Object -First 5)
+  $newest = $top[0]
+  $out.wu_days = [int][Math]::Max(0, ((Get-Date) - $newest.dt).TotalDays)
+  $out.wu_date = $newest.date
+  if ($newest.kb) { $out.wu_kb = $newest.kb }
+  foreach ($p in $top) {
+    $out.wu_list += @{ date = $p.date; kb = $p.kb; title = $p.title }
+  }
+}
 $out | ConvertTo-Json -Depth 4 -Compress
 "#;
 
@@ -1118,6 +1336,27 @@ $out | ConvertTo-Json -Depth 4 -Compress
         if let Some(d) = v["wu_days"].as_u64() {
             raw.last_update_days = Some(d as u32);
         }
+        if let Some(s) = v["wu_date"].as_str().filter(|s| !s.is_empty()) {
+            raw.last_update_date = Some(s.to_string());
+        }
+        if let Some(s) = v["wu_kb"].as_str().filter(|s| !s.is_empty()) {
+            raw.last_update_kb = Some(s.to_string());
+        }
+        if let Some(arr) = v["wu_list"].as_array() {
+            for item in arr {
+                if let (Some(date), Some(title)) = (item["date"].as_str(), item["title"].as_str()) {
+                    let kb = item["kb"]
+                        .as_str()
+                        .filter(|s| !s.is_empty())
+                        .map(String::from);
+                    raw.recent_updates.push(UpdateEntry {
+                        date: date.to_string(),
+                        kb,
+                        title: title.to_string(),
+                    });
+                }
+            }
+        }
     }
 
     if def.sig_version.is_some() || def.realtime.is_some() || def.running_mode.is_some() {
@@ -1155,7 +1394,15 @@ mod tests {
             build: "26100".into(),
             ubr: Some(2605),
             last_update_days: Some(10),
+            last_update_date: Some("2026-11-21".into()),
+            last_update_kb: Some("KB5046633".into()),
+            recent_updates: vec![UpdateEntry {
+                date: "2026-11-21".into(),
+                kb: Some("KB5046633".into()),
+                title: "Cumulative Update for Windows 11 (KB5046633)".into(),
+            }],
             reboot_pending: false,
+            uptime_days: Some(2),
             uac_enabled: Some(true),
         }
     }
@@ -1176,7 +1423,18 @@ mod tests {
         assert_eq!(rep.status, SecStatus::Good);
         assert_eq!(rep.code, "sec_ok");
         assert!(rep.issues.is_empty());
+        assert!(rep.issues_detail.is_empty());
         assert!(rep.jira_line.contains("Защита ПК: норма"));
+        assert!(rep.jira_line.contains("WU: 10 дн. (KB5046633)"));
+        // Все 4 блока имеют кнопки настроек даже в норме!
+        for b in &rep.blocks {
+            assert!(
+                !b.actions.is_empty(),
+                "блок {} должен иметь кнопку настроек даже в норме",
+                b.id
+            );
+        }
+        assert_eq!(rep.blocks[3].actions.len(), 2);
 
         // Сторонний AV активен, Defender в Passive Mode, CFA=0 → всё равно Good!
         let mut third = healthy_raw();
@@ -1193,6 +1451,35 @@ mod tests {
     }
 
     #[test]
+    fn bitlocker_off_is_warn_and_reboot_pending_warns_after_7_days() {
+        // BitLocker C: не зашифрован → Warn (не Bad!)
+        let mut bl = healthy_raw();
+        bl.bitlocker_raw = vec![("C:".into(), 2)];
+        let rep = evaluate(&bl, 1_764_000_000_000);
+        assert_eq!(rep.status, SecStatus::Warn);
+        assert_eq!(rep.code, "sec_warn");
+        assert_eq!(rep.bitlocker[0].status, SecStatus::Warn);
+        assert_eq!(rep.issues_detail.len(), 1);
+        assert_eq!(rep.issues_detail[0].status, SecStatus::Warn);
+
+        // Ожидается перезагрузка, но ПК работает только 3 дня → ещё Good (не тревожим)
+        let mut rb_young = healthy_raw();
+        rb_young.reboot_pending = true;
+        rb_young.uptime_days = Some(3);
+        let rep_y = evaluate(&rb_young, 1_764_000_000_000);
+        assert_eq!(rep_y.status, SecStatus::Good);
+        assert!(rep_y.issues.is_empty());
+
+        // Ожидается перезагрузка и ПК не перезагружался 7 дней → Warn
+        let mut rb_old = healthy_raw();
+        rb_old.reboot_pending = true;
+        rb_old.uptime_days = Some(7);
+        let rep_o = evaluate(&rb_old, 1_764_000_000_000);
+        assert_eq!(rep_o.status, SecStatus::Warn);
+        assert!(rep_o.issues.iter().any(|x| x.contains("перезагрузка")));
+    }
+
+    #[test]
     fn detects_bad_risks_and_av_conflict() {
         let mut bad = healthy_raw();
         bad.av_raw = vec![("Windows Defender".into(), 393472)];
@@ -1202,6 +1489,16 @@ mod tests {
         assert_eq!(rep.code, "sec_bad");
         assert!(rep.issues.iter().any(|x| x.contains("выключен")));
         assert!(rep.issues.iter().any(|x| x.contains("C:")));
+        assert!(
+            rep.issues_detail
+                .iter()
+                .any(|x| x.status == SecStatus::Bad && x.text.contains("антивирус"))
+        );
+        assert!(
+            rep.issues_detail
+                .iter()
+                .any(|x| x.status == SecStatus::Warn && x.text.contains("C:"))
+        );
 
         // Конфликт двух активных AV
         let mut conf = healthy_raw();
@@ -1215,15 +1512,21 @@ mod tests {
     }
 
     #[test]
-    fn action_uri_allowlist_blocks_arbitrary_targets() {
+    fn action_resolution_uses_control_panel_for_bitlocker_on_pro() {
         assert_eq!(
             allowed_action_uri("threat"),
             Some("windowsdefender://threat/")
         );
         assert_eq!(
-            allowed_action_uri("bitlocker"),
-            Some("ms-settings:deviceencryption")
+            resolve_action("bitlocker", false),
+            Some(SecurityAction::Control(
+                "Microsoft.BitLockerDriveEncryption"
+            ))
         );
-        assert_eq!(allowed_action_uri("cmd.exe"), None);
+        assert_eq!(
+            resolve_action("bitlocker", true),
+            Some(SecurityAction::Uri("ms-settings:deviceencryption"))
+        );
+        assert_eq!(resolve_action("cmd.exe", false), None);
     }
 }

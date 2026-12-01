@@ -322,6 +322,9 @@ fn handle(
         (Method::Get, "/vendor/tippy.css") => Response::from_string(TIPPY_CSS)
             .with_header(ctype("text/css; charset=utf-8"))
             .with_header(no_store()),
+        (Method::Get, "/domini-logo.ico") => Response::from_data(vpn_monitor::icon::logo_ico())
+            .with_header(ctype("image/x-icon"))
+            .with_header(no_store()),
         (Method::Get, "/favicon.ico") => {
             // тот же значок, что в трее, с текущим статусом
             let sh = lock(shared);
@@ -607,12 +610,12 @@ fn handle(
         (Method::Post, "/api/security/open") => {
             let v: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
             let target = v["target"].as_str().unwrap_or("");
-            if let Some(uri) = vpn_monitor::security::allowed_action_uri(target) {
-                info!("security", "открываю системный раздел: {target}");
-                win::open_url(uri);
-                json_resp(&json!({"ok": true}), 200)
-            } else {
-                json_resp(&json!({"error": "неизвестный раздел"}), 400)
+            match vpn_monitor::security::open_action(target) {
+                Ok(()) => {
+                    info!("security", "открываю системный раздел: {target}");
+                    json_resp(&json!({"ok": true}), 200)
+                }
+                Err(e) => json_resp(&json!({"error": e}), 400),
             }
         }
         (Method::Post, "/api/notify/test") => {
@@ -1596,6 +1599,7 @@ fn state(shared: &SharedRef) -> Value {
         "snapshot": snap,
         "login": os.login,
         "prefs": sh.prefs,
+        "wizard": !sh.prefs.onboarded,
         "paused": sh.prefs.paused(vpn_monitor::metrics::now_ms()),
         "gitlab_oauth_configured": s.gitlab_oauth.is_some(),
         "city": sh.city,
@@ -1677,6 +1681,42 @@ fn filtered_log(n: usize, tag: Option<&str>, level: Option<&str>, query: Option<
     matched[matched.len().saturating_sub(n)..].join("\n")
 }
 
+/// Возвращает кэшированный отчёт защиты ПК или собирает его сразу (для MCP — всегда есть актуальный статус,
+/// даже в первые 5 минут после старта и независимо от настроек показа в трее).
+fn ensure_security(
+    shared: &SharedRef,
+    fresh: bool,
+) -> Option<vpn_monitor::security::SecurityReport> {
+    if !fresh && let Some(rep) = lock(shared).security.clone() {
+        return Some(rep);
+    }
+    let already_running = {
+        let mut sh = lock(shared);
+        if sh.security_checking {
+            true
+        } else {
+            sh.security_checking = true;
+            false
+        }
+    };
+    if already_running {
+        for _ in 0..40 {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            let sh = lock(shared);
+            if !sh.security_checking {
+                return sh.security.clone();
+            }
+        }
+        return lock(shared).security.clone();
+    }
+    let rep = vpn_monitor::security::collect();
+    info!("security", "по запросу MCP: {}", rep.jira_line);
+    let mut sh = lock(shared);
+    sh.security = Some(rep.clone());
+    sh.security_checking = false;
+    Some(rep)
+}
+
 /// Данные для MCP из общего состояния трея.
 struct McpData {
     shared: SharedRef,
@@ -1692,6 +1732,7 @@ impl vpn_monitor::mcp::Data for McpData {
         environment_json(&self.shared)
     }
     fn status(&self) -> Value {
+        let sec = ensure_security(&self.shared, false);
         let st = state(&self.shared);
         let env = environment_json(&self.shared);
         let dir = lock(&self.shared).dir.clone();
@@ -1702,7 +1743,8 @@ impl vpn_monitor::mcp::Data for McpData {
             "country_code": st["country_code"],
             "vpn_city": st["vpn_city"],
             "vpn_country_code": st["vpn_country_code"],
-            "security": st["security"],
+            "security": sec,
+            "security_checking": st["security_checking"],
             "world_requires_happ_effective": st["world_requires_happ_effective"],
             "login": st["login"],
             "paused": st["paused"],
@@ -1942,6 +1984,9 @@ impl vpn_monitor::mcp::Data for McpData {
             .unwrap_or(json!({"note": "диагностика ещё идёт"}));
         let env = environment_json(&self.shared);
         json!({"report": report, "environment": env})
+    }
+    fn security(&self, fresh: bool) -> Value {
+        serde_json::to_value(ensure_security(&self.shared, fresh)).unwrap_or(Value::Null)
     }
     fn probe_host(&self, host: &str, port: Option<u16>, scheme: Option<&str>) -> Value {
         let settings = lock(&self.shared).settings.clone();

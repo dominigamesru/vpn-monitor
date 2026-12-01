@@ -50,8 +50,8 @@ button:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--accent
 .hd .sec-shield.warn { color: var(--warn); }
 .hd .sec-shield.bad { color: var(--bad); }
 .hd .sec-shield.idle { color: var(--idle); }
-/* блок 1Б «Защита ПК» в теле трея (включается в Настройках, по умолчанию выкл) */
-.sec-b1 { border-top: 1px solid var(--line); padding-top: 8px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; min-width: 0; max-width: 100%; }
+/* блок 1Б «Защита ПК» под блоком «Совет» в трее (включается в Настройках, по умолчанию выкл) */
+.sec-b1 { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; min-width: 0; max-width: 100%; }
 .sec-b1-btn { width: 100%; min-width: 0; max-width: 100%; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 6px 9px; border-radius: 9px; border: 1px solid var(--line); background: var(--bg-2); color: var(--ink); font: inherit; font-size: 12px; text-align: left; overflow: hidden; }
 .sec-b1-btn:hover { border-color: var(--faint); }
 .sec-b1-btn.warn { border-color: color-mix(in srgb, var(--warn) 45%, var(--line)); background: var(--warn-bg); }
@@ -238,9 +238,68 @@ svg.branchline path { fill: none; stroke-width: 2; }
 .tip .kv { display: grid; grid-template-columns: 1fr auto; gap: 2px 14px; }
 .tip .kv span:nth-child(even) { text-align: right; font-weight: 600; }
 .tip .row { display: flex; align-items: center; gap: 6px; }
+.tip .tip-good { color: #4ade80; }
+.tip .tip-warn { color: #f5a623; }
+.tip .tip-bad { color: #ff7b72; }
+.tip .tip-idle { color: var(--tip-muted); }
+.tip .tip-issues { margin: 2px 0 0; padding: 0 0 0 15px; display: grid; gap: 3px; font-size: 12px; line-height: 1.35; }
+.tip .tip-issues li.warn { color: #f5a623; }
+.tip .tip-issues li.bad { color: #ff7b72; }
 .tip svg { display: block; }
 .err { display: grid; gap: 4px; padding: 4px 0 2px; }
 .err span { color: var(--muted); font-size: 12.5px; }
+/* мастер первого запуска прямо в трее (v0.12) */
+.hd .wz-logo { width: 18px; height: 18px; border-radius: 4px; display: block; flex: none; object-fit: contain; }
+.hd .wz-badge { font-size: 10.5px; padding: 1px 6px; border-radius: 5px; background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); font-weight: 600; }
+.wz-wrap { display: grid; gap: 11px; padding-bottom: 4px; }
+.wz-steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.wz-step { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--muted); }
+.wz-step i { width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; font-style: normal; font-size: 11px; font-weight: 700; background: var(--bg-2); color: var(--muted); border: 1px solid var(--line); flex: none; }
+.wz-step.cur { color: var(--ink); font-weight: 600; }
+.wz-step.cur i { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.wz-step.done { color: var(--good); }
+.wz-step.done i { background: var(--good-bg); color: var(--good); border-color: color-mix(in srgb, var(--good) 40%, transparent); }
+.wz-head { display: grid; gap: 2px; }
+.wz-head h2 { margin: 0; font-size: 15.5px; font-weight: 650; line-height: 1.25; }
+.wz-head p { margin: 0; font-size: 12.5px; color: var(--muted); }
+.wz-form { display: grid; gap: 9px; }
+.wz-f { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
+.wz-inp-wrap { position: relative; display: flex; align-items: center; }
+.wz-f input { width: 100%; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg-2); color: var(--ink); font: inherit; font-size: 13px; user-select: text; }
+.wz-f input:focus { outline: 2px solid var(--accent); outline-offset: -1px; background: var(--bg); }
+.wz-eye { position: absolute; right: 6px; border: 0; background: none; color: var(--muted); padding: 4px 6px; border-radius: 6px; font-size: 11.5px; }
+.wz-eye:hover { color: var(--ink); }
+.wz-note { font-size: 12px; padding: 8px 10px; border-radius: 8px; background: var(--bg-2); color: var(--muted); display: grid; gap: 5px; }
+.wz-note.warn { background: var(--warn-bg); color: var(--warn); }
+.wz-note.bad { background: var(--bad-bg); color: var(--bad); }
+.wz-note.good { background: var(--good-bg); color: var(--good); }
+.wz-checks { display: flex; flex-wrap: wrap; gap: 5px; }
+.wz-chip { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; padding: 2px 7px; border-radius: 6px; background: var(--bg); border: 1px solid var(--line); color: var(--ink); }
+.wz-list { display: grid; gap: 6px; }
+.wz-opt { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 2px 10px; align-items: center; padding: 7px 10px; border-radius: 9px; border: 1px solid var(--line); background: var(--bg-2); cursor: pointer; }
+.wz-opt:hover { border-color: var(--faint); }
+.wz-opt b { font-size: 12.5px; font-weight: 600; color: var(--ink); display: block; }
+.wz-opt small { font-size: 11.5px; color: var(--muted); display: block; }
+.wz-opt input[type=checkbox] { width: 16px; height: 16px; accent-color: var(--accent); cursor: pointer; }
+.wz-tones { display: grid; gap: 7px; }
+.wz-tone { text-align: left; padding: 9px 11px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg-2); display: grid; gap: 3px; }
+.wz-tone:hover { border-color: var(--faint); }
+.wz-tone[aria-pressed="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--bg)); box-shadow: 0 0 0 1px var(--accent); }
+.wz-tone .th { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-weight: 650; font-size: 13px; }
+.wz-tone .ex { font-size: 12px; color: var(--muted); font-style: italic; }
+.wz-tone .tag { font-size: 10.5px; padding: 1px 6px; border-radius: 4px; background: var(--good-bg); color: var(--good); font-weight: 600; }
+.wz-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 2px; }
+.wz-btn { border: 0; border-radius: 8px; padding: 8px 14px; font-size: 13px; font-weight: 600; background: var(--accent); color: var(--accent-ink); }
+.wz-btn:hover { filter: brightness(1.06); }
+.wz-btn:disabled { opacity: .5; cursor: not-allowed; }
+.wz-btn.ghost { background: var(--bg-2); color: var(--ink); border: 1px solid var(--line); font-weight: 500; }
+.wz-btn.ghost:hover { border-color: var(--faint); }
+.wz-bgbar { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 10px; padding: 7px 10px; border-radius: 8px; background: var(--bg-2); font-size: 11.5px; color: var(--muted); }
+.wz-bgbar .bgi { display: inline-flex; align-items: center; gap: 5px; }
+.wz-bgbar b { color: var(--ink); font-weight: 600; }
+.wz-spin { width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid var(--accent); border-right-color: transparent; display: inline-block; animation: spin .9s linear infinite; }
+.ft .wz-ft-l { font-size: 12px; color: var(--ink); font-weight: 600; }
+.ft .wz-ft-r { font-size: 11.5px; color: var(--muted); }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 </style>
 </head>
@@ -845,6 +904,7 @@ function notes() {
   // совет по известной причине (v0.7) — что сделать самому до обращения в поддержку
   if (!S?.paused && outage()) out.push(h("div", { class: "note advice", text: "Звонить в поддержку не нужно — админы знают и чинят." }));
   else if (!S?.paused && sn?.advice?.length) out.push(h("div", { class: "note advice", text: `Совет: ${sn.advice[0]}` }));
+  const sb = secBlock1B(); if (sb) out.push(sb);
   const c = ctxRow(); if (c) out.push(c);
   return out;
 }
@@ -876,10 +936,23 @@ function shieldSvg(st) {
 function secTipBox() {
   const sec = S?.security;
   if (!sec) return tipBox(h("div", { class: "big", text: S?.security_checking ? "Проверяю защиту ПК…" : "Защита ПК ещё не проверялась" }), h("span", { class: "tm", text: "Нажмите — открыть вкладку «Защита»" }));
+  const grid = h("div", { class: "kv" });
+  for (const b of sec.blocks || []) {
+    grid.append(
+      h("span", { class: "tm", text: b.title.replace(" (BitLocker)", "") }),
+      h("span", { class: `tip-${b.status || "idle"}`, text: SEC_WORD[b.status] || b.status }),
+    );
+  }
+  const detailItems = (sec.issues_detail && sec.issues_detail.length)
+    ? sec.issues_detail
+    : (sec.issues || []).map((text) => ({ status: sec.status === "bad" ? "bad" : "warn", text }));
+  const issuesUl = detailItems.length
+    ? h("ul", { class: "tip-issues" }, ...detailItems.map((it) => h("li", { class: it.status === "bad" ? "bad" : "warn", text: it.text })))
+    : null;
   return tipBox(
     h("div", { class: "row" }, h("span", { class: `dot d-${sec.status}` }), h("span", { class: "big", text: sec.title })),
-    kv((sec.blocks || []).map((b) => [b.title.replace(" (BitLocker)", ""), SEC_WORD[b.status] || b.status])),
-    sec.subtitle ? h("span", { class: "tm", text: sec.subtitle }) : null,
+    grid,
+    issuesUl || (sec.subtitle ? h("span", { class: "tm", text: sec.subtitle }) : null),
     h("span", { class: "tm", text: `Проверено в ${hhmm(sec.checked_at_ms)} · нажмите — открыть «Защита»` }),
   );
 }
@@ -978,14 +1051,242 @@ function openPop(anchor, build) {
   m.querySelector("button")?.focus();
 }
 
+// ---------- мастер первого запуска в трее (v0.12) ----------
+const WZ = { step: 1, login: "", pass: "", showPass: false, busy: false, res: null, notify: null, tone: null, taskbarAnim: null, key: "" };
+function wzSyncDefaults() {
+  if (!WZ.notify && S?.prefs?.notify) WZ.notify = { vpn: true, auth: true, tickets: true, update: true, slow: false, ...S.prefs.notify };
+  if (!WZ.notify) WZ.notify = { vpn: true, auth: true, tickets: true, update: true, slow: false };
+  if (WZ.tone == null) WZ.tone = S?.prefs?.tone || "ny";
+  if (WZ.taskbarAnim == null) WZ.taskbarAnim = S?.prefs?.taskbar_anim !== false;
+  if (!WZ.login && S?.login) WZ.login = S.login;
+}
+function wzBgBarItems() {
+  const sn = S?.snapshot, r = R();
+  const items = [];
+  if (S?.checking && !sn) {
+    items.push(h("span", { class: "bgi" }, h("span", { class: "wz-spin" }), "Проверяю интернет, VPN и мир…"));
+    return items;
+  }
+  const inetMbps = r?.inet?.value ?? sn?.internet?.mbps ?? null;
+  const inetOk = sn?.badge !== "offline" && sn?.badge !== "captive" && (inetMbps != null || sn?.internet_latency != null || sn?.internet?.reachable);
+  items.push(h("span", { class: "bgi" },
+    h("span", { class: `dot d-${!sn ? "idle" : inetOk ? "good" : "bad"}` }),
+    "Интернет ",
+    h("b", { text: !sn ? "…" : sn.badge === "offline" ? "нет" : sn.badge === "captive" ? "вход Wi‑Fi" : inetMbps != null ? mbps(inetMbps) : "есть" }),
+  ));
+  const cl = sn?.client;
+  items.push(h("span", { class: "bgi" },
+    h("span", { class: `dot d-${cl ? "good" : sn ? "warn" : "idle"}` }),
+    "VPN ",
+    h("b", { text: cl ? `${cl.name}${cl.profile ? " · " + cl.profile.split(" ")[0] : ""}` : sn ? "не найден" : "…" }),
+  ));
+  const w = worldT();
+  if (w.length) {
+    const wok = w.filter((t) => t.ok).length;
+    items.push(h("span", { class: "bgi" },
+      h("span", { class: `dot d-${wok === w.length ? "good" : wok ? "warn" : "bad"}` }),
+      "Мир ",
+      h("b", { text: `${wok}/${w.length}` }),
+    ));
+  }
+  const hasLogin = !!(S?.login || WZ.res?.saved);
+  const off = office();
+  if (!hasLogin) {
+    items.push(h("span", { class: "bgi" }, h("span", { class: "dot d-idle" }), "Офис — после входа"));
+  } else if (S?.checking || !off.length) {
+    items.push(h("span", { class: "bgi" }, h("span", { class: "wz-spin" }), "Офис проверяется…"));
+  } else {
+    const ook = off.filter((t) => t.ok).length;
+    items.push(h("span", { class: "bgi" }, h("span", { class: `dot d-${ook === off.length ? "good" : ook ? "warn" : "bad"}` }), "Офис ", h("b", { text: `${ook}/${off.length}` })));
+  }
+  return items;
+}
+const WZ_LOGO_FALLBACK = "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="5" fill="#ec7b16"/><path d="M7 6h5.5a5.5 6 0 0 1 0 12H7z" fill="none" stroke="#fff" stroke-width="2.6" stroke-linejoin="round"/></svg>');
+function wzHeader() {
+  const ti = Math.max(0, THEMES.findIndex(([k]) => k === (S?.prefs?.theme || "")));
+  const themeBtn = h("button", { class: "ib", type: "button", "aria-label": `Тема: ${THEMES[ti][1]}`, title: `Тема: ${THEMES[ti][1]} — нажмите, чтобы сменить`, onclick: async () => { const next = THEMES[(ti + 1) % THEMES.length][0]; S.prefs.theme = next; applyTheme(); WZ.key = ""; render(); await api("/api/prefs", { method: "POST", body: JSON.stringify({ theme: next }) }); } }, icon(THEMES[ti][2]));
+  const logoImg = h("img", { class: "wz-logo", src: "/domini-logo.ico", alt: "" });
+  logoImg.addEventListener("error", () => { if (logoImg.src !== WZ_LOGO_FALLBACK) logoImg.src = WZ_LOGO_FALLBACK; }, { once: true });
+  $("#hd").replaceChildren(
+    logoImg,
+    h("b", { text: "Domini VPN" }),
+    h("span", { text: `v${(S?.version || "").replace(/-.*/, "")}` }),
+    h("span", { class: "wz-badge", text: "настройка" }),
+    h("span", { class: "sp" }),
+    themeBtn,
+  );
+  $("#locSub").hidden = true;
+  $("#locSub").replaceChildren();
+}
+function wzFooter() {
+  $("#ft").replaceChildren(
+    h("span", { class: "wz-ft-l", text: `Шаг ${WZ.step} из 3` }),
+    h("span", { class: "sp" }),
+    h("span", { class: "wz-ft-r", text: "Мастер настройки" }),
+  );
+}
+async function wzSubmitLogin(e) {
+  if (e) e.preventDefault();
+  const login = (WZ.login || "").trim(), password = WZ.pass || "";
+  if (!login || !password || WZ.busy) return;
+  WZ.busy = true; WZ.res = null; WZ.key = ""; render();
+  try {
+    const r = await api("/api/credentials", { method: "POST", body: JSON.stringify({ login, password }) });
+    WZ.res = r;
+    if (r?.saved) { WZ.pass = ""; S.login = r.login || login; }
+  } catch {
+    WZ.res = { saved: false, message: "Приложение не ответило — попробуйте ещё раз.", checks: [] };
+  } finally {
+    WZ.busy = false; WZ.key = ""; render();
+  }
+}
+async function wzFinish() {
+  if (WZ.busy) return;
+  WZ.busy = true; WZ.key = ""; render();
+  try {
+    await api("/api/prefs", { method: "POST", body: JSON.stringify({ notify: WZ.notify, tone: WZ.tone, taskbar_anim: WZ.taskbarAnim, onboarded: true }) });
+    S.prefs = { ...(S.prefs || {}), notify: { ...WZ.notify }, tone: WZ.tone, taskbar_anim: WZ.taskbarAnim, onboarded: true };
+    S.wizard = false;
+    WZ.busy = false; WZ.key = "";
+    toApp("wizard:done");
+    render();
+    refresh();
+  } catch {
+    WZ.busy = false; WZ.key = ""; toast("Не удалось сохранить настройки — попробуйте ещё раз"); render();
+  }
+}
+function renderWizard() {
+  wzSyncDefaults();
+  wzHeader();
+  wzFooter();
+  const dock = $("#nyDock"); if (dock) { dock.hidden = true; dock.replaceChildren(); }
+  $("#toast").textContent = "";
+  const verified = !!(S?.login || WZ.res?.saved);
+  const k = `${WZ.step}|${WZ.busy}|${WZ.showPass}|${verified}|${WZ.res ? JSON.stringify(WZ.res) : ""}|${WZ.tone}|${WZ.taskbarAnim}|${S?.prefs?.theme || ""}`;
+  if (k === WZ.key) {
+    const bar = $("#root .wz-bgbar");
+    if (bar) bar.replaceChildren(...wzBgBarItems());
+    return;
+  }
+  WZ.key = k;
+  const stepNames = ["Вход AD", "Уведомления", "Стиль"];
+  const stepsEl = h("div", { class: "wz-steps" }, ...stepNames.map((nm, i) => {
+    const idx = i + 1, cls = idx < WZ.step ? "done" : idx === WZ.step ? "cur" : "";
+    return h("div", { class: `wz-step ${cls}` }, h("i", { text: idx < WZ.step ? "✓" : String(idx) }), h("span", { text: nm }));
+  }));
+  const wrap = h("div", { class: "wz-wrap" }, stepsEl);
+
+  if (WZ.step === 1) {
+    wrap.append(
+      h("div", { class: "wz-head" },
+        h("h2", { text: "Войдите с учётной записью AD" }),
+        h("p", { text: "Нужно один раз, чтобы проверять Jira, Confluence и SVN. Пароль хранится только в Диспетчере учётных данных Windows." }),
+      ),
+    );
+    const loginInp = h("input", { type: "text", autocomplete: "username", placeholder: "i.ivanov", value: WZ.login, disabled: WZ.busy ? "" : null, oninput: (e) => { WZ.login = e.target.value; } });
+    const passInp = h("input", { type: WZ.showPass ? "text" : "password", autocomplete: "current-password", placeholder: "••••••••", value: WZ.pass, disabled: WZ.busy ? "" : null, oninput: (e) => { WZ.pass = e.target.value; } });
+    const form = h("form", { class: "wz-form", onsubmit: wzSubmitLogin },
+      h("label", { class: "wz-f" }, "Логин AD", loginInp),
+      h("label", { class: "wz-f" }, "Пароль AD",
+        h("div", { class: "wz-inp-wrap" },
+          passInp,
+          h("button", { class: "wz-eye", type: "button", text: WZ.showPass ? "Скрыть" : "Показать", onclick: () => { WZ.showPass = !WZ.showPass; WZ.key = ""; render(); } }),
+        ),
+      ),
+    );
+    const checks = WZ.res?.checks || [];
+    const chipRow = checks.length ? h("div", { class: "wz-checks" }, ...checks.map((c) => {
+      const st = c.result === "ok" ? "good" : c.result === "denied" ? "bad" : "warn";
+      const wd = c.result === "ok" ? "✓" : c.result === "denied" ? "не принят" : "не ответил";
+      return h("span", { class: "wz-chip" }, h("span", { class: `dot d-${st}` }), `${c.service}: ${wd}`);
+    })) : null;
+    if (verified) {
+      form.append(h("div", { class: "wz-note good" },
+        h("b", { text: `Вход принят (${S?.login || WZ.login}) — проверяю офис в фоне` }),
+        chipRow,
+      ));
+    } else if (WZ.res) {
+      const allUnreach = checks.length > 0 && checks.every((c) => c.result === "unreachable");
+      const anyDenied = checks.some((c) => c.result === "denied");
+      form.append(h("div", { class: `wz-note ${anyDenied ? "bad" : "warn"}` },
+        h("b", { text: anyDenied ? "Логин или пароль AD не подошли" : allUnreach ? "Офисные сервисы не ответили — проверьте VPN" : (WZ.res.message || "Не удалось проверить вход") }),
+        chipRow,
+        h("span", { text: anyDenied ? "Проверьте раскладку и пароль от компьютера / почты, затем попробуйте снова." : allUnreach ? "Включите Happ или OpenVPN Connect и нажмите «Проверить вход снова»." : (WZ.res.message || "") }),
+      ));
+    }
+    const allUnreach = checks.length > 0 && checks.every((c) => c.result === "unreachable");
+    const primary = verified
+      ? h("button", { class: "wz-btn", type: "button", text: "Далее →", onclick: () => { WZ.step = 2; WZ.key = ""; render(); } })
+      : h("button", { class: "wz-btn", type: "submit", disabled: WZ.busy ? "" : null, text: WZ.busy ? "Проверяю вход…" : allUnreach ? "Проверить вход снова" : "Войти и проверить" });
+    form.append(h("div", { class: "wz-actions" }, h("span"), primary));
+    wrap.append(form);
+  } else if (WZ.step === 2) {
+    const items = [
+      ["vpn", "VPN упал и вернулся", "Сообщить, если пропала связь с офисом или миром (после 2 проверок)"],
+      ["auth", "Пароль AD не подошёл", "Напомнить обновить пароль после его смены"],
+      ["tickets", "Заявка в Jira сменила статус", "Когда поддержка ответила или решила ваш запрос"],
+      ["update", "Обновлено до новой версии", "Один раз после тихого автообновления"],
+      ["slow", "VPN медленнее обычного", "По желанию — может приходить чаще в нестабильных сетях"],
+    ];
+    wrap.append(
+      h("div", { class: "wz-head" },
+        h("h2", { text: "Какие уведомления показывать?" }),
+        h("p", { text: "Не чаще 4 в час; во время паузы — тишина. Всегда можно поменять в Настройках." }),
+      ),
+      h("div", { class: "wz-list" }, ...items.map(([id, title, sub]) => {
+        const cb = h("input", { type: "checkbox", onchange: (e) => { WZ.notify[id] = e.target.checked; } });
+        cb.checked = !!WZ.notify[id];
+        return h("label", { class: "wz-opt" }, h("div", {}, h("b", { text: title }), h("small", { text: sub })), cb);
+      })),
+      h("div", { class: "wz-actions" },
+        h("button", { class: "wz-btn ghost", type: "button", text: "← Назад", onclick: () => { WZ.step = 1; WZ.key = ""; render(); } }),
+        h("button", { class: "wz-btn", type: "button", text: "Далее →", onclick: async () => { await api("/api/prefs", { method: "POST", body: JSON.stringify({ notify: WZ.notify }) }).catch(() => {}); WZ.step = 3; WZ.key = ""; render(); } }),
+      ),
+    );
+  } else {
+    const tones = [
+      ["ny", "Новогодний", "«Олени долетели до офиса без пробок» + мини-анимации Деда Мороза", true],
+      ["fun", "С юмором", "«Туннель бодрый — хоть 10 гигов из SVN тащи»", false],
+      ["strict", "Обычный (деловой)", "«Можно работать · SVN 13,5 Мбит/с · VPN 198 мс»", false],
+    ];
+    const animCb = h("input", { type: "checkbox", onchange: (e) => { WZ.taskbarAnim = e.target.checked; } });
+    animCb.checked = !!WZ.taskbarAnim;
+    wrap.append(
+      h("div", { class: "wz-head" },
+        h("h2", { text: "В каком стиле общаться?" }),
+        h("p", { text: "Влияет только на фразы в трее и окне. В отчётах и заявках Jira — всегда деловой текст." }),
+      ),
+      h("div", { class: "wz-tones" }, ...tones.map(([id, nm, ex, rec]) =>
+        h("button", { class: "wz-tone", type: "button", "aria-pressed": String(WZ.tone === id), onclick: () => { WZ.tone = id; WZ.key = ""; render(); } },
+          h("div", { class: "th" }, h("span", { text: nm }), rec ? h("span", { class: "tag", text: "по умолчанию" }) : null),
+          h("div", { class: "ex", text: ex }),
+        ),
+      )),
+      WZ.tone === "ny" ? h("label", { class: "wz-opt" },
+        h("div", {}, h("b", { text: "Анимация над часами при смене статуса" }), h("small", { text: "Дед Мороз проедет у трея при обрыве или восстановлении VPN" })),
+        animCb,
+      ) : null,
+      h("div", { class: "wz-actions" },
+        h("button", { class: "wz-btn ghost", type: "button", text: "← Назад", onclick: () => { WZ.step = 2; WZ.key = ""; render(); } }),
+        h("button", { class: "wz-btn", type: "button", disabled: WZ.busy ? "" : null, text: WZ.busy ? "Сохраняю…" : "Готово — начать работу", onclick: wzFinish }),
+      ),
+    );
+  }
+  wrap.append(h("div", { class: "wz-bgbar" }, ...wzBgBarItems()));
+  $("#root").replaceChildren(wrap);
+  fit();
+}
+
 // ---------- отрисовка ----------
 function render() {
   tips.splice(0).forEach((t) => t.destroy());
   applyTheme();
+  if (S?.wizard) { renderWizard(); return; }
+  WZ.key = "";
   view = S?.prefs?.view || "route";
   if (view === "gauge" || view === "panel") view = "dash";
   header();
-  $("#root").replaceChildren(...[...({ route: viewRoute, dash: viewDash, strip: viewStrip }[view] || viewRoute)(), secBlock1B()].filter(Boolean));
+  $("#root").replaceChildren(...({ route: viewRoute, dash: viewDash, strip: viewStrip }[view] || viewRoute)().filter(Boolean));
   // 0.9.5: ход проверки — моргают узлы, где сейчас идёт проба; шаг — в полосе микроуведомлений
   const pg = S?.checking ? S.progress : null;
   document.querySelectorAll("#root .hop[data-k]").forEach((x) => x.classList.toggle("chk", !!pg?.active?.includes(x.dataset.k)));

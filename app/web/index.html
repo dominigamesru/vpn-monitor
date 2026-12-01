@@ -232,6 +232,14 @@ th { color: var(--muted); font-weight: 600; } td.num { white-space: nowrap; }
 .sec-kv .r { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
 .sec-kv .k { color: var(--muted); }
 .sec-kv .v { font-weight: 500; text-align: right; overflow-wrap: anywhere; }
+.sec-upd-list { border-top: 1px solid var(--line); padding-top: 8px; font-size: 12.5px; }
+.sec-upd-list summary { cursor: pointer; color: var(--muted); font-weight: 500; }
+.sec-upd-list summary:hover { color: var(--ink); }
+.sec-upd-list ul { margin: 8px 0 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+.sec-upd-list li { display: grid; grid-template-columns: auto minmax(0,1fr); gap: 2px 10px; font-size: 12px; line-height: 1.35; }
+.sec-upd-list .ud { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sec-upd-list .ut { color: var(--ink); overflow-wrap: anywhere; }
+.sec-upd-list .ukb { font-weight: 600; margin-right: 5px; }
 .sec-tab-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-left: 5px; vertical-align: 1px; background: var(--c); }
 .sec-priv summary { cursor: pointer; }
 .sec-priv pre { margin: 10px 0 0; padding: 10px 12px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--line); font: 12px/1.5 ui-monospace, Consolas, monospace; white-space: pre-wrap; word-break: break-word; overflow: auto; }
@@ -496,7 +504,8 @@ pre.log { background: var(--surface-2); border-radius: 10px; padding: 12px; over
       <div class="card">
         <h2>Что умеет агент</h2>
         <ul class="tools">
-          <li><b>vpn_status</b> — состояние, маршрут (DL/UL), окружение (сеть, прокси, адаптеры, токены), объявления админов и пользовательские сервисы</li>
+          <li><b>vpn_status</b> — состояние, маршрут (DL/UL), окружение (сеть, прокси, адаптеры, токены), статус защиты ПК, объявления админов и пользовательские сервисы</li>
+          <li><b>vpn_security</b> — диагностика защиты ПК (антивирус, базы, защита от вымогателей, BitLocker, брандмауэр, свежесть обновлений Windows и последние патчи KB)</li>
           <li><b>vpn_probe_host</b> — проверить любой корп. или внешний хост/порт (системный vs физ. DNS, маршрут/адаптер, TCP, TLS/HTTP)</li>
           <li><b>vpn_suggest_target</b> — предложить добавить проверенный сервис в мониторинг, историю и запросы сисадминам (вы утверждаете имя в окне)</li>
           <li><b>vpn_history</b> — час, сутки, 7 или 30 дней: плохие отрезки с клиентом VPN и сетью, сравнение Happ и OpenVPN</li>
@@ -1481,17 +1490,32 @@ function renderSecurity() {
     if (priv) priv.textContent = "Нет данных — проверка ещё не выполнялась.";
     return;
   }
+  const fmtIsoDate = (s) => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s || ""); return m ? `${m[3]}.${m[2]}.${m[1]}` : (s || ""); };
   grid.replaceChildren(...(sec.blocks || []).map((b) => {
     const kv = el("div", { class: "sec-kv" }, ...(b.details || []).map(([k, v]) => el("div", { class: "r" }, el("span", { class: "k", text: k }), el("span", { class: "v", text: v }))));
-    const act = b.action_target ? el("div", { class: "row" }, (() => {
-      const ab = el("button", { class: "btn ghost sm", type: "button", text: b.action_label || "Открыть настройки" });
-      ab.addEventListener("click", () => api("/api/security/open", { method: "POST", body: JSON.stringify({ target: b.action_target }) }).catch(() => {}));
+    const updList = b.id === "system" && sec.updates?.recent_updates?.length
+      ? el("details", { class: "sec-upd-list" },
+          el("summary", { text: `Последние обновления Windows (${sec.updates.recent_updates.length})` }),
+          el("ul", {}, ...sec.updates.recent_updates.map((u) => {
+            const cleanTitle = u.kb ? (u.title || "").replace(new RegExp(`\\s*\\(${u.kb}\\)`, "i"), "").trim() : (u.title || "");
+            return el("li", {},
+              el("span", { class: "ud", text: fmtIsoDate(u.date) }),
+              el("span", { class: "ut" }, ...(u.kb ? [el("span", { class: "ukb", text: u.kb })] : []), document.createTextNode(cleanTitle)),
+            );
+          })),
+        )
+      : null;
+    const acts = (b.actions && b.actions.length) ? b.actions : (b.action_target ? [[b.action_label || "Открыть настройки", b.action_target]] : []);
+    const act = acts.length ? el("div", { class: "row" }, ...acts.map(([label, target]) => {
+      const ab = el("button", { class: "btn ghost sm", type: "button", text: label || "Открыть настройки" });
+      ab.addEventListener("click", () => api("/api/security/open", { method: "POST", body: JSON.stringify({ target }) }).catch(() => {}));
       return ab;
-    })()) : null;
+    })) : null;
     return el("div", { class: `sec-card ${b.status}` },
       el("div", { class: "sec-card-hd" }, el("h3", { text: b.title }), badge(b.status, SEC_WORD[b.status] || b.status)),
       el("p", { class: "sec-sum", text: b.summary }),
       kv,
+      updList,
       act,
     );
   }));

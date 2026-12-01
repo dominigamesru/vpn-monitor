@@ -74,14 +74,9 @@ pub fn is_corporate_url(url: &str) -> bool {
         return false;
     };
     let h = host.to_ascii_lowercase();
-    if h == "dominigames.com" || h.ends_with(".dominigames.com") {
-        return true;
-    }
-    #[cfg(test)]
-    if h == "127.0.0.1" || h == "localhost" {
-        return true;
-    }
-    false
+    h == "dominigames.com"
+        || h.ends_with(".dominigames.com")
+        || (cfg!(test) && (h == "127.0.0.1" || h == "localhost"))
 }
 
 /// Разрешённые домены для кликабельных ссылок из локального MCP (`vpn_notify`).

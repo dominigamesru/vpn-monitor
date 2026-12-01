@@ -84,6 +84,8 @@ pub struct Monitor {
     pub retry_jitter_sec: u64,
     /// Отпечаток прошлой сети — при смене сети интернет перемеривается сразу.
     last_net_fp: String,
+    /// Режим мастера до входа AD: пропускаем офисные цели, которым нужны креды, проверяем интернет, VPN и мир.
+    pub skip_auth_targets: bool,
 }
 
 /// Сколько последних проверок сглаживает оценку.
@@ -138,6 +140,7 @@ impl Monitor {
             require_world_vpn: false,
             retry_jitter_sec: 0,
             last_net_fp: String::new(),
+            skip_auth_targets: false,
         }
     }
 
@@ -168,7 +171,9 @@ impl Monitor {
         } else {
             crate::diag::lite_reason()
         };
+        let skip_auth = self.skip_auth_targets;
         let full_due = only.is_none()
+            && !skip_auth
             && lite.is_none()
             && self
                 .last_full
@@ -210,6 +215,7 @@ impl Monitor {
                 .iter()
                 .filter(|t| {
                     t.enabled
+                        && (!skip_auth || t.kind() == crate::settings::AuthKind::None)
                         && (lite.is_none() || matches!(t.role, Role::Light | Role::World))
                         && only.is_none_or(|o| o.contains(&t.id))
                 })
@@ -982,17 +988,31 @@ fn annotate_route(r: &mut ProbeResult, s: &Settings) {
 }
 
 /// Клиент VPN — по адаптеру, через который идут цели светофора (если они идут через VPN).
+/// В режиме мастера до входа AD офисные цели ещё не опрашиваются — определяем клиент по поднятому VPN-адаптеру.
 fn detect_client(results: &[ProbeResult], s: &Settings) -> Option<crate::vpn::Client> {
-    let r = results
-        .iter()
-        .find(|r| r.role == Some(Role::Light) && r.via_vpn == Some(true))?;
     let procs = crate::vpn::processes();
-    crate::vpn::detect(
-        r.adapter.as_deref()?,
-        r.adapter_desc.as_deref().unwrap_or(""),
-        &s.vpn_clients,
-        &procs,
-    )
+    if let Some(r) = results
+        .iter()
+        .find(|r| r.role == Some(Role::Light) && r.via_vpn == Some(true))
+    {
+        return crate::vpn::detect(
+            r.adapter.as_deref()?,
+            r.adapter_desc.as_deref().unwrap_or(""),
+            &s.vpn_clients,
+            &procs,
+        );
+    }
+    if !results.iter().any(|r| r.role == Some(Role::Light)) {
+        for a in crate::diag::adapters()
+            .into_iter()
+            .filter(|a| a.up && a.vpn_like)
+        {
+            if let Some(c) = crate::vpn::detect(&a.name, &a.description, &s.vpn_clients, &procs) {
+                return Some(c);
+            }
+        }
+    }
+    None
 }
 
 /// Клиент VPN для «Мира» (например, Happ при одновременном OpenVPN для офиса).

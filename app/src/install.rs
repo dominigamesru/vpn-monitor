@@ -5,7 +5,7 @@ use crate::win;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use vpn_monitor::settings::{EMBEDDED, Settings};
-use vpn_monitor::{VERSION, error, info, log, warn};
+use vpn_monitor::{error, info, log, warn};
 
 const SECRETS_TEMPLATE: &str = include_str!("../config/secrets.example.env");
 
@@ -15,23 +15,9 @@ pub fn run() {
     log::init(&dir.join("vpn-monitor.log"), false);
     crate::log_start("установка", &dir, "встроенные");
     match install(&dir) {
-        Ok(Done {
-            exe,
-            secrets_new,
-            secrets_empty,
-        }) => {
+        Ok(Done { exe, .. }) => {
+            // Без модального окна: запущенный трей сам раскроет мастер настройки (или обычное меню) у часов.
             info!("install", "готово: {}", exe.display());
-            let mut text = format!(
-                "VPN Monitor {VERSION} установлен и запущен — иконка в трее (может прятаться под «^»).\n\n\
-                 Папка: {}\nЛог: vpn-monitor.log в этой папке.",
-                dir.display()
-            );
-            let _ = secrets_new;
-            if secrets_empty {
-                text += "\n\nСейчас откроется окно в браузере — войдите логином и паролем AD (вкладка «Подключение»). \
-                         Пароль сохранится в Диспетчере учётных данных Windows.";
-            }
-            win::message("VPN Monitor", &text, false);
         }
         Err(e) => {
             error!("install", "{e}");
@@ -49,8 +35,6 @@ pub fn run() {
 
 struct Done {
     exe: PathBuf,
-    secrets_new: bool,
-    secrets_empty: bool,
 }
 
 fn install(dir: &Path) -> Result<Done, String> {
@@ -77,13 +61,10 @@ fn install(dir: &Path) -> Result<Done, String> {
     std::fs::write(dir.join("settings.json"), EMBEDDED)
         .map_err(|e| format!("settings.json: {e}"))?;
     let secrets = crate::secrets_path(dir);
-    let secrets_new = !secrets.exists();
-    if secrets_new {
+    if !secrets.exists() {
         std::fs::write(&secrets, SECRETS_TEMPLATE).map_err(|e| format!("secrets.env: {e}"))?;
         info!("install", "создан шаблон {}", secrets.display());
     }
-    let loaded = vpn_monitor::secrets::Secrets::load(&secrets);
-    let secrets_empty = loaded.ad_login().is_none() && loaded.get("CONFLUENCE_TOKEN").is_none();
 
     cleanup_old_exes(dir, &target);
     if let Err(e) = win::desktop_shortcut(&target) {
@@ -96,11 +77,7 @@ fn install(dir: &Path) -> Result<Done, String> {
         win::autostart_get().unwrap_or_default()
     );
     win::spawn_detached(&target, &["--tray", "--first-run"])?;
-    Ok(Done {
-        exe: target,
-        secrets_new,
-        secrets_empty,
-    })
+    Ok(Done { exe: target })
 }
 
 fn same_file(a: &Path, b: &Path) -> bool {

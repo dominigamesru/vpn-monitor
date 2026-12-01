@@ -1,0 +1,420 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Прототип: Мастер настройки в трее (v0.12)</title>
+<style>
+:root {
+  --page: #e9edf2;
+  --bg: #ffffff; --bg-2: #f3f5f8; --ink: #15202e; --muted: #5a6b80; --faint: #8b9bb0; --line: #e2e7ee;
+  --accent: #2f5bea; --accent-ink: #ffffff;
+  --good: #1f9d55; --warn: #c98a00; --bad: #d6453d; --idle: #8b9bb0;
+  --good-bg: #e6f5ec; --warn-bg: #fbf1d9; --bad-bg: #fbe7e5; --idle-bg: #edf0f4;
+  --font: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --page: #0b1017;
+  --bg: #1b2430; --bg-2: #232e3b; --ink: #e8eef5; --muted: #93a3b7; --faint: #6f8096; --line: #2c3948;
+  --accent: #6f93ff; --accent-ink: #0d131b;
+  --good: #3cc274; --warn: #e8b23a; --bad: #f0675e; --idle: #7d8ca0;
+  --good-bg: #163323; --warn-bg: #3a2e10; --bad-bg: #3d1b19; --idle-bg: #263140;
+  color-scheme: dark;
+}}
+:root[data-theme="dark"] {
+  --page: #0b1017;
+  --bg: #1b2430; --bg-2: #232e3b; --ink: #e8eef5; --muted: #93a3b7; --faint: #6f8096; --line: #2c3948;
+  --accent: #6f93ff; --accent-ink: #0d131b;
+  --good: #3cc274; --warn: #e8b23a; --bad: #f0675e; --idle: #7d8ca0;
+  --good-bg: #163323; --warn-bg: #3a2e10; --bad-bg: #3d1b19; --idle-bg: #263140;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 14px/1.45 var(--font); font-feature-settings: "tnum" 1; }
+button, input { font: inherit; color: inherit; }
+button { cursor: pointer; }
+.wrap { max-width: 1460px; margin: 0 auto; padding: 20px 20px 44px; display: grid; gap: 20px; }
+.topbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.topbar h1 { margin: 0; font-size: 19px; font-weight: 650; }
+.topbar p { margin: 2px 0 0; color: var(--muted); font-size: 13px; }
+.ctrl { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.seg { display: inline-flex; background: var(--bg); border: 1px solid var(--line); border-radius: 9px; padding: 3px; gap: 2px; }
+.seg button { border: 0; background: transparent; color: var(--muted); padding: 5px 11px; border-radius: 6px; font-size: 12.5px; }
+.seg button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+
+.stage { display: grid; grid-template-columns: repeat(auto-fit, 446px); gap: 16px; justify-content: start; align-items: start; }
+.col { display: grid; gap: 10px; }
+.col-lbl { font-size: 12.5px; color: var(--muted); font-weight: 600; display: flex; justify-content: space-between; align-items: center; }
+
+/* Точный контейнер flyout.html (446 px) */
+.fly { width: 446px; background: var(--bg); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 14px 36px rgba(0,0,0,.22); overflow: hidden; display: grid; }
+.hd { display: flex; align-items: center; gap: 7px; padding: 10px 10px 8px 16px; font-size: 12.5px; color: var(--muted); border-bottom: 1px solid var(--line); }
+.hd img.logo { width: 18px; height: 18px; border-radius: 4px; display: block; flex: none; object-fit: contain; }
+.hd b { color: var(--ink); font-size: 13.5px; font-weight: 600; }
+.hd .badge-setup { font-size: 10.5px; padding: 1px 6px; border-radius: 5px; background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); font-weight: 600; }
+.hd .sp { flex: 1; }
+.ib { width: 28px; height: 28px; border-radius: 8px; border: 0; background: none; color: var(--muted); display: grid; place-items: center; }
+.ib:hover { background: var(--bg-2); color: var(--ink); }
+.ib svg { width: 16px; height: 16px; }
+
+/* Мастер посередине */
+.wz-body { padding: 14px 16px 12px; display: grid; gap: 12px; }
+.wz-steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.wz-step { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--muted); }
+.wz-step i { width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; font-style: normal; font-size: 11px; font-weight: 700; background: var(--bg-2); color: var(--muted); border: 1px solid var(--line); flex: none; }
+.wz-step.cur { color: var(--ink); font-weight: 600; }
+.wz-step.cur i { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.wz-step.done { color: var(--good); }
+.wz-step.done i { background: var(--good-bg); color: var(--good); border-color: color-mix(in srgb, var(--good) 40%, transparent); }
+
+.wz-head { display: grid; gap: 2px; }
+.wz-head h2 { margin: 0; font-size: 15.5px; font-weight: 650; line-height: 1.25; }
+.wz-head p { margin: 0; font-size: 12.5px; color: var(--muted); }
+
+.wz-form { display: grid; gap: 9px; }
+.wz-f { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
+.wz-inp-wrap { position: relative; display: flex; align-items: center; }
+.wz-f input { width: 100%; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg-2); color: var(--ink); font-size: 13px; }
+.wz-f input:focus { outline: 2px solid var(--accent); outline-offset: -1px; background: var(--bg); }
+.wz-eye { position: absolute; right: 6px; border: 0; background: none; color: var(--muted); padding: 4px; border-radius: 6px; font-size: 11.5px; }
+.wz-eye:hover { color: var(--ink); }
+
+.wz-note { font-size: 12px; padding: 8px 10px; border-radius: 8px; background: var(--bg-2); color: var(--muted); display: grid; gap: 4px; }
+.wz-note.warn { background: var(--warn-bg); color: var(--warn); }
+.wz-note.bad { background: var(--bad-bg); color: var(--bad); }
+.wz-note.good { background: var(--good-bg); color: var(--good); }
+.wz-checks { display: flex; flex-wrap: wrap; gap: 6px; }
+.wz-chip { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; padding: 2px 8px; border-radius: 6px; background: var(--bg); border: 1px solid var(--line); color: var(--ink); }
+.dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+.d-good { background: var(--good); } .d-warn { background: var(--warn); } .d-bad { background: var(--bad); } .d-idle { background: var(--idle); }
+
+.wz-list { display: grid; gap: 6px; }
+.wz-opt { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 2px 10px; align-items: center; padding: 8px 10px; border-radius: 9px; border: 1px solid var(--line); background: var(--bg-2); cursor: pointer; }
+.wz-opt:hover { border-color: var(--faint); }
+.wz-opt b { font-size: 12.5px; font-weight: 600; color: var(--ink); display: block; }
+.wz-opt small { font-size: 11.5px; color: var(--muted); display: block; }
+.wz-opt input[type=checkbox] { width: 16px; height: 16px; accent-color: var(--accent); cursor: pointer; }
+
+.wz-tones { display: grid; gap: 7px; }
+.wz-tone { text-align: left; padding: 9px 11px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg-2); display: grid; gap: 3px; }
+.wz-tone:hover { border-color: var(--faint); }
+.wz-tone[aria-pressed="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--bg)); box-shadow: 0 0 0 1px var(--accent); }
+.wz-tone .th { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-weight: 650; font-size: 13px; }
+.wz-tone .ex { font-size: 12px; color: var(--muted); font-style: italic; }
+.wz-tone .tag { font-size: 10.5px; padding: 1px 6px; border-radius: 4px; background: var(--good-bg); color: var(--good); font-weight: 600; }
+
+.wz-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 2px; }
+.btn { border: 0; border-radius: 8px; padding: 8px 14px; font-size: 13px; font-weight: 600; background: var(--accent); color: var(--accent-ink); }
+.btn:hover { filter: brightness(1.06); }
+.btn:disabled { opacity: .45; cursor: not-allowed; }
+.btn.ghost { background: var(--bg-2); color: var(--ink); border: 1px solid var(--line); font-weight: 500; }
+.btn.ghost:hover { border-color: var(--faint); }
+
+/* Полоса фоновой проверки (интернет · VPN · мир) над футером */
+.bgbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 7px 16px; border-top: 1px solid var(--line); background: color-mix(in srgb, var(--bg-2) 65%, transparent); font-size: 11.5px; color: var(--muted); }
+.bgbar .bgi { display: inline-flex; align-items: center; gap: 5px; }
+.bgbar b { color: var(--ink); font-weight: 600; }
+.spin { width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid var(--accent); border-right-color: transparent; display: inline-block; animation: sp .9s linear infinite; }
+@keyframes sp { to { transform: rotate(360deg); } }
+
+/* Футер (как в flyout.html) */
+.ft { display: flex; align-items: center; gap: 6px; padding: 6px 12px 8px 16px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); }
+.ft .sp { flex: 1; }
+.ft .lock { font-size: 11.5px; color: var(--muted); display: inline-flex; align-items: center; gap: 5px; }
+
+/* Имитация панели задач Windows под окном трея */
+.taskbar { width: 446px; height: 42px; border-radius: 10px; background: #102a49; color: #f2f6fb; display: flex; align-items: center; justify-content: flex-end; gap: 12px; padding: 0 14px; font-size: 12px; box-shadow: 0 6px 18px rgba(0,0,0,.22); }
+.tb-ico { width: 28px; height: 28px; border-radius: 6px; display: grid; place-items: center; background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.22); position: relative; }
+.tb-ico img { width: 20px; height: 20px; object-fit: contain; }
+.tb-ico.score { background: #1c9e47; border-color: transparent; font-weight: 700; font-size: 13px; color: #fff; width: 24px; height: 24px; border-radius: 5px; }
+.tb-clock { text-align: right; line-height: 1.15; font-size: 11.5px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="topbar">
+    <div>
+      <h1>Мастер первого запуска прямо в трее (без модального окна установщика)</h1>
+      <p>Установщик тихо копирует exe и сразу открывает окно трея в режиме мастера. Иконка в трее — официальное лого dominigames.com, пока мастер не пройден.</p>
+    </div>
+    <div class="ctrl">
+      <div class="seg" id="themeSeg" aria-label="Тема">
+        <button type="button" data-theme="dark" aria-pressed="true">Тёмная</button>
+        <button type="button" data-theme="light" aria-pressed="false">Светлая</button>
+      </div>
+      <div class="seg" id="scenSeg" aria-label="Сценарий шага 1">
+        <button type="button" data-scen="ready" aria-pressed="true">1. Старт (VPN вкл)</button>
+        <button type="button" data-scen="novpn" aria-pressed="false">2. VPN выключен</button>
+        <button type="button" data-scen="badpw" aria-pressed="false">3. Неверный пароль</button>
+        <button type="button" data-scen="ok" aria-pressed="false">4. Вход принят</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="stage">
+    <!-- Интерактивный мастер -->
+    <div class="col">
+      <div class="col-lbl"><span>Интерактивный мастер (можно прокликать 1 → 2 → 3 → Готово)</span><button class="btn ghost" style="padding:3px 9px;font-size:11.5px" id="resetWz">Сбросить на шаг 1</button></div>
+      <div class="fly" id="interactiveFly"></div>
+      <div class="taskbar" id="interactiveTb"></div>
+    </div>
+
+    <!-- Предпросмотр Шага 2 -->
+    <div class="col">
+      <div class="col-lbl"><span>Шаг 2 из 3 — Уведомления</span></div>
+      <div class="fly" id="staticStep2"></div>
+    </div>
+
+    <!-- Предпросмотр Шага 3 -->
+    <div class="col">
+      <div class="col-lbl"><span>Шаг 3 из 3 — Стиль общения</span></div>
+      <div class="fly" id="staticStep3"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const LOGO = "data:image/x-icon;base64,AAABAAEAPDkAAAEAIABgNwAAFgAAACgAAAA8AAAAcgAAAAEAIAAAAAAAcDUAAAAAAAAAAAAAAAAAAAAAAAD5/f8A+f3/APn9/wD5/f8A+f3/APn9/wP5/f9G8/r/rvj8/4r///8a////APr8/wDd7/8A6/X/AP///wD///8A////D////yn///8W/v//APz+/wD8/v8A/P7/APz+/wD+//8A////AP///wD///8A////AP///x/Q5f+fu9r/zOn0/13///8K////AP7//wf+//8k////I////wD///8A////AP///wD9/v8A8/n/AOr2/wD5/f8A////AP///wD///8A////AP///wD///8A////AKXE/wAAVf8AAFP/AABY/wAAWP8AAFj/AABY/wDr9v4A6/b+AOv2/gDr9v4A6/b+AO73/gXs9v5fqNn+3a7d/un0+/+H////F/v8/wDd7/8A6/b/AP///wD///8E////Q/3+/6X///9m////Cf7//wD+//8A/v//AP7//wD///8A////AP///wD///8A////DOfx/nd0qf7tP43+/6LO/8v///9X////Auz0/zrS5f+w3Ov/nf///xz///8A////AP///wD9/v8A8/n/AOr2/wD5/f8A////AP///wD///8A////AP///wD///8A////AKXE/wAAVf8AAFP/AABY/wAAWP8AAFj/AABY/wDa7P0A2uz9ANrs/QDa7P0A2uz9AODv/Qfh8P1uW7f84zKp/f+r4P/s////kv///zLe8P8A2e3/APD3/wD///8P/P3/fMDV//Wxy//W4+z/U////wH///8A////AP///wD///8A////AP///wD///8J7fL/a4i3/d0We/3/AG/+/y+S//+ayv/E+v3/cc7W/6FZfP//XYP/+Mvi/5n///8u////AP///wD9/v8A8/n/AOr2/wD5/f8A////AP///wD///8A////AP///wD///8A////AKXE/wAAVf8AAFP/AABY/wAAWP8AAFj/AABY/wDn8/4A5/P+AOfz/gDn8/4A5/P+AOr0/gjS6f2ERK367ACP/P9Huv//0+//+fj7/6vl8/9Czuj/BuTx/wD///8l6/P/sXyn//s9df//l7P/wvz9/0L///8A////AP///wD///8A////AP///wf5+v9blL392CJ7/P8Aff3/AJH//wB///8iiv/8l8n/57LG/+9Kaf//CDn//1CA//zE3P+o////Ov///wD9/v8A8/n/AOr2/wD5/f8A////AP///wD///8A////AP///wD///8A////AJ6//wAASv8AAFL/AABZ/wAAWP8AAFj/AABY/wD///8A////AP///wD///8A////AP3+/w+23f2gPKj6+QOV+/8Vqf//Ysb//8Hk///S5v+8zub/RO74/wfy9f5Ircr94muf/v8UWv//PG///7rP/7b///80////AP///wD///8A////Avr8/0StzP/OKX/8/wBw/P8Ajv7/AZ7//wCS//8Agv//F4j//3a2//+ivf//VHf//w4///9Ed///utP/sfv//0T///8H8/n/AOr2/wD5/f8A////AP///wD///8A////AP///wD///8A////ALnR/wAudP8ABFb/AABW/wAAWP8AAFj/AABY/wD///8A////AP///wD///8A////APv9/yWe1P28J535/xCb+v8brf7/Fq3//2XF//+Zyv/+vNf/r+Hw/1m/0fyGY4/5926j/P8vgP//AVD//0N8//vG1/+x/P7/Mv///wD///8A/v7/NbzX/6wyhf39AG/7/wCG/P8Blv7/AJb//wCW//8Alf//AIX//x6M//+Fwf//tM///12F//8VQv//N2r//a7K/8P4+/9S+f3/Buv3/wD5/f8A////AP///wD///8A////AP///wD///8A////APv8/wDE2P8AEWH/AABO/wAAVv8AAFb/AABW/wD///8A////AP///wD///8A////Afj8/0GMzP3VHJj5/xOZ+f8rsf3/Ea3//xuv//9txv//m8j/95vC/+KLsfzobpD5/3ik/P83i///AGP//wRa//9Dfv/6vNP/qvv6/yD///8kzt/+oVGS/PcAb/v/AIH8/wKR/f8AlP//AJX//wCU//8Alv//AJX//wCJ//8XjP//a7b//7jX//+DnP//IEn//x5X//2Uuf/O9/v/YfH7/wX6/f8A////AP///wD///8A////AP///wD///8A////AP///wDY5f8AEWH/AABM/wAAVv8AAFb/AABW/wD///8A////AP///wD///8A////B/b7/1x0wvzjEpX5/xSY+f8yr/z/JrT//w+r//8otv//eMj//4Cx//9mnv7/pcT8/7LE/v86dv//AGH//wBu//8AVP//SXr/8t/i/5zn7/6hbKH96wpu/P8Af/z/Aov8/wKQ/f8Ak///AJb//wCT//8AlP//AJf//wCV//8Ah///EYn//2Cz//+32P//j6f//xtL//8ZTf//lbP/1e/6/2n///8L////AP///wD///8A////AP///wD///8A////AP///wDL3P8ABVj/AABI/wAAVf8AAFX/AABV/wD///8A////AP///wD///8A////Eun2/4BWtvvuCpP5/xqZ+f8vqvv/L7X//yWz//8Oqv//PL3//3zE//9+sP//frT//6/P//96nf//IWv//wBf//8AVP//PnD//7bJ//aHuP34F3f7/wB6/P8Bivz/A4r7/wGP/v8Alf//AJb//wCU//8AlP//AJT//wCX//8Alv//AIn//wSI//9Rq///o9L//5Su//80XP//GFH//3qj/9vm7/99////Hv///wD///8A////AP///wD///8A////AP///wDn7/8Agqv/ABph/wAATf8AAFT/AABU/wD///8A////AP///wD///8A/v//Hs3q/qQ6qvv4CJP5/yOc+f8spvv/K7L+/y63//8lsP//EKv//0nD//+Ozv//baf//2Om//+Xw///bZ3//x9d//8zcv//lbP//3qu/f8ggfv/AHn7/wGM/P8Eifz/A4n7/wGR/v8Alv//AJX//wCU//8AlP//AJT//wCU//8Alf//AJf//wCP//8Agf//PZ///5zR//+Otf//Jl3//wRP//9wnf/x2+b/iP///yT///8B////AP///wD///8A////AP///wD///8A/f3/ADd6/wAAR/8AAFT/AABU/wD///8A////AP///wD///8A+v3/LbDc/b8koPr+C5X5/yqf+v8spPv/KbH9/ym1//8vtv//HKv//xGq//9Sx///ndT//1+b//9aoP//e7P//4Sn//+asP//oMP9/zKM/P8Ad/v/AYn8/wSM/P8EiPv/A4r8/wGS/v8Alf//AJT//wCU//8AlP//AJT//wCU//8Ak///AJT//wCX//8AlP//AH7//yeP//+Wyv//osT//xZj//8ASP//cpj/7ebr/4X///8U////AP///wD///8A////AP///wD///8A8fX/ADR4/wAASP8AAFX/AABV/wD///8A////AP///wD///8A9Pr/RJfR/doam/r/D5j5/y6i+f8sovr/Kq38/yq1//8rtP//L7P//xeq//8QrP//Xsz//6TP//9Mkf//SJn//7/e//++0/7/PY/7/wJ4+/8Ahvz/A438/wOI/P8Ehvz/A4z9/wGU/v8Alv//AJT//wCU//8AlP//AJT//wCU//8AlP//AJP//wCW//8Amf//AIP//xqB//+Xxv//1er//0yQ//8AR///MGb//7TJ/7j///8x////AP///wD///8A////AP///wD///8A7/T/ADR4/wAASP8AAFX/AABV/wD///8A////AP///wD///8F6fX+XnPD+/AUmPn/Fpr6/y6j+f8rofn/K6n8/yq0//8qs///LLP//yyz//8YrP//GK3//2vL//+Syf//mMX//4i8/f9Hlvz/BHn8/wCC/P8CjPz/A4n8/wOI/P8Dh/z/AY7//wCV//8Alf//AJT//wCU//8AlP//AJT//wCU//8Ak///AJX//wCU//8Aiv//IY3//3Gx/v+x2vz/qdf8/2qf//8QVf//IWf//6fI/73///83////AP///wD///8A////AP///wD///8A7/T/ADR4/wAASP8AAFX/AABV/wD7/f8A+/3/APv9/wD///8T3O/+fE+y+/gNlvn/Hp35/y+k+v8rofr/K6b8/yux/v8qtP//KLL//y6z//8ss///Fan//xus//+R3P//wtz+/12W+/8Abvv/AIP8/wKM/P8Difz/A4j8/wOH/P8DiPz/AJD//wCW//8Alf//AJT//wCU//8AlP//AJT//wCT//8AlP//AJb//wCP//8Ig///fLf//6DP/f9rvfn/cL36/32r//8eXf//IGr//6jL/7z///84////AP///wD///8A////AP///wD///8A7/T/ADR4/wAASP8AAFX/AABV/wD7/f8A+/3/APv9/wD///8ky+j+mjSm+/oKlfn/JJ/5/zCl+v8rofr/K6T6/yuv/v8qtf//KbL//yix//8utP//KbH//wik//9Sxv//lc7+/1eZ/P8Adfv/AIj8/wOL/P8DiPz/A4n8/wOH/P8Divz/AJP+/wCW//8Alf//AJT//wCU//8AlP//AJT//wCU//8AmP//AJD//wCC//9Tof//stj9/2m7+v8amPj/ZL36/4q5//8hYv//GmT//6TG/7////89////AP///wD///8A////AP///wD///8A7/T/ADR4/wAASP8AAFX/AABV/wD///8A////AP///wD+/v8ys93+tSCf+v0Ol/n/KaL6/y+l+v8rofn/K6H5/yus/f8qtf//KrT//ymx//8ss///KbH//xes//8quP//csn+/2it/f8Hffz/AIP8/wGK/P8Difz/A4j8/wOH/P8Di/z/AJT+/wCW//8AlP//AJT//wCU//8AlP//AJT//wCX//8Akf//A4T//ziT//+nzP7/gsf5/x6c+f8Umvn/Y8L7/5LE/v8obP//FWH//53A/8P///9C////AP///wD///8A////AP///wD///8A7/T/ADR4/wAASf8AAFb/AABW/wD///8A////AP///wD1+v9FlND90xKY+v8Wmvr/LqT6/y2k+v8rofn/K6D5/yup/P8qtP7/KrX//yqy//8rsv//KbH//x+u//8cs///c8///4i9/f8egPz/AID8/wCJ/P8Divz/A4j8/wSH+/8DjPz/AJT//wCW//8AlP//AJT//wCU//8AlP//AJX//wCV//8Ag///MI3//5zE//+X0fz/MKX5/w6U+f8iovn/S7n6/5jP/f9AfP//Fl///5S4/8T///9E////AP///wD///8A////AP///wD///8A7/X/ADR5/wAASv8AAFf/AABX/wD///8A////AP///wHk9P5ncsL88AqT+v8dnfr/MaX6/yuj+v8rovr/K6D5/yul+v8qsf7/KrX//yqy//8rsv//K7L//ySv//8Trf//Z87//5PJ/v8zivz/Anz8/wCH/P8Di/z/A4f8/wOI/P8Bj/7/AJX//wCV//8AlP//AJT//wCU//8AlP//AJf//wCI//8hiP//hLb//6/Z/f89rPr/DZb5/ySf+v8envn/OLD5/5bU/P9Zi///HWH//4qx/8b///9H////AP7//wD+//8A/v//AP7//wD///8A7vX/ADR6/wAAS/8AAFj/AABY/wD///8A////AP///xLS6/6IUrT6/guU+f8koPr/Mab6/yqj+v8ro/r/K6H5/yuj+v8qr/3/KrX//yqz//8qsv//K7L//yiw//8OqP//Ucf//5TT/v9Wnf3/CHv8/wCD/P8Ci/z/A4f8/wOJ/P8Bkf7/AJb//wCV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/wD///8P5/b/g16o/u0AZPz/DXX9/26j/v+lzP7/j8/8/0Wy+v8Umvn/GJr5/ymi+v8wo/j/LaT6/yqt/f8qtf//KrL//yqy//8qsv//KrH//x2v//89vv//mNj//1yi/f8Mefv/AIb8/wGZ/v8Alv//AIf//yKK//+Vwf//oNL8/yyl+f8NmPn/J6L6/zCl+v8qoPn/K575/yui+f8rrPz/K7X//yq2//8us///I6///xOt//9JxP//eLX//5y3/9220v9rtdH/ArTR/wC00f8AtNH/ALTR/wCz0P8Au9X/AMTb/wA+gP8AAEX/AABV/wD+/v8sut3/sjqa/v8Aevz/AH78/wFy/P88jP3/lL/9/5/S/f9StPv/E5b6/w2V+v8hnfn/L6T6/y+s/f8rtP//KbL//ymy//8qsv//LbL//xit//8otv//idb//3av/f8hfvz/AIT9/wCa//8Ajv//EYX//4O3//+h0fz/Qq76/wuU+P8no/r/LqT6/yug+v8rn/n/K6P7/yqv/f8qtv//KrX//yqz//8us///Ja///xKq//83vv//dLz//6a+/+O7zf9zusz/A7nM/wC5zP8Aucz/ALnM/wC7zf8Au87/AKG+/wA3d/8AAEz/AABV/wD1+/9WiMT/1BmH/v8Afvz/Aov8/wCG/P8Cevv/EXb7/2Cd/f+ozv78fsb99h2b+v4EkPn/Gpv5/zCq/P8utP7/KrT//yuy//8rsv//L7T//xut//8esf//bM3//4C5/f8yi/3/AIj+/wCS//8Mg///b6j//6/U/f9YuPr/CJT5/yWh+v8vpfr/LKD5/yuf+f8rpvv/K7L+/yq3//8qtP//KrL//yqy//8utP//KbH//xeq//8mt///bL///6/F/+rCzv99wc3/A8DN/wDAzf8AwM3/AMDN/wDK0/8Atcf/ADF0/wAFT/8AAFT/AABV/wDX7P+LVav/6gN+/v8AhPz/A4v8/wON/P8Ahfz/AGT8/zyD/frC1v+47Pf/fqbY/L87qfv5BI34/xOY+f8tsf3/Mbf//y60//8ts///MLX//ySv//8bsP//TMP//4vF/f9Gnf3/AIL+/wWG//9Gmf//sdL9/3bF+v8Znfn/GJz5/zCl+v8soPn/KqD6/yuq+/8rs/7/Krb//yq0//8qsv//KrL//yqy//8ss///LrP//yGu//8Xrv//ZcP//8bc/+Hn5/9v5eb/AuTm/wDk5v8A5Ob/AOTm/wDx7v8A1N3/ACZt/wAAR/8AAFb/AABV/wCizv/GMZb/+wCA/v8Ci/z/A4r8/wKK/P8Ad/z/KHv9/5C4/tDq8f9S////Ffr9/zfH5/6aa7n78BuX+f8GnPz/Dqv//xGq//8Sqf//Eqn//wum//8Eo///J7L//4zN/v9YoP7/AGz+/y2Q//+oz///iMv7/yOi+f8RmPr/L6T6/y2f+f8qovr/Ka39/yu2/v8tt///LrT//y2z//8ssv//KLD//yKu//8drP//Gqz//xCr//8Apf//Wcb//9Tw/7z9/P87/fv/Afz7/wD8+/8A/Pv/APz7/wD//v8A7PH/ADN3/wAASP8AAFX/AABV/wCay//PKJP//wB+/v8Cj/z/Aov8/wB6/P8Xc/z/irT94ezy/3H///8N////AP///wD///8m5PH+gI3K/NM5rfz/Eqr//xut//8ir///Ia7//x6u//8Xqf//K7D//5HV//91sP//Oon//3q2//+h1vz/Lqb5/wmU+f8mnfn/L6D5/y6m+v8xsv3/MLn//yy2//8kr///Hav//xer//8Tq///Eq7//xqz//8nuv//N8T//0TI//9CwP//gNL//9vz/6H///8W////AP///wD///8A////AP///wD///8A7/T/ACRt/wAAQv8AAFb/AABV/wDM5v+aSab/8AOA/v8Bivz/AID8/wZv/P9so/3v4uv+g////xv///8A////AP///wD4/P8A////Dvf7/1664/62h9L/0YvV/9CT2P/Mk9f/zJLX/8yL1f/Nj9b/zcHp/8e63P/Kqs7/5pPJ/f8+qvr/EZf5/yad+f80ovn/K6X6/yiv/f8jtP//HbD//xar//8Urf//GbL//yS5//8yv///QMT//0rF//9Xw///aMT//2++//9hp///mr//9evv/3////8A+f3/AP3+/wD///8A////AP///wD///8A9Pf/AHGh/wAcX/8AAFH/AABV/wD2+/9YiMP/1BiL//8Adf3/AXP7/0WR/PrP4v6c////Jf///wD///8A////AP///wD4/P8A+/3/AP///wX///8l////R////0P///8+////P////z////9A////P////zX///9A3O/+oGS4+v8Hjfn/HZr5/y2j+v8qqfz/JrP+/xyy//8SrP//D6n//xmv//8yu///UMj//27R//+J0///lsz//4a8//9yqP//aJb//0yC//8zbf//j6n/5PLx/3L4/v8W7vr/D/z+/wL///8A////AP///wD///8A////AP///wBelP8AAEj/AABV/wD///8qveL/rzqS/f4AXPv/KoP8/7nV/sb+/v85////AP///wD///8A////AP///wD4/P8A+v3/AP///wD///8A////Av///wL///8B////Af///wH///8B////Af///wD///8J0+z+fk+u+/4Aifj/EJn5/xmq/f8ctv//Krz//za9//9Fv///WsD//3LE//+Hxv//lcH//5a3//+JqP//g5r//3GT//9ek///WpH//16U/v+Nsv7/tdn/8rzo/8bB6P+d4PP/ff3//zX///8E////AP///wD///8A////AP///wBelf8AAEX/AABV/wD///8M4/b/e1Sa/ukaa/z/irb92vf6/1T///8E////AP///wD///8A////AP///wD4/P8A+v3/AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8C1+z/dly0/PkKlfn/M7b8/1TJ//9dxf//bMD//4HA//+WwP//pL///6S7//+Usv//iqn//4mn/v99qP7/gq7+/4i0/v9jqP3/Q5n9/3yw/f/J5///gNf//imv//s0sP/2h8r/6+bt/6b//v8o////AP///wD///8A////AP///wBZkP8AAET/AABV/wD6/P4B9fz+S57G/tqGtf7u3+r+dv///wr///8A////AP///wD///8A////AP///wD4/P8A+v3/AP///wD///8A////AP///wD///8A////AP/+/wD9/v8A/f7/APz//wD///8A7/f/W6fV/ultu/z/ks3//67T//+uyv//rMP//6vB//+mvv//oLz+/4+1/f9zqv3/XJ/9/02b/f87m/3/N6L9/zyY+/8uhfv/U5n8/6bR/v+A1f//ILD//wCb//8ksv//hMT//5Wn//TM1P+A+v7/Gv///wD///8A////AP///wC+1P8AU4f/AABQ/wD6/P4A/P3+JOv1/pPq9f6W////Hv///wD///8A////AP///wD///8A////AP///wD4/P8A+v3/AP///wD///8A////AP///wD+/v8A/f7/AP39/wD8/f8A/P3/A/7//xX///8p////edrn/+mwzP//qcP//5++/v+QuP7/hLT+/3Su/f9Ypv3/RZ/8/zuW+/8wkPv/I4z8/xOJ/P8CiPv/AID7/wBt/P84hP3/nMP+/4jV//8jsf//AKD//wyp//9mz///xNz+/3KK//96mP/c2+b/Xf///wP///8A////AP///wD///8Al7r/AABM/wD///8A////Cv///y3///8q////A////wD///8A////AP///wD///8A////AP///wD4/P8A+v3/AP///wD///8A////AP///wD9/v8A/f3/AP39/wD9/f8A/f3/Fev2/2vJ5f6ip9H+0Iu9/flqqv7/UZ/9/zya/f8sl/3/JpP9/x+O/P8Khvz/AH38/wB4+/8Aefv/AHz8/wCC/P8AhPv/AHn8/zeP/v+ayf//m+D//y63//8Vqv//D6n//zC5//+Czv7/qsT8/4Ok/v9ghv//qbv/r/T3/y3///8A////AP///wD///8Aha3/AABF/wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD4/P8A+v3/AP///wD///8A////AP///wD///8A////AP///wD///8A////JcHc/rtGmP3+BXj8/wuD/P8Jgvz/BID8/wF//P8Af/z/AID8/wCB/P8Ag/z/AIX8/wCI/P8Cifz/Aor8/wCI+/8Afv3/Kon//5rF//+i3f//Lrj//wqn//8jr///HbH//2LP//+Mxf7/P4T7/1ud/P96oP7/h57/7r7O/4L+//8H////AP///wD///8Ambv/ABVc/wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD4/P8A+v3/AP///wD///8A////AP///wD///8A////AP///wD///8A////E8fe/qE9i/z9AGX7/wB+/P8AhPz/AIb8/wCG/P8Ah/z/AIf8/wGI/P8Cifz/A4n8/wOJ/P8Divz/AIr8/wCE/f8mif//mb///5/Z//83u///Cqf//ySv//8grv//M7v//4vW//+Dtv3/BXD7/xOC+/98tPz/g5/+/42m/87k7P9O/v//A////wD8/v8A7/X/AJ29/wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD4/P8A+v3/AP///wD///8A////AP///wD///8A////AP///wD///8A////BO/2/3Bsq/3hBHT8/wB//P8Cifz/Aor8/wKK/P8Divz/A4r8/wOK/P8Divz/BIf7/wSJ+/8BjP3/AIT9/xqH//+Lu///qNn//0nA//8Jpv//J7D//zC0//8Qqf//UMT//5rO/v9jn/z/AHb7/wB6/P9Cnvz/fKn+/4Wg//movv+0+fz/LP///wD8/v8A////AMLY/wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD8/v8A/f7/AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///0aVx/7HGIP8/wB6/P8Cifz/A4r8/wOJ/P8Difz/A4n8/wOI/P8Dhvz/BIj8/wKP/P8Ahf7/HIj//4e4//+r3f//TsP//w6o//8hrv//NLX//yOv//8Pq///dM3//42+/f8sifz/AIL8/wCE/P8Lffv/WaH8/4Sr/v9/n//0xdb/gujw/wz6/P8A////ALLM/wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///yKx1f6rNY78/wB1/P8AiPz/A4r8/wOJ/P8Difz/A4f7/wOG/P8Divz/ApP+/wCK//8Whv//eq///7zg//9ZyP//Dan//xir//81t///KLH//xKp//8qt///jM///3Cq/f8Ge/z/AIn8/wGM/P8Aevv/IYj7/2Wj/P+Gpv7/jaz/19Lg/0T9/v8E////ANLh/wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///wnR5P6FVJ/8+AB2+/8Ah/z/A4r8/wOI/P8Dh/v/A4b7/wKL/f8BlP3/AJH//xGG//9tq///s9n//2bK//8Tqf//GKr//y20//8vtP//Ia7//w+q//9byv//j8X+/0mR/P8Ad/z/AIn8/wKM/P8Bivz/AHr7/zKO+/+Er/3/iKb//L3N/6P1+P8n////AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD+//8A/v//AP7//wD+//8A/v//AP7//wD+//8A/v//AP7//wD+//8A/v//AP7//wDw9f9he7j93QF+/P8AhPz/Aoj8/wOG/P8Dh/z/Ao79/wCX//8Akf//BoD//2in//+x2P//bs3//xGo//8drP//LrP//y2z//8psf//GKz//x6z//+Q2///f7b9/x9//P8AfPz/Aoj8/wOJ/P8Djfz/AIT8/wyD/P9Mmvz/ja7+/5Or//HR3P9w/P3/CP///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A/v//APz9/wD7/f8A+/3/APv9/wD7/f8A+/3/APv9/wD7/f8A+/3/APv9/wD7/f8A+/3/APv9/wD+/v9CqND+vhyH/P8Affv/Aob7/wOJ/P8Bj/7/AJj//wCS//8DgP//WJ3//6zT//950f//F63//xmr//8ss///LbT//yyz//8grv//E6z//0K///+n2f//Xan//wOA/v8BiP3/BIb8/wOG+/8Dh/z/Aoz8/wCB/P8Yg/z/aaT9/4uo//+xwv/E5Oz/Rf///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////AP3+/wD9/v8A/f7/AP3+/wD9/v8A/f7/AP3+/wD9/v8A/f7/AP3+/wD9/v8A/f7/AP3+/wD///8jx93+nkKQ+/8Bdfr/AYv8/wGV/v8Amf//AJL//wWC//9Smf//sNP//3zT//8arv//Ean//yy0//8ttP//KbL//y6z//8Yq///Gq///3TO//+Vxv//OJf//wCI//8Alv7/AZD+/wKL+/8Dhfz/BIj7/wGG+/8Bfvv/IIX8/3Ol/v++zf/p7vH/av///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8J4Oz+dWmk/PkAbvz/AIz+/wCh//8Ak///CYP//1GZ//+tz///gdP//yCy//8Mpv//K7P//y2z//8qsv//KbL//yuy//8arf//OLv//5jX//9hqv//EYf//wCP//8Amv//AJf//wGT/v8Cjv3/A4n8/wSJ+/8Agvv/AHb7/zKM/P+tz//r/Pz/cf///wH///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A9fr/QKbN/soehP//AID//wCO//8Egv//SJb//7DR//+S2v//HLH//wqm//8ts///LrT//yqy//8qsv//LrT//yCu//8is///Zs3//6HT//81lv//AIX//wCU//8Alf//AJX//wCW//8Alv//AZL+/wOP/P8Cjvz/AIH8/wBp+/9tpf305PD/g////wj///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////Eev1/2yGwP/jG4f//wBx//8siP//kcL//57e//8uuf//Ear//yqx//8ytv//LLP//yuz//8ss///M7f//xWr//8qtv//gtH//4O7//8ei///AIz//wCa//8Alf//AJT//wCV//8Alv//AJf//wCW//8Ak/7/AIX9/wNm+/9flPz71eT+i////wz///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///w7s9v9jhL7/3D+R//x9tf//j9P//yax//8LqP//IrD//yyz//8osv//KLH//yex//8osv//KLH//w6q//86u///gsP//0KU//8Eg///AI7//wCW//8Ak///AJP//wCV//8Alf//AJX//wCT//8Di///CYf//ziX/v+mzf7j9/n+Zv///wL///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8P6fT/Z9fo/57b7P/FhND/6wCe//8Anv//Caf//wqn//8Ipv//Cab//wqn//8LqP//BZ///wyj//9nxf//qs///0ub//8Ji///AIf//wCD//8Agv//AIf//wCO//8AjP//AIX//w2R//9Irv//erz//5K+///Q4f/M//7/Tf///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////Dv///yb///88x+n/iW7I/+09tv//O7n//0S8//tGvP/5Sb3/+E6///dQwP/2SLn/+GHA//q04P/M6fH/jsPe/5aY0P+8c7r/31Km//k2m///GI///wCA//8Aff//JJL//2Wz//+Mu///eJ7//1yH//+zyf+2+f7/O/D3/wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD+//8A+/3/AP3+/wD///8A////IeT1/3e65v+guub/lsHp/4nD6f+Gxur/gsnr/37K7P97xur/fNPu/33w+f9S////F////x75/v9BxOD/YbDW/4Gz3P+klcz/wWez/95otv/3lsr//5O3//9MdP//EUX//xxb//+rx/+h+///J/H4/wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD+//8A+/3/AP3+/wD///8A////AP///wL///8S////EP///wn///8G////A////wD///8A////AP///wD///8A////AP///wDp9v8AsNf/AMjh/wD///8b////PuPy/2nv+/+S8/X/uKm//9FJev/jNGX/+WiV///U5P+M////Ev///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD+//8A+/3/AP3+/wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A////AP///wDp9v8AsNf/AMfh/wD///8A////AuDw/wfx9/8S+Pf/Kurx/03a6/97vdj/s8Ta/9Ht8/9m////BP///wD4Px/4I///8PgeD/AB///w+A4H4AD///D4AgfAAH//8PgAA4AAH//w+AABgAAP//DwAAAAAAf/8PAAAAAAA//w8AAAAAAB//DwAAAAAAB/8PAAAAAAAH/w8AAAAAAAf/DgAAAAAAB/8OAAAAAAAH/w4AAAAAAAf/DgAAAAAAB/8OAAAAAAAH/wwAAAAAAAf/DAAAAAAAB/8MAAAAAAAD/wwAAAAAAAP/DAAAAAAAA/8MAAAAAAAD/wgAAAAAAAP/CAAAAAAAA/8AAAAAAAAD/wAAAAAAAAP/AAAAAAAAA/8AAAAAAAAD/wAAAAAAAAP/AAAAAAAAA/8AAwAAAAAH/wAHgAAAAA//AA/AAAAAAf8AH/AQAAAA/wAf//AAAAD/AD//+AAAAH8If//AAAAAPwh//8AAAAA/D///wAAAAB8P///AAAAADw///8AAAAAPD///4AAAAAcP///gAAAAAw///+AAAAADD///8AAAAAEP///wAAAAAQ////AAAAABD///8AAAAAAP///4AAAAAA////gAAAAAD////AAAAAAP///+AAAAAQ////8AAAABD////+AAAAEP////8D/wAQ////////gBA=";
+const state = {
+  step: 1,
+  scen: "ready",
+  login: "s.rykov",
+  pass: "••••••••",
+  showPass: false,
+  loginOk: false,
+  notify: { vpn: true, auth: true, tickets: true, update: true, slow: false },
+  tone: "ny",
+  taskbarAnim: true,
+  done: false,
+};
+
+function h(tag, attrs = {}, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "class") n.className = v;
+    else if (k === "text") n.textContent = v;
+    else if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
+    else if (v != null && v !== false) n.setAttribute(k, v === true ? "" : v);
+  }
+  for (const k of kids) if (k != null && k !== false) n.append(typeof k === "string" ? document.createTextNode(k) : k);
+  return n;
+}
+
+function headerNode(isDone) {
+  return h("div", { class: "hd" },
+    h("img", { class: "logo", src: LOGO, alt: "Domini Games" }),
+    h("b", { text: "Domini VPN" }),
+    h("span", { text: "v0.12.0" }),
+    !isDone ? h("span", { class: "badge-setup", text: "настройка" }) : null,
+    h("span", { class: "sp" }),
+    isDone ? h("span", { text: "10:28" }) : null,
+    h("button", { class: "ib", type: "button", title: "Сменить тему", onclick: toggleTheme },
+      h("span", { text: document.documentElement.getAttribute("data-theme") === "light" ? "☀" : "☾" })
+    ),
+  );
+}
+
+function bgBarNode(scen, officeStarted) {
+  const vpnOk = scen !== "novpn";
+  return h("div", { class: "bgbar" },
+    h("span", { class: "bgi" }, h("span", { class: "dot d-good" }), "Интернет ", h("b", { text: "48 Мбит/с" })),
+    h("span", { class: "bgi" }, h("span", { class: `dot ${vpnOk ? "d-good" : "d-warn"}` }), "VPN ", h("b", { text: vpnOk ? "Happ · Lisbon" : "выключен" })),
+    h("span", { class: "bgi" }, h("span", { class: "dot d-good" }), "Мир ", h("b", { text: "3/3" })),
+    officeStarted ? h("span", { class: "bgi" }, h("span", { class: "spin" }), "Офис проверяется…") : h("span", { class: "bgi" }, h("span", { class: "dot d-idle" }), "Офис — после входа"),
+  );
+}
+
+function footerNode(step, isDone) {
+  return h("div", { class: "ft" },
+    h("span", { class: "lock", text: isDone ? "● s.rykov" : `Шаг ${step} из 3` }),
+    h("span", { class: "sp" }),
+    !isDone ? h("span", { text: "Мастер настройки · завершите, чтобы открыть мониторинг" }) : h("span", { text: "↻  ⏸  ?  🕘  ⚙" }),
+  );
+}
+
+function stepsBar(cur) {
+  const names = ["1. Вход AD", "2. Уведомления", "3. Стиль"];
+  return h("div", { class: "wz-steps" }, ...names.map((t, i) => {
+    const idx = i + 1;
+    const cls = idx < cur ? "done" : idx === cur ? "cur" : "";
+    return h("div", { class: `wz-step ${cls}` }, h("i", { text: idx < cur ? "✓" : String(idx) }), h("span", { text: t.slice(3) }));
+  }));
+}
+
+function renderFlyout(host, cfg, interactive) {
+  host.replaceChildren();
+  if (cfg.done) {
+    host.append(
+      headerNode(true),
+      h("div", { class: "wz-body" },
+        h("div", { class: "wz-note good" },
+          h("b", { text: "Готово! Мастер завершён" }),
+          h("span", { text: "Иконка в трее переключилась с логотипа Domini на светофор оценки VPN (93). Фоновая проверка интернета, VPN, мира и офиса уже готова." })
+        ),
+        h("div", { class: "wz-actions" },
+          h("span", { style: "font-size:12px;color:var(--muted)", text: `Стиль: ${cfg.tone === "ny" ? "Новогодний" : cfg.tone === "fun" ? "С юмором" : "Обычный"}` }),
+          interactive ? h("button", { class: "btn ghost", type: "button", text: "Пройти мастер заново", onclick: () => { state.done = false; state.step = 1; renderAll(); } }) : null,
+        )
+      ),
+      footerNode(3, true),
+    );
+    return;
+  }
+
+  host.append(headerNode(false));
+  const body = h("div", { class: "wz-body" }, stepsBar(cfg.step));
+
+  if (cfg.step === 1) {
+    const sc = cfg.scen;
+    const isOk = sc === "ok" || cfg.loginOk;
+    body.append(
+      h("div", { class: "wz-head" },
+        h("h2", { text: "Войдите с учётной записью AD" }),
+        h("p", { text: "Нужно один раз, чтобы проверять Jira, Confluence и SVN. Пароль хранится только в Диспетчере учётных данных Windows." }),
+      ),
+      h("div", { class: "wz-form" },
+        h("label", { class: "wz-f" }, "Логин AD",
+          h("input", { type: "text", value: cfg.login, placeholder: "i.ivanov", oninput: interactive ? (e) => { state.login = e.target.value; } : null })
+        ),
+        h("label", { class: "wz-f" }, "Пароль AD",
+          h("div", { class: "wz-inp-wrap" },
+            h("input", { type: cfg.showPass ? "text" : "password", value: cfg.pass, placeholder: "••••••••", oninput: interactive ? (e) => { state.pass = e.target.value; } : null }),
+            h("button", { class: "wz-eye", type: "button", text: cfg.showPass ? "Скрыть" : "Показать", onclick: interactive ? () => { state.showPass = !state.showPass; renderAll(); } : null })
+          )
+        ),
+      ),
+    );
+    if (sc === "novpn") {
+      body.append(h("div", { class: "wz-note warn" },
+        h("b", { text: "VPN сейчас выключен" }),
+        h("span", { text: "Включите Happ или OpenVPN Connect, чтобы проверить вход в Jira, Confluence и SVN, затем нажмите «Проверить вход»." })
+      ));
+    } else if (sc === "badpw") {
+      body.append(h("div", { class: "wz-note bad" },
+        h("b", { text: "Логин или пароль AD не подошли" }),
+        h("div", { class: "wz-checks" },
+          h("span", { class: "wz-chip" }, h("span", { class: "dot d-bad" }), "Confluence: не принят"),
+          h("span", { class: "wz-chip" }, h("span", { class: "dot d-bad" }), "Jira: не принят"),
+          h("span", { class: "wz-chip" }, h("span", { class: "dot d-bad" }), "SVN: не принят"),
+        ),
+        h("span", { text: "Проверьте раскладку и пароль от компьютера / почты, затем попробуйте снова." })
+      ));
+    } else if (isOk) {
+      body.append(h("div", { class: "wz-note good" },
+        h("b", { text: "Вход принят — проверяю офис в фоне" }),
+        h("div", { class: "wz-checks" },
+          h("span", { class: "wz-chip" }, h("span", { class: "dot d-good" }), "Confluence ✓"),
+          h("span", { class: "wz-chip" }, h("span", { class: "dot d-good" }), "Jira ✓"),
+          h("span", { class: "wz-chip" }, h("span", { class: "dot d-good" }), "SVN ✓"),
+        ),
+      ));
+    }
+    const primaryBtn = isOk
+      ? h("button", { class: "btn", type: "button", text: "Далее →", onclick: interactive ? () => { state.step = 2; renderAll(); } : null })
+      : h("button", { class: "btn", type: "button", text: sc === "novpn" ? "Проверить вход снова" : "Войти и проверить", onclick: interactive ? () => { state.scen = "ok"; state.loginOk = true; renderAll(); } : null });
+    body.append(h("div", { class: "wz-actions" },
+      h("span", { style: "font-size:11.5px;color:var(--muted)", text: isOk ? "Можно переходить к шагу 2" : "" }),
+      primaryBtn
+    ));
+  } else if (cfg.step === 2) {
+    const items = [
+      ["vpn", "VPN упал и вернулся", "Сообщить, если пропала связь с офисом или миром (после 2 проверок)"],
+      ["auth", "Пароль AD не подошёл", "Напомнить обновить пароль после его смены"],
+      ["tickets", "Заявка в Jira сменила статус", "Когда поддержка ответила или решила ваш запрос"],
+      ["update", "Обновлено до новой версии", "Один раз после тихого автообновления"],
+      ["slow", "VPN медленнее обычного", "По желанию — может приходить чаще в нестабильных сетях"],
+    ];
+    body.append(
+      h("div", { class: "wz-head" },
+        h("h2", { text: "Какие уведомления показывать?" }),
+        h("p", { text: "Не чаще 4 в час; во время паузы — тишина. Всегда можно поменять в Настройках." }),
+      ),
+      h("div", { class: "wz-list" }, ...items.map(([k, title, sub]) => {
+        const cb = h("input", { type: "checkbox", checked: !!cfg.notify[k], onchange: interactive ? (e) => { state.notify[k] = e.target.checked; } : null });
+        return h("label", { class: "wz-opt" }, h("div", {}, h("b", { text: title }), h("small", { text: sub })), cb);
+      })),
+      h("div", { class: "wz-actions" },
+        h("button", { class: "btn ghost", type: "button", text: "← Назад", onclick: interactive ? () => { state.step = 1; renderAll(); } : null }),
+        h("button", { class: "btn", type: "button", text: "Далее →", onclick: interactive ? () => { state.step = 3; renderAll(); } : null }),
+      )
+    );
+  } else if (cfg.step === 3) {
+    const tones = [
+      ["ny", "Новогодний", "«Олени долетели до офиса без пробок» + мини-анимации Деда Мороза", true],
+      ["fun", "С юмором", "«Туннель бодрый — хоть 10 гигов из SVN тащи»", false],
+      ["strict", "Обычный (деловой)", "«Можно работать · SVN 13,5 Мбит/с · VPN 198 мс»", false],
+    ];
+    body.append(
+      h("div", { class: "wz-head" },
+        h("h2", { text: "В каком стиле общаться?" }),
+        h("p", { text: "Влияет только на фразы в трее и окне. В отчётах и заявках Jira — всегда деловой текст." }),
+      ),
+      h("div", { class: "wz-tones" }, ...tones.map(([k, name, ex, rec]) =>
+        h("button", { class: "wz-tone", type: "button", "aria-pressed": String(cfg.tone === k), onclick: interactive ? () => { state.tone = k; renderAll(); } : null },
+          h("div", { class: "th" }, h("span", { text: name }), rec ? h("span", { class: "tag", text: "по умолчанию" }) : null),
+          h("div", { class: "ex", text: ex }),
+        )
+      )),
+      cfg.tone === "ny" ? h("label", { class: "wz-opt" },
+        h("div", {}, h("b", { text: "Анимация над часами при смене статуса" }), h("small", { text: "Дед Мороз проедет у трея при обрыве или восстановлении VPN" })),
+        h("input", { type: "checkbox", checked: cfg.taskbarAnim, onchange: interactive ? (e) => { state.taskbarAnim = e.target.checked; } : null })
+      ) : null,
+      h("div", { class: "wz-actions" },
+        h("button", { class: "btn ghost", type: "button", text: "← Назад", onclick: interactive ? () => { state.step = 2; renderAll(); } : null }),
+        h("button", { class: "btn", type: "button", text: "Готово — начать работу", onclick: interactive ? () => { state.done = true; renderAll(); } : null }),
+      )
+    );
+  }
+
+  host.append(body, bgBarNode(cfg.scen, cfg.loginOk || cfg.step > 1), footerNode(cfg.step, false));
+}
+
+function renderTaskbar() {
+  const tb = document.getElementById("interactiveTb");
+  tb.replaceChildren(
+    h("span", { style: "margin-right:auto;opacity:.8;font-size:11.5px", text: state.done ? "Трей после мастера: светофор" : "Трей в режиме мастера: лого Domini" }),
+    h("span", { style: "opacity:.7", text: "РУС" }),
+    state.done
+      ? h("div", { class: "tb-ico score", title: "Оценка VPN 93" }, "93")
+      : h("div", { class: "tb-ico", title: "Domini VPN Monitor — завершите настройку" }, h("img", { src: LOGO, alt: "Domini" })),
+    h("span", { style: "opacity:.8", text: "🔊" }),
+    h("div", { class: "tb-clock" }, h("div", { text: "10:28" }), h("div", { text: "01.12.2026" })),
+  );
+}
+
+function toggleTheme() {
+  const cur = document.documentElement.getAttribute("data-theme") || "dark";
+  setTheme(cur === "dark" ? "light" : "dark");
+}
+function setTheme(t) {
+  document.documentElement.setAttribute("data-theme", t);
+  document.querySelectorAll("#themeSeg button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.theme === t)));
+  renderAll();
+}
+
+function renderAll() {
+  renderFlyout(document.getElementById("interactiveFly"), state, true);
+  renderTaskbar();
+  renderFlyout(document.getElementById("staticStep2"), { ...state, step: 2, done: false, loginOk: true }, false);
+  renderFlyout(document.getElementById("staticStep3"), { ...state, step: 3, done: false, loginOk: true }, false);
+}
+
+document.querySelectorAll("#themeSeg button").forEach((b) => b.addEventListener("click", () => setTheme(b.dataset.theme)));
+document.querySelectorAll("#scenSeg button").forEach((b) => b.addEventListener("click", () => {
+  state.scen = b.dataset.scen;
+  state.step = 1;
+  state.done = false;
+  state.loginOk = b.dataset.scen === "ok";
+  document.querySelectorAll("#scenSeg button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+  renderAll();
+}));
+document.getElementById("resetWz").addEventListener("click", () => {
+  state.step = 1; state.done = false; state.scen = "ready"; state.loginOk = false;
+  document.querySelectorAll("#scenSeg button").forEach((x) => x.setAttribute("aria-pressed", String(x.dataset.scen === "ready")));
+  renderAll();
+});
+
+setTheme("dark");
+</script>
+</body>
+</html>
