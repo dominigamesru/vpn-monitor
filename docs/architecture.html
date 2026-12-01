@@ -128,7 +128,6 @@ a:hover { text-decoration: underline; }
     <div class="arch-actions">
       <a class="arch-btn" id="backAdmin" href="/#admin" hidden>← Раздел #admin</a>
       <a class="arch-btn primary" id="linkHeur" href="/admin/heuristics" hidden>Эвристики и советы</a>
-      <button class="arch-btn" id="themeBtn" type="button">Тема: авто</button>
     </div>
   </div>
 
@@ -377,18 +376,21 @@ a:hover { text-decoration: underline; }
 </main>
 <script>
 "use strict";
-const THEMES = [["", "авто"], ["light", "светлая"], ["dark", "тёмная"]];
-let ti = 0;
-function applyTheme() {
-  const v = THEMES[ti][0];
-  if (v) document.documentElement.setAttribute("data-theme", v);
+function applyAppTheme(prefs) {
+  const t = (prefs && (prefs.window_theme ?? prefs.theme)) || "";
+  if (t) document.documentElement.setAttribute("data-theme", t);
   else document.documentElement.removeAttribute("data-theme");
-  document.getElementById("themeBtn").textContent = "Тема: " + THEMES[ti][1];
 }
-document.getElementById("themeBtn").addEventListener("click", () => { ti = (ti + 1) % THEMES.length; applyTheme(); });
+try {
+  const cached = JSON.parse(localStorage.getItem("vpnmon.state") || "null");
+  if (cached && cached.prefs) applyAppTheme(cached.prefs);
+} catch {}
 if (location.protocol.startsWith("http")) {
   document.getElementById("backAdmin").hidden = false;
   document.getElementById("linkHeur").hidden = false;
+  fetch("/api/state").then((r) => (r.ok ? r.json() : null)).then((s) => {
+    if (s && s.prefs) applyAppTheme(s.prefs);
+  }).catch(() => {});
 }
 
 const SCENARIOS = [

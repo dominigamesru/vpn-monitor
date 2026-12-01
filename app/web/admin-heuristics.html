@@ -89,7 +89,6 @@ table.h-tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
     <div class="h-acts">
       <a class="h-btn" href="/#admin">← Раздел #admin</a>
       <a class="h-btn primary" href="/admin/architecture">Архитектура опросов</a>
-      <button class="h-btn" id="themeBtn" type="button">Тема: авто</button>
     </div>
   </div>
 
@@ -211,7 +210,7 @@ table.h-tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
           <tr><td><code>captive</code></td><td><code>msftconnecttest.com</code> вернул редирект или чужой текст</td><td>«Откройте браузер и войдите на странице Wi‑Fi — до этого VPN не подключится»</td></tr>
           <tr><td><code>fake_ip_broken</code></td><td>Все офисные цели упали и DNS отдаёт <code>fake-ip</code> (<code>198.18.x.x</code> / <code>1.2.3.4</code>)</td><td>«&lt;VPN&gt; перехватывает запросы (fake-ip), но не пропускает трафик — проверьте или перезапустите»</td></tr>
           <tr><td><code>auth_failed</code></td><td>Любой офисный сервис вернул <code>401</code></td><td>«&lt;Сервис&gt; не принимает вход — возможно, сменился пароль AD. Войдите заново»</td></tr>
-          <tr><td><code>vpn_speed</code> / <code>vpn_lat</code></td><td><code>route.cause == "vpn"</code> при <code>speed</code> или <code>lat</code></td><td>«Не помогло переподключение — выберите другой сервер VPN или создайте запрос в поддержку»</td></tr>
+          <tr><td><code>vpn_speed</code> / <code>vpn_lat</code></td><td><code>route.cause == "vpn"</code> при <code>speed</code> или <code>lat</code> и <code>degraded_for_min &ge; 30</code></td><td>«Просадка держится уже N мин — попробуйте переподключить VPN или выбрать другой сервер.»</td></tr>
           <tr><td><code>inet</code></td><td><code>route.cause == "inet"</code> (с учётом типа сети!)</td><td>Wi‑Fi: «подойдите к роутеру / 5 ГГц»; Кабель: «проверьте кабель/провайдера»; Телефон: «слабый мобильный сигнал»</td></tr>
           <tr><td><code>world_closed</code></td><td>Видимая нейросеть вернула геоблок (<code>403</code>/<code>451</code>) мимо VPN</td><td>«&lt;Нейросеть&gt; закрыта напрямую — включите VPN для мира (например, Happ)»</td></tr>
           <tr><td>Анти-спам <code>notify.rs</code></td><td>Смена состояния держится <b>2 проверки подряд</b>; первое знакомство тихо; один тип не чаще раза в 30 мин; всего ≤ 4 в час; тишина на паузе, без интернета и 2 мин после сна</td><td>Всплывающие уведомления Windows (включаются/выключаются по категориям)</td></tr>
@@ -234,16 +233,15 @@ table.h-tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
 </main>
 <script>
 "use strict";
-const THEMES = [["", "авто"], ["light", "светлая"], ["dark", "тёмная"]];
-let ti = 0;
-function applyTheme() {
-  const v = THEMES[ti][0];
-  if (v) document.documentElement.setAttribute("data-theme", v);
+function applyAppTheme(prefs) {
+  const t = (prefs && (prefs.window_theme ?? prefs.theme)) || "";
+  if (t) document.documentElement.setAttribute("data-theme", t);
   else document.documentElement.removeAttribute("data-theme");
-  document.getElementById("themeBtn").textContent = "Тема: " + THEMES[ti][1];
 }
-document.getElementById("themeBtn").addEventListener("click", () => { ti = (ti + 1) % THEMES.length; applyTheme(); });
-applyTheme();
+try {
+  const cached = JSON.parse(localStorage.getItem("vpnmon.state") || "null");
+  if (cached && cached.prefs) applyAppTheme(cached.prefs);
+} catch {}
 
 let TH = {
   inet_good_mbps: 8, inet_bad_mbps: 2, inet_lat_warn_ms: 1000, inet_lat_bad_ms: 3000,
@@ -371,7 +369,7 @@ function updateSim() {
     else if (net === "phone") adv.push("Причина — мобильный интернет: сигнал слабый, попробуйте перейти на Wi‑Fi.");
     else adv.push("Причина — интернет: подойдите ближе к роутеру или переключитесь на 5 ГГц.");
   } else if (cause === "VPN" && vpnUp) {
-    adv.push("Переподключите VPN; если не помогло — выберите другой сервер или создайте запрос в поддержку.");
+    adv.push("Если просадка держится от 30 мин: попробуйте переподключить VPN или выбрать другой сервер.");
   } else if (!vpnUp) {
     adv.push("Включите VPN — Confluence, Jira и SVN без него недоступны.");
   }
@@ -395,6 +393,7 @@ updateSim();
 
 fetch("/api/state").then((r) => r.ok ? r.json() : null).then((s) => {
   if (!s) return;
+  if (s.prefs) applyAppTheme(s.prefs);
   if (s.thresholds) { TH = { ...TH, ...s.thresholds }; renderThresholds(); updateSim(); }
   if (s.world_catalog) renderAiTable(s.world_catalog);
 }).catch(() => {});
