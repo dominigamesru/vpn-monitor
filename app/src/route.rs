@@ -69,8 +69,11 @@ pub struct Input<'a> {
     pub vpn_up: bool,
     /// Сервисы офиса: имя, состояние, меряет ли скорость (SVN).
     pub office: &'a [(String, Svc, bool)],
-    /// Другие офисные цели (например, GitLab) качают быстро при хорошей задержке VPN → тормозит именно сервер SVN, не VPN.
+    /// Другие офисные цели (например, GitLab через VPN или Confluence) качают быстро при хорошей задержке VPN → тормозит именно сервер SVN, не VPN.
     pub svn_server_suspect: bool,
+    /// Скорости доп. сервисов офиса (например, GitLab): (имя, Мбит/с, via_vpn).
+    /// Красят только чип самого сервиса; прямой сервис (`via_vpn == Some(false)`) на оценку VPN и офиса не влияет.
+    pub extra_speeds: &'a [(String, f64, Option<bool>)],
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -174,6 +177,7 @@ pub fn evaluate(i: &Input, th: &Thresholds) -> Route {
         .office
         .iter()
         .map(|(name, s, speed)| {
+            let extra = i.extra_speeds.iter().find(|(n, _, _)| n == name);
             let (st, what) = match s {
                 Svc::AuthFailed => (St::Warn, "вход AD не принят".to_string()),
                 Svc::Down if !i.vpn_up => (St::Bad, "недоступен без VPN".into()),
@@ -185,7 +189,26 @@ pub fn evaluate(i: &Input, th: &Thresholds) -> Route {
                         fmt1(svn.value.unwrap_or_default())
                     ),
                 ),
-                Svc::Up => (St::Good, "отвечает".into()),
+                Svc::Up => {
+                    if let Some((_, mbps, via_vpn)) = extra {
+                        let est = by_min(Some(*mbps), th.svn_good_mbps, th.svn_bad_mbps);
+                        if est != St::Good {
+                            let suffix = if *via_vpn == Some(false) {
+                                " (напрямую)"
+                            } else {
+                                ""
+                            };
+                            (
+                                est,
+                                format!("качает {} Мбит/с — медленно{suffix}", fmt1(*mbps)),
+                            )
+                        } else {
+                            (St::Good, "отвечает".into())
+                        }
+                    } else {
+                        (St::Good, "отвечает".into())
+                    }
+                }
             };
             Service {
                 name: name.clone(),
@@ -321,7 +344,7 @@ pub fn headline(r: &Route, client: &str) -> String {
                 let bad: Vec<&str> = r
                     .services
                     .iter()
-                    .filter(|s| s.st != St::Good)
+                    .filter(|s| s.st != St::Good && !s.what.starts_with("качает "))
                     .map(|s| s.name.as_str())
                     .collect();
                 format!("{} не отвечает — остальное работает", bad.join(", "))
@@ -408,6 +431,7 @@ mod tests {
                 vpn_up: true,
                 office: &o,
                 svn_server_suspect: false,
+                extra_speeds: &[],
             },
             &th(),
         );
@@ -432,6 +456,7 @@ mod tests {
                 vpn_up: true,
                 office: &o,
                 svn_server_suspect: true,
+                extra_speeds: &[],
             },
             &th(),
         );
@@ -451,6 +476,7 @@ mod tests {
                 vpn_up: true,
                 office: &o,
                 svn_server_suspect: false,
+                extra_speeds: &[],
             },
             &th(),
         );
@@ -472,6 +498,7 @@ mod tests {
                 vpn_up: true,
                 office: &o,
                 svn_server_suspect: false,
+                extra_speeds: &[],
             },
             &th(),
         );
@@ -496,6 +523,7 @@ mod tests {
                 vpn_up: false,
                 office: &o,
                 svn_server_suspect: false,
+                extra_speeds: &[],
             },
             &th(),
         );
@@ -516,6 +544,7 @@ mod tests {
                 vpn_up: true,
                 office: &o,
                 svn_server_suspect: false,
+                extra_speeds: &[],
             },
             &th(),
         );
@@ -535,12 +564,100 @@ mod tests {
                 vpn_up: true,
                 office: &o,
                 svn_server_suspect: false,
+                extra_speeds: &[],
             },
             &th(),
         );
         assert_eq!(r.cause, None);
         assert_eq!(r.color, St::Good);
         assert!(r.score.unwrap() >= 90);
+    }
+
+    #[test]
+    fn direct_slow_gitlab_colors_chip_without_blaming_vpn_or_office() {
+        // Лог заказчика 1 декабря: интернет 113 Мбит/с, VPN 125 мс, Confluence 11,9 Мбит/с (через VPN),
+        // SVN 4,5 Мбит/с (через VPN), GitLab 2,7 Мбит/с (напрямую без VPN).
+        let o = vec![
+            ("Confluence".to_string(), Svc::Up, false),
+            ("Jira".into(), Svc::Up, false),
+            ("SVN".into(), Svc::Up, true),
+            ("GitLab".into(), Svc::Up, false),
+        ];
+        let extra = vec![("GitLab".to_string(), 2.7, Some(false))];
+        let r = evaluate(
+            &Input {
+                inet_mbps: &[113.2],
+                inet_ms: &[46.0],
+                vpn_ms: &[125.0],
+                svn_mbps: &[4.5],
+                vpn_up: true,
+                office: &o,
+                svn_server_suspect: true,
+                extra_speeds: &extra,
+            },
+            &th(),
+        );
+        assert_eq!((r.cause, r.why), (Some("office"), Some("svn_slow")));
+        assert_eq!(r.st_vpn, St::Good);
+        assert_eq!(r.services[2].st, St::Warn);
+        assert_eq!(
+            r.services[3].st,
+            St::Warn,
+            "чип GitLab отражает его скорость 2,7 Мбит/с"
+        );
+        assert!(r.services[3].what.contains("2,7 Мбит/с"));
+        assert!(r.services[3].what.contains("напрямую"));
+
+        // Когда SVN быстрый, медленный прямой GitLab красит только свой чип — VPN и офис зелёные
+        let r_ok = evaluate(
+            &Input {
+                inet_mbps: &[113.2],
+                inet_ms: &[46.0],
+                vpn_ms: &[125.0],
+                svn_mbps: &[12.0],
+                vpn_up: true,
+                office: &o,
+                svn_server_suspect: false,
+                extra_speeds: &extra,
+            },
+            &th(),
+        );
+        assert_eq!(r_ok.cause, None);
+        assert_eq!(r_ok.color, St::Good);
+        assert_eq!(r_ok.st_vpn, St::Good);
+        assert_eq!(r_ok.st_office, St::Good);
+        assert_eq!(r_ok.services[3].st, St::Warn);
+    }
+
+    #[test]
+    fn vpn_gitlab_slow_does_not_masquerade_as_down_in_headline() {
+        let o = vec![
+            ("Confluence".to_string(), Svc::Up, false),
+            ("Jira".into(), Svc::Down, false),
+            ("SVN".into(), Svc::Up, true),
+            ("GitLab".into(), Svc::Up, false),
+        ];
+        let extra = vec![("GitLab".to_string(), 2.7, Some(true))];
+        let r = evaluate(
+            &Input {
+                inet_mbps: &[80.0],
+                inet_ms: &[30.0],
+                vpn_ms: &[110.0],
+                svn_mbps: &[12.0],
+                vpn_up: true,
+                office: &o,
+                svn_server_suspect: false,
+                extra_speeds: &extra,
+            },
+            &th(),
+        );
+        assert_eq!((r.cause, r.why), (Some("office"), Some("svc")));
+        assert_eq!(r.services[3].st, St::Warn);
+        assert!(!r.services[3].what.contains("напрямую"));
+        assert_eq!(
+            headline(&r, "OpenVPN"),
+            "Jira не отвечает — остальное работает"
+        );
     }
 
     #[test]
@@ -555,6 +672,7 @@ mod tests {
                 vpn_up: true,
                 office: &o,
                 svn_server_suspect: false,
+                extra_speeds: &[],
             },
             &th(),
         );

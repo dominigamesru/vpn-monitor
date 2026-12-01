@@ -88,6 +88,8 @@ pub struct Monitor {
     pub skip_auth_targets: bool,
     /// 0.13.0: выбранные пользователем нейросети для показа в трее и предупреждений «мира» (`None` — авто).
     pub world_visible: Option<Vec<String>>,
+    /// 0.15.1: последний контрольный замер скорости внутри VPN (Confluence/Jira) — сохраняется между лёгкими проверками.
+    last_corp_alt: Option<(Instant, &'static str, f64)>,
 }
 
 /// Сколько последних проверок сглаживает оценку.
@@ -144,6 +146,7 @@ impl Monitor {
             last_net_fp: String::new(),
             skip_auth_targets: false,
             world_visible: None,
+            last_corp_alt: None,
         }
     }
 
@@ -497,6 +500,7 @@ impl Monitor {
                 self.shares.clear();
                 self.r_vpn.clear();
                 self.r_svn.clear();
+                self.last_corp_alt = None;
             }
         }
         let mut office_speed: Option<f64> = None;
@@ -570,7 +574,7 @@ impl Monitor {
             &crate::vpn::processes(),
             &self.settings.targets,
         );
-        let targets: Vec<ProbeResult> = self
+        let mut targets: Vec<ProbeResult> = self
             .settings
             .targets
             .iter()
@@ -702,6 +706,46 @@ impl Monitor {
             None
         };
         // v0.6: маршрут; цвет и оценка иконки — из него (кроме «нет интернета», Wi‑Fi со входом, после сна)
+        // v0.15.1: контрольный замер Confluence/Jira внутри VPN сохраняется на самой цели (mbps), чтобы в UI было
+        // видно, почему VPN зелёный при просевшем SVN, и не слетал на следующих лёгких проверках.
+        let vpn_up = targets.iter().any(|r| {
+            matches!(r.role, Some(Role::Light) | Some(Role::Speed))
+                && r.reachable
+                && r.via_vpn != Some(false)
+        }) || light.iter().any(|r| r.reachable);
+        let gitlab_fast = targets.iter().any(|r| {
+            r.target_id == "gitlab"
+                && r.ok
+                && r.via_vpn == Some(true)
+                && r.mbps
+                    .is_some_and(|m| m >= self.settings.thresholds.svn_good_mbps)
+        });
+        let svn_median_low =
+            median(&self.r_svn).is_some_and(|m| m < self.settings.thresholds.svn_good_mbps);
+        let need_corp_alt = online
+            && !gitlab_fast
+            && vpn_up
+            && lite.is_none()
+            && (svn_dropped
+                || (manual
+                    && svn_median_low
+                    && self
+                        .last_corp_alt
+                        .is_none_or(|(at, _, _)| at.elapsed() >= Duration::from_secs(10 * 60))));
+        if need_corp_alt && let Some((tid, mbps)) = probe_corp_alt_speed(&self.settings, &secrets) {
+            self.last_corp_alt = Some((Instant::now(), tid, mbps));
+        }
+        let mut corp_alt_fast = false;
+        if vpn_up
+            && let Some((at, tid, mbps)) = self.last_corp_alt
+            && at.elapsed() < Duration::from_secs(3600)
+            && let Some(t) = targets
+                .iter_mut()
+                .find(|r| r.target_id == tid && r.ok && r.via_vpn != Some(false))
+        {
+            t.mbps = Some(mbps);
+            corp_alt_fast = mbps >= self.settings.thresholds.svn_good_mbps;
+        }
         let route = online.then(|| {
             let office: Vec<(String, crate::route::Svc, bool)> = targets
                 .iter()
@@ -721,29 +765,11 @@ impl Monitor {
                     )
                 })
                 .collect();
-            // VPN поднят, если отвечает ХОТЬ ОДИН офисный сервис (не только Atlassian!)
-            let vpn_up = targets.iter().any(|r| {
-                matches!(r.role, Some(Role::Light) | Some(Role::Speed))
-                    && r.reachable
-                    && r.via_vpn != Some(false)
-            }) || light.iter().any(|r| r.reachable);
-            // Кросс-проверка SVN vs другой корпоративный сервер внутри того же VPN:
-            // 1) GitLab, если он идёт через VPN;
-            // 2) Контрольный замер статики Confluence/Jira (до 512 КБ без авторизации) — запускается ТОЛЬКО когда
-            //    SVN просел ниже нормы, чтобы честно отличить «тупит сервер SVN» от «VPN режет скорость».
-            let gitlab_fast = targets.iter().any(|r| {
-                r.target_id == "gitlab"
-                    && r.ok
-                    && r.via_vpn == Some(true)
-                    && r.mbps
-                        .is_some_and(|m| m >= self.settings.thresholds.svn_good_mbps)
-            });
-            let corp_alt_fast = if !gitlab_fast && vpn_up && svn_dropped && lite.is_none() {
-                probe_corp_alt_speed(&self.settings, &secrets)
-                    .is_some_and(|m| m >= self.settings.thresholds.svn_good_mbps)
-            } else {
-                false
-            };
+            let extra_speeds: Vec<(String, f64, Option<bool>)> = targets
+                .iter()
+                .filter(|r| r.role == Some(Role::Speed) && r.target_id != "svn" && r.ok)
+                .filter_map(|r| r.mbps.map(|m| (r.name.clone(), m, r.via_vpn)))
+                .collect();
             let (inet, inet_ms, vpn, svn) = (
                 Vec::from(self.r_inet.clone()),
                 Vec::from(self.r_inet_ms.clone()),
@@ -759,6 +785,7 @@ impl Monitor {
                     vpn_up,
                     office: &office,
                     svn_server_suspect: gitlab_fast || corp_alt_fast,
+                    extra_speeds: &extra_speeds,
                 },
                 &self.settings.thresholds,
             )
@@ -928,30 +955,35 @@ fn drops_in_hour(d: &mut VecDeque<Instant>) -> u32 {
 /// (без паролей, до 512 КБ). Запускается только когда SVN упал ниже нормы, чтобы отличить тормоза сервера SVN
 /// от ограничения канала самим VPN. Ссылка на бандл извлекается динамически из `/login.action` / `/login.jsp`
 /// и кэшируется на 24 часа.
-fn probe_corp_alt_speed(settings: &Settings, secrets: &Secrets) -> Option<f64> {
+fn probe_corp_alt_speed(settings: &Settings, secrets: &Secrets) -> Option<(&'static str, f64)> {
     use std::io::Read;
     use std::sync::Mutex;
-    static CACHE: Mutex<Option<(Instant, String, String)>> = Mutex::new(None);
+    static CACHE: Mutex<Option<(Instant, &'static str, String, String)>> = Mutex::new(None);
     let cached = CACHE
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .as_ref()
-        .filter(|(t, _, _)| t.elapsed() < Duration::from_secs(24 * 3600))
-        .map(|(_, label, url)| (label.clone(), url.clone()));
+        .filter(|(t, _, _, _)| t.elapsed() < Duration::from_secs(24 * 3600))
+        .map(|(_, tid, label, url)| (*tid, label.clone(), url.clone()));
 
     let agent = crate::net::agent(Duration::from_secs(8));
     let mut use_conf_auth = false;
-    let (label, asset_url) = if let Some(u) = settings
+    let (target_id, label, asset_url) = if let Some(u) = settings
         .vpn_speed_url
         .as_deref()
         .map(str::trim)
         .filter(|s| s.starts_with("https://"))
     {
         use_conf_auth = true;
-        ("Confluence vpn-speed".to_string(), u.to_string())
+        let tid = if u.to_ascii_lowercase().contains("jira") {
+            "jira"
+        } else {
+            "confluence"
+        };
+        (tid, "Confluence vpn-speed".to_string(), u.to_string())
     } else {
         match cached {
-            Some(pair) => pair,
+            Some(triple) => triple,
             None => {
                 // Ищем базовые URL Confluence / Jira из настроек
                 let mut found = None;
@@ -979,14 +1011,14 @@ fn probe_corp_alt_speed(settings: &Settings, secrets: &Secrets) -> Option<f64> {
                         .max_by_key(|s| s.len())
                         .map(str::to_string);
                     if let Some(p) = best_path {
-                        found = Some((format!("{} статика", t.name), format!("{base}{p}")));
+                        found = Some((tid, format!("{} статика", t.name), format!("{base}{p}")));
                         break;
                     }
                 }
-                let pair = found?;
+                let triple = found?;
                 *CACHE.lock().unwrap_or_else(|e| e.into_inner()) =
-                    Some((Instant::now(), pair.0.clone(), pair.1.clone()));
-                pair
+                    Some((Instant::now(), triple.0, triple.1.clone(), triple.2.clone()));
+                triple
             }
         }
     };
@@ -1035,10 +1067,10 @@ fn probe_corp_alt_speed(settings: &Settings, secrets: &Secrets) -> Option<f64> {
     let mbps = (bytes as f64 * 8.0) / 1_000_000.0 / secs;
     info!(
         "probe",
-        "Контроль VPN ({label} статика): {mbps:.2} Мбит/с ({:.0} КБ за {secs:.2} с)",
+        "Контроль VPN ({label}): {mbps:.2} Мбит/с ({:.0} КБ за {secs:.2} с)",
         bytes as f64 / 1024.0
     );
-    Some(mbps)
+    Some((target_id, mbps))
 }
 
 /// Серия TCP-соединений до прямого интернета (v0.14): 8 штук через 120 мс мимо VPN (`IP_UNICAST_IF`) —

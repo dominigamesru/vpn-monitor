@@ -430,6 +430,7 @@ mod tests {
                 vpn_up: true,
                 office: &[("SVN".into(), crate::route::Svc::Up, true)],
                 svn_server_suspect: false,
+                extra_speeds: &[],
             },
             &th,
         );

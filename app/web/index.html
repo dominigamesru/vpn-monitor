@@ -915,6 +915,12 @@ function worldT() {
   if (!Array.isArray(vis)) return all;
   return all.filter((t) => (t.id || "").startsWith("custom_") || vis.includes(t.id));
 }
+function corpAltTarget() {
+  const tgs = S?.snapshot?.targets || [];
+  return tgs.find((t) => (t.id === "confluence" || t.id === "jira") && t.mbps != null && t.via_vpn !== false)
+    || tgs.find((t) => t.id === "gitlab" && t.mbps != null && t.via_vpn === true)
+    || null;
+}
 function verdict() {
   const sn = S?.snapshot, r = R(), th = TH();
   if (S?.paused) return { st: "idle", idx: "II", title: `${pickPhrase("paused", "Проверки на паузе")} (до ${hhmm(S.prefs.pause_until_ms)})`, sub: "«Проверить» — разовая проверка" };
@@ -936,9 +942,9 @@ function verdict() {
   else if (r.cause === "vpn" && r.why === "stall") { title = pickPhrase("vpn_stall", `${clientName()} включён, но не пропускает трафик`, { vpn: clientName() }); sub = "Офис не отвечает через туннель. Обычно проходит за минуту; если нет — переподключите VPN или выберите другой сервер."; }
   else if (r.cause === "vpn" && r.why === "lat") { title = pickPhrase("vpn_lat", "VPN медленный"); sub = `Задержка до офиса ${msf(r.vpn.value)} (норма до ${msf(th.vpn_good_ms)}). Переподключите ${clientName()}.`; }
   else if (r.cause === "vpn" && r.why === "speed") { title = pickPhrase("svn_speed", "SVN качает медленно"); sub = `${mbps(r.svn.value)} при интернете ${mbps(r.inet.value)} — скорость режет VPN. Переподключите ${clientName()}.`; }
-  else if (r.cause === "office" && r.why === "svn_slow") { title = pickPhrase("svn_slow", "Сервер SVN отвечает медленно"); sub = `SVN ${mbps(r.svn.value)} при быстром туннеле VPN — проблема на стороне сервера SVN.`; }
+  else if (r.cause === "office" && r.why === "svn_slow") { title = pickPhrase("svn_slow", "Сервер SVN отвечает медленно"); const alt = corpAltTarget(); sub = alt ? `SVN ${mbps(r.svn.value)}, но ${alt.name} через VPN качает ${mbps(alt.mbps)} — туннель в порядке, медленный сервер SVN.` : `SVN ${mbps(r.svn.value)} при быстром туннеле VPN — проблема на стороне сервера SVN.`; }
   else if (r.cause === "office" && r.why === "auth") { title = pickPhrase("auth", "Пароль AD не подошёл"); sub = `${list(r.auth_failed)} не приняли вход. Войдите заново.`; }
-  else if (r.cause === "office") { const bad = r.services.filter((x) => x.st !== "good").map((x) => x.name); title = pickPhrase("svc_down", `${list(bad)} ${bad.length > 1 ? "не отвечают" : "не отвечает"}`, { svc: list(bad) }); sub = "Остальное работает."; }
+  else if (r.cause === "office") { const bad = r.services.filter((x) => x.st !== "good" && !/^качает /.test(x.what || "")).map((x) => x.name); title = pickPhrase("svc_down", `${list(bad)} ${bad.length > 1 ? "не отвечают" : "не отвечает"}`, { svc: list(bad) }); sub = "Остальное работает."; }
   else { title = pickPhrase("good", "Можно работать"); sub = r.svn.value != null ? `SVN ${mbps(r.svn.value)} · VPN ${msf(r.vpn.value)}` : `VPN ${msf(r.vpn.value)}`; if (sn.world_warning) sub = `Офис работает, но ${sn.world_warning}`; else if (worldDown.length) sub = `Офис работает, ${list(worldDown)} — ${worldDown.length > 1 ? "не открываются" : "не открывается"}`; }
   if (down.length && r.cause !== "office" && r.why !== "off" && r.why !== "stall") sub += ` ${list(down)} ${down.length > 1 ? "не отвечают" : "не отвечает"}.`;
   return { st, idx, title, sub };
@@ -988,17 +994,18 @@ function renderNow() {
   const world = worldT();
   const P = (x) => S?.paused || !r ? "idle" : x;
   const svcSt = (x) => { const s = r?.services?.find((y) => y.name === x.name); return P(s ? s.st : x.ok ? "good" : "bad"); };
-  const chips = (arr, isWorld) => { const c = el("div", { class: "chips" }); for (const x of arr) { const st = isWorld ? P(x.ok ? "good" : x.reachable ? "warn" : "bad") : svcSt(x); const proc = isWorld ? aiProcOf(x) : null; const ch = el("span", { class: `chip ${st}` }, el("span", { class: "dot" }), aiRunIcon(proc), x.name, isWorld && x.via_vpn != null ? el("em", { text: x.via_vpn ? "VPN" : "напрямую" }) : null); tip(ch, () => tipTarget(x)); c.append(ch); } return c; };
+  const chips = (arr, isWorld) => { const c = el("div", { class: "chips" }); for (const x of arr) { const st = isWorld ? P(x.ok ? "good" : x.reachable ? "warn" : "bad") : svcSt(x); const proc = isWorld ? aiProcOf(x) : null; const showRoute = (isWorld || x.id === "gitlab" || x.via_vpn === false) && x.via_vpn != null; const ch = el("span", { class: `chip ${st}` }, el("span", { class: "dot" }), aiRunIcon(proc), x.name, showRoute ? el("em", { text: x.via_vpn ? "VPN" : "напрямую" }) : null); tip(ch, () => tipTarget(x)); c.append(ch); } return c; };
   const hop = (name, st, sub, val, small, extra, tf, cause, tag) => { const row = el("div", { class: `hop ${st}${cause ? " fault" : ""}` }, el("span", { class: "node", "aria-hidden": "true" }), el("div", { class: "t" }, el("b", {}, name, cause ? el("span", { class: `tag ${st}`, text: " причина" }) : tag ? el("span", { class: "tag idle", text: ` ${tag}` }) : null), sub ? el("div", { text: sub }) : null, extra), el("div", { class: "v" }, val, small ? el("small", { text: small }) : null)); if (tf) tip(row, tf); return row; };
   const raw = (m, f) => m?.raw?.length ? `проверки: ${m.raw.map(f).join(" · ")} → медиана ${f(m.value)}` : "";
   const wl = worldLink(r, world);
+  const alt = corpAltTarget();
   const ul = sn.internet?.upload_mbps;
   const inetVal = r ? (ul != null ? `↓ ${num(r.inet.value, r.inet.value < 10 ? 1 : 0)} / ↑ ${num(ul, ul < 10 ? 1 : 0)} Мбит/с` : mbps(r.inet.value)) : "—";
   $("#route").replaceChildren(
     hop("Интернет", P(r?.st_inet), r && r.st_inet_lat !== "good" ? `задержка ${msf(r.inet_ms.value)} — медленно` : sn.internet?.physical_bound ? "напрямую (физ. интерфейс)" : "без VPN", inetVal, r ? `задержка ${msf(r.inet_ms.value)}` : "", null,
       () => el("div", { class: "tip" }, el("span", { class: "big", text: `Интернет без VPN: ${inetVal}` }), el("span", { class: "mut", text: `Для SVN нужно от ${mbps(th.inet_good_mbps)}; задержка больше ${msf(th.inet_lat_warn_ms)} — уже медленно.` }), el("span", { class: "mut", text: raw(r?.inet, (x) => num(x, 1)) })), r?.cause === "inet"),
     hop("VPN", P(r?.st_vpn), clientFull(), r?.vpn.value == null ? "нет" : msf(r.vpn.value), r?.vpn.value == null ? (r?.why === "stall" ? "не пропускает" : "не подключён") : `норма до ${msf(th.vpn_good_ms)}`, null,
-      () => el("div", { class: "tip" }, el("span", { class: "big", text: r?.vpn.value == null ? "VPN не подключён" : `VPN: средняя задержка ${msf(r.vpn.value)}` }), el("span", { class: "mut", text: raw(r?.vpn, msf) }), sn.client?.adapter ? el("span", { class: "mut", text: `Адаптер: ${sn.client.adapter}` }) : null), r?.cause === "vpn", r?.because_vpn),
+      () => el("div", { class: "tip" }, el("span", { class: "big", text: r?.vpn.value == null ? "VPN не подключён" : `VPN: средняя задержка ${msf(r.vpn.value)}` }), el("span", { class: "mut", text: raw(r?.vpn, msf) }), alt ? el("span", { class: "mut", text: `${alt.name} через VPN: ↓${mbps(alt.mbps)}${r?.why === "svn_slow" ? " — туннель в порядке, медленный сервер SVN" : ""}` }) : null, sn.client?.adapter ? el("span", { class: "mut", text: `Адаптер: ${sn.client.adapter}` }) : null), r?.cause === "vpn", r?.because_vpn),
     hop("Офис", P(r?.st_office), "", r?.svn.value == null ? "" : mbps(r.svn.value), r?.svn.value == null ? "" : `SVN · норма от ${num(th.svn_good_mbps)}`, chips(officeT(), false), null, r?.cause === "office", r?.because_office),
     wl ? hop("Мир", P(wl.st), wl.direct ? "напрямую, без VPN" : "через VPN", "", "", chips(world, true), null, false, wl.because) : null);
   // 0.9.5: мир — всегда ветка: напрямую — от «Интернета», через VPN — от «VPN»
@@ -1011,7 +1018,7 @@ function renderNow() {
   const row = (name, st, val, frac, mark, cmp) => { const tr = el("div", { class: "track" }, el("i", { style: `width:${Math.max(3, Math.min(1, frac) * 100)}%` })); if (mark != null) tr.append(el("em", { style: `left:calc(${Math.min(1, mark) * 100}% - 1px)` })); norms.append(el("div", { class: `nr ${st}` }, badge(st, name), el("span", { class: "val", text: val }), tr, el("span", { class: "cmp", text: cmp }))); };
   if (r) {
     const sMax = th.svn_good_mbps * 2, vMax = th.vpn_bad_ms * 1.15;
-    row("Скорость SVN", P(r.st_svn), mbps(r.svn.value), (r.svn.value ?? 0) / sMax, th.svn_good_mbps / sMax, r.svn.value == null ? "Не мерили — проверка без скачивания или VPN выключен" : `Норма — от ${mbps(th.svn_good_mbps)}${sn.baseline?.speed_mbps != null ? `, обычно у вас ${mbps(sn.baseline.speed_mbps)}` : ""}; ${raw(r.svn, (x) => num(x, 1))}${r.inet.value ? `; до SVN доходит ${num((r.svn.value / r.inet.value) * 100)}% интернета` : ""}`);
+    row("Скорость SVN", P(r.st_svn), mbps(r.svn.value), (r.svn.value ?? 0) / sMax, th.svn_good_mbps / sMax, r.svn.value == null ? "Не мерили — проверка без скачивания или VPN выключен" : `Норма — от ${mbps(th.svn_good_mbps)}${sn.baseline?.speed_mbps != null ? `, обычно у вас ${mbps(sn.baseline.speed_mbps)}` : ""}; ${raw(r.svn, (x) => num(x, 1))}${r.inet.value ? `; до SVN доходит ${num((r.svn.value / r.inet.value) * 100)}% интернета` : ""}${r.why === "svn_slow" && alt ? `; ${alt.name} через тот же VPN: ↓${mbps(alt.mbps)} (туннель в порядке)` : ""}`);
     row("Задержка VPN", P(r.st_vpn_lat ?? r.st_vpn), msf(r.vpn.value), Math.min(r.vpn.value ?? 0, vMax) / vMax, th.vpn_good_ms / vMax, r.vpn.value == null ? "VPN не подключён" : `Норма — до ${msf(th.vpn_good_ms)}${sn.baseline?.latency_ms != null ? `, обычно у вас ${msf(sn.baseline.latency_ms)}` : ""}; ${raw(r.vpn, msf)}`);
     const inetCmp = [`Нужно от ${mbps(th.inet_good_mbps)}`, ul != null ? `отдача ${mbps(ul)}` : null, `задержка ${msf(r.inet_ms.value)} (медленно — больше ${msf(th.inet_lat_warn_ms)})`, sn.internet?.physical_bound ? "напрямую через физ. интерфейс" : null].filter(Boolean).join("; ");
     row("Интернет", P(r.st_inet), inetVal, (r.inet.value ?? 0) / Math.max(th.inet_good_mbps * 4, r.inet.value ?? 0), th.inet_good_mbps / Math.max(th.inet_good_mbps * 4, r.inet.value ?? 0), inetCmp);
@@ -1123,13 +1130,18 @@ $("#ctForm").addEventListener("submit", async (e) => {
   poll(true);
 });
 function tipTarget(x) {
-  const st = x.ok ? "good" : x.reachable ? "warn" : "bad";
+  const s = x.role === "world" ? null : R()?.services?.find((y) => y.name === x.name);
+  const st = s ? s.st : x.ok ? "good" : x.reachable ? "warn" : "bad";
   const proc = x.role === "world" ? aiProcOf(x) : null;
-  return el("div", { class: "tip" }, el("span", { class: "big", text: x.name }),
-    el("span", { class: "mut", text: x.ok ? [x.latency != null ? `${num(x.latency)} мс` : "", x.mbps != null && x.role !== "world" ? `${num(x.mbps, 1)} Мбит/с` : ""].filter(Boolean).join(" · ") || "отвечает" : (x.error || "не отвечает") }),
+  const isDirectGitlab = x.id === "gitlab" && x.via_vpn === false;
+  const isVpnGitlab = x.id === "gitlab" && x.via_vpn === true;
+  return el("div", { class: "tip" }, el("span", { class: "big", text: s ? `${x.name} — ${s.what}` : x.name }),
+    el("span", { class: "mut", text: x.ok ? [x.latency != null ? `${num(x.latency)} мс` : "", x.mbps != null && x.role !== "world" ? `↓${num(x.mbps, 1)} Мбит/с` : ""].filter(Boolean).join(" · ") || "отвечает" : (x.error || "не отвечает") }),
     x.via_vpn != null ? el("span", { class: "mut", text: x.via_vpn ? `через VPN${x.adapter ? ` (${x.adapter})` : ""}` : `напрямую${x.adapter ? ` (${x.adapter})` : ""}` }) : null,
+    isDirectGitlab ? el("span", { class: "mut", text: "Идёт напрямую, без VPN — на оценку VPN не влияет." })
+      : isVpnGitlab ? el("span", { class: "mut", text: "Идёт через VPN — участвует в проверке скорости туннеля." }) : null,
     proc ? el("span", { class: "mut", text: `Работает на этом ПК: ${proc}` }) : null,
-    el("span", { class: "mut", text: WORD[st] }));
+    !s ? el("span", { class: "mut", text: WORD[st] }) : null);
 }
 
 // ---------- ИСТОРИЯ ----------
