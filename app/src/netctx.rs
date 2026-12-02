@@ -220,13 +220,22 @@ pub fn bubbles(
     out
 }
 
+/// Есть ли среди адаптеров реальный (не виртуальный Hyper-V/WSL/VMware) поднятый кабель Ethernet.
+pub fn has_physical_cable(adapters: &[crate::diag::Adapter]) -> bool {
+    adapters.iter().any(|a| {
+        a.up && !a.vpn_like
+            && a.kind.starts_with("кабель")
+            && !crate::diag::is_virtual_switch(&a.name, &a.description)
+    })
+}
+
 /// Сеть сейчас — по Windows: приоритет активному физическому маршруту по умолчанию (кабель > Wi‑Fi), хотспот, лимит.
 #[cfg(windows)]
 pub fn current() -> Net {
     let adapters = crate::diag::adapters();
     let ipv4: Vec<String> = adapters
         .iter()
-        .filter(|a| a.up && !a.vpn_like)
+        .filter(|a| a.up && !a.vpn_like && !crate::diag::is_virtual_switch(&a.name, &a.description))
         .flat_map(|a| a.ipv4.clone())
         .collect();
     let metered = crate::diag::win::metered();
@@ -267,9 +276,8 @@ pub fn current() -> Net {
             fingerprint: fp,
         };
     }
-    let cable = adapters
-        .iter()
-        .any(|a| a.up && !a.vpn_like && a.kind.starts_with("кабель"));
+    // 0.15.5: виртуальные коммутаторы Hyper-V / WSL не считаются реальным кабелем (убирает фантомную сеть «кабель» в офлайне)
+    let cable = has_physical_cable(&adapters);
     let gw_name = phys
         .as_ref()
         .map(|(_, gw, _)| format!("кабель: {gw}"))
@@ -427,5 +435,40 @@ mod tests {
         // SVN 12,4 Мбит/с — 1 ГБ ≈ 11 мин; 1,9 — ≈ 72 мин (лог заказчика)
         assert_eq!(minutes_per_gb(12.4).unwrap().round(), 11.0);
         assert_eq!(minutes_per_gb(1.9).unwrap().round(), 72.0);
+    }
+
+    #[test]
+    fn virtual_switches_are_not_detected_as_physical_cable() {
+        // Обезличенный кейс ITS-425: при выключенном Wi-Fi подняты только Hyper-V Default Switch и WSL
+        let only_virtual = vec![
+            crate::diag::Adapter {
+                name: "vEthernet (Default Switch)".into(),
+                description: "Hyper-V Virtual Ethernet Adapter".into(),
+                kind: "кабель (Ethernet)".into(),
+                ipv4: vec!["172.30.48.1".into()],
+                up: true,
+                vpn_like: false,
+            },
+            crate::diag::Adapter {
+                name: "vEthernet (WSL (Hyper-V firewall))".into(),
+                description: "Hyper-V Virtual Ethernet Adapter #2".into(),
+                kind: "кабель (Ethernet)".into(),
+                ipv4: vec!["172.27.192.1".into()],
+                up: true,
+                vpn_like: false,
+            },
+        ];
+        assert!(!has_physical_cable(&only_virtual));
+
+        let mut with_real = only_virtual;
+        with_real.push(crate::diag::Adapter {
+            name: "Ethernet".into(),
+            description: "Realtek PCIe GbE Family Controller".into(),
+            kind: "кабель (Ethernet)".into(),
+            ipv4: vec!["192.168.1.42".into()],
+            up: true,
+            vpn_like: false,
+        });
+        assert!(has_physical_cable(&with_real));
     }
 }

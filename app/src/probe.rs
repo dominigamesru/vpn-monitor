@@ -394,8 +394,9 @@ pub fn probe_target_with(
     }
 
     // Экономия трафика на SVN и GitLab: Range + клиентский лимит байт (если сервер игнорирует Range и шлёт 200)
+    // 0.15.5: лёгкая проба SVN выровнена до 1 МБ (как у Confluence vpn-speed и GitLab) — меньше недоразгон TCP на 120+ мс RTT.
     let max_bytes = if t.kind() == AuthKind::Svn {
-        let cap = if full { 2 * 1024 * 1024 } else { 512 * 1024 };
+        let cap = if full { 2 * 1024 * 1024 } else { 1024 * 1024 };
         headers.push(("Range".into(), format!("bytes=0-{}", cap - 1)));
         Some(cap)
     } else if t.role == Role::Speed && t.id == "gitlab" {

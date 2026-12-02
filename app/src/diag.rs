@@ -137,6 +137,17 @@ pub fn ignored(name: &str, desc: &str, ignore: &[String]) -> bool {
     ignore.iter().any(|w| s.contains(&w.to_lowercase()))
 }
 
+/// Виртуальный коммутатор гипервизора/WSL/loopback — не является реальным физическим кабелем Ethernet.
+pub fn is_virtual_switch(name: &str, desc: &str) -> bool {
+    let low = format!("{name} {desc}").to_lowercase();
+    low.contains("hyper-v")
+        || low.contains("vethernet")
+        || low.contains("wsl")
+        || low.contains("vmware")
+        || low.contains("virtualbox")
+        || low.contains("loopback")
+}
+
 /// Полная диагностика. Долгая (до ~30 с при недоступных целях) — звать из фонового потока.
 pub fn run(settings: &Settings, secrets: &Secrets) -> Report {
     let t0 = Instant::now();
@@ -1076,14 +1087,7 @@ pub(crate) mod win {
                 if !a.up || a.vpn_like || a.ipv4.is_empty() {
                     return None;
                 }
-                let low = format!("{} {}", a.name, a.description).to_lowercase();
-                if low.contains("hyper-v")
-                    || low.contains("vethernet")
-                    || low.contains("wsl")
-                    || low.contains("vmware")
-                    || low.contains("virtualbox")
-                    || low.contains("loopback")
-                {
+                if super::is_virtual_switch(&a.name, &a.description) {
                     return None;
                 }
                 let prio = if a.kind.starts_with("кабель") {
