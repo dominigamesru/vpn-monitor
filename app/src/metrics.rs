@@ -609,8 +609,13 @@ pub fn vpn_clients_summary(records: &[Record]) -> Vec<VpnClientStat> {
         if let Some(s) = r.spd {
             a.spds.push(s);
         }
-        if a.server.is_none() && r.vs.is_some() {
-            a.server = r.vs.clone();
+        // 0.15.5: эфемерные локальные порты вида `UDP:55355` (OpenVPN UDP) меняются при каждом переподключении
+        // и не являются адресом сервера — не склеиваем всю неделю под случайным первым портом.
+        if a.server.is_none()
+            && let Some(vs) = r.vs.as_deref()
+            && !vs.starts_with("UDP:")
+        {
+            a.server = Some(vs.to_string());
         }
     }
     let mut out: Vec<VpnClientStat> = map
@@ -1053,6 +1058,7 @@ mod tests {
         r1.vc = Some("Happ".into());
         r1.vv = Some("2.4.1".into());
         r1.vp = Some("AUTO VPN".into());
+        r1.vs = Some("198.51.100.10:2221".into());
         r1.spd = Some(14.0);
         let mut r2 = rec(2);
         r2.vc = Some("Happ".into());
@@ -1063,15 +1069,21 @@ mod tests {
         r3.vc = Some("OpenVPN Connect".into());
         r3.vv = Some("3.5.0".into());
         r3.vp = Some("DG_Office".into());
+        r3.vs = Some("UDP:63422".into());
         r3.c = "red".into();
         r3.spd = Some(1.5);
         let stats = vpn_clients_summary(&[r1, r2, r3]);
         assert_eq!(stats.len(), 2);
         assert_eq!(stats[0].client, "Happ");
         assert_eq!(stats[0].version.as_deref(), Some("2.4.1"));
+        assert_eq!(stats[0].server.as_deref(), Some("198.51.100.10:2221"));
         assert_eq!(stats[0].checks, 2);
         assert_eq!(stats[0].svn_mbps, Some(15.0));
         assert_eq!(stats[1].client, "OpenVPN Connect");
+        assert_eq!(
+            stats[1].server, None,
+            "эфемерный локальный UDP-порт не пишем как сервер"
+        );
         assert_eq!(stats[1].bad, 1.0);
         let text = vpn_clients_text(&stats);
         assert!(text.contains("Happ v2.4.1") && text.contains("OpenVPN Connect v3.5.0"));

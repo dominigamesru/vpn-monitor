@@ -237,10 +237,15 @@ def detect_flags(issue: dict, diag: dict | None, log_text: str) -> list[str]:
         if auth_fail:
             flags.append(f"Вход AD не принят (fail=auth) на: {', '.join(auth_fail)}")
 
-        # Токены
+        # Токены: ругаемся на отсутствие PAT, только если Basic AD на Confluence/Jira реально не прошёл
         toks = (env.get("app") or {}).get("tokens") or {}
         if toks.get("ad") and not toks.get("jira_pat") and not toks.get("confluence_pat"):
-            flags.append("Есть вход AD, но PAT для Confluence и Jira не выпущены (Confluence/Jira отклонили обмен PAT или не отвечали при входе)")
+            atlassian_ok = [
+                t for t in targets
+                if t.get("id") in ("confluence", "jira") and t.get("verdict") == "ok"
+            ]
+            if len(atlassian_ok) < 2:
+                flags.append("Есть вход AD, но PAT для Confluence и Jira не выпущены (Confluence/Jira отклонили вход или не отвечали)")
 
         # Прокси
         sproxy = net_env.get("system_proxy") or ""
@@ -260,7 +265,18 @@ def detect_flags(issue: dict, diag: dict | None, log_text: str) -> list[str]:
             flags.append("В vpn-monitor.log зафиксирован трафик через fake-ip туннель (198.18/15)")
         warns = [ln for ln in log_text.splitlines() if " WARN " in ln or " ERROR " in ln]
         if warns:
-            flags.append(f"В vpn-monitor.log найдено {len(warns)} строк WARN/ERROR")
+            def _is_noise(ln: str) -> bool:
+                return (
+                    "No such host is known" in ln
+                    or "нет интернета:" in ln
+                    or ("DeepSeek" in ln and "HTTP 403" in ln)
+                    or ("Leonardo AI" in ln and "HTTP 429" in ln)
+                )
+            meaningful = [ln for ln in warns if not _is_noise(ln)]
+            if meaningful:
+                noise_cnt = len(warns) - len(meaningful)
+                suffix = f" (ещё {noise_cnt} — офлайн/ограничения внешних ИИ)" if noise_cnt else ""
+                flags.append(f"В vpn-monitor.log найдено {len(meaningful)} значимых WARN/ERROR{suffix}")
 
     return flags
 

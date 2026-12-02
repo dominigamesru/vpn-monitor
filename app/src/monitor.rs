@@ -409,8 +409,32 @@ impl Monitor {
             ),
             None => info!("vpn", "клиент VPN не определён"),
         }
+        let internet_fresh = internet.is_some();
+        let internet_reachable = internet.as_ref().is_some_and(|i| i.reachable);
+        // нет интернета: не отвечают ни проверочные адреса, ни одна живая цель (оборванный по таймауту SVN не в счёт)
+        let internet_latency = online_hint;
+        let online = is_online(online_hint, internet_reachable, &results);
+        let running_ai = crate::prefs::detect_local_ai_apps_with_targets(
+            &crate::vpn::processes(),
+            &self.settings.targets,
+        );
+        let world_catalog_ids: Vec<String> = self
+            .settings
+            .targets
+            .iter()
+            .filter(|t| t.enabled && t.role == Role::World && !t.id.starts_with("custom_"))
+            .map(|t| t.id.clone())
+            .collect();
+        let visible_world_ids = crate::prefs::effective_world_visible(
+            self.world_visible.as_deref(),
+            &running_ai,
+            &world_catalog_ids,
+        );
         for r in results.iter().chain(internet.iter()) {
-            if r.ok {
+            let hidden_world = r.role == Some(Role::World)
+                && !r.target_id.starts_with("custom_")
+                && !visible_world_ids.iter().any(|id| id == &r.target_id);
+            if r.ok || !online || hidden_world {
                 info!("probe", "{}", r.log_line());
             } else {
                 warn!("probe", "{}", r.log_line());
@@ -421,8 +445,6 @@ impl Monitor {
         if full_due {
             self.last_full = Some(check_started);
         }
-        let internet_fresh = internet.is_some();
-        let internet_reachable = internet.as_ref().is_some_and(|i| i.reachable);
         if let Some(i) = internet {
             self.last_internet_at = Some(check_started);
             // Не портим замер «интернета» если без IP_UNICAST_IF трафик случайно ушёл через VPN
@@ -440,10 +462,6 @@ impl Monitor {
             .iter()
             .filter(|r| r.role == Some(Role::Light))
             .collect();
-        // нет интернета: не отвечают ни проверочные адреса, ни одна цель — VPN не оцениваем и в историю не пишем
-        let internet_latency = online_hint;
-        let online =
-            online_hint.is_some() || results.iter().any(|r| r.reachable) || internet_reachable;
         if let Some(why) = lite {
             info!("check", "проверка без скачивания: {why}");
         }
@@ -570,10 +588,6 @@ impl Monitor {
             }
         }
 
-        let running_ai = crate::prefs::detect_local_ai_apps_with_targets(
-            &crate::vpn::processes(),
-            &self.settings.targets,
-        );
         let mut targets: Vec<ProbeResult> = self
             .settings
             .targets
@@ -658,18 +672,6 @@ impl Monitor {
             None
         };
         let world_client = detect_world_client(&targets, &self.settings);
-        let world_catalog_ids: Vec<String> = self
-            .settings
-            .targets
-            .iter()
-            .filter(|t| t.enabled && t.role == Role::World && !t.id.starts_with("custom_"))
-            .map(|t| t.id.clone())
-            .collect();
-        let visible_world_ids = crate::prefs::effective_world_visible(
-            self.world_visible.as_deref(),
-            &running_ai,
-            &world_catalog_ids,
-        );
         let world_warning = if require_world_vpn && online {
             let worlds: Vec<&ProbeResult> = targets
                 .iter()
@@ -1212,6 +1214,31 @@ fn detect_world_client(results: &[ProbeResult], s: &Settings) -> Option<crate::v
     )
 }
 
+/// Есть ли живой интернет в этой проверке.
+/// Если проверочные хосты (`online_hint`) и спидтест недоступны, а все цели упали (или единственная
+/// «дотянувшаяся» цель оборвалась по `timeout` в процессе скачивания) — считаем это обрывом интернета,
+/// а не `NoVpn` + `office/svc` (кейс ITS-425 13:17).
+pub fn is_online(
+    online_hint: Option<f64>,
+    internet_reachable: bool,
+    results: &[ProbeResult],
+) -> bool {
+    if online_hint.is_some() || internet_reachable {
+        return true;
+    }
+    if results.iter().any(|r| r.ok) {
+        return true;
+    }
+    results.iter().any(|r| {
+        r.reachable
+            && r.fail != Some(crate::probe::Fail::Timeout)
+            && !r
+                .error
+                .as_deref()
+                .is_some_and(|e| e.to_ascii_lowercase().contains("timeout"))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1223,5 +1250,29 @@ mod tests {
         let q: VecDeque<f64> = [2.0, 4.0].into_iter().collect();
         assert_eq!(median(&q), Some(3.0));
         assert_eq!(median(&VecDeque::new()), None);
+    }
+
+    #[test]
+    fn offline_not_fooled_by_single_timed_out_svn() {
+        // Обезличенный кейс ITS-425 (13:17): интернет пропал (online_hint=None, все цели в таймауте),
+        // но SVN успел принять заголовки и оборвался после 8.9 КБ с `timeout: global`.
+        let mut conf = crate::probe::tests_support::result("confluence", Role::Light);
+        conf.reachable = false;
+        conf.ok = false;
+        conf.fail = Some(crate::probe::Fail::Timeout);
+        let mut svn = crate::probe::tests_support::result("svn", Role::Speed);
+        svn.reachable = true;
+        svn.ok = false;
+        svn.fail = Some(crate::probe::Fail::Http);
+        svn.error = Some("обрыв при скачивании после 8.9КБ: timeout: global".into());
+        assert!(!is_online(None, false, &[conf.clone(), svn]));
+
+        // А если сервер реально ответил HTTP 401 (без timeout) при закрытых check_hosts — интернет есть
+        let mut auth_denied = crate::probe::tests_support::result("jira", Role::Light);
+        auth_denied.reachable = true;
+        auth_denied.ok = false;
+        auth_denied.fail = Some(crate::probe::Fail::Auth);
+        auth_denied.error = Some("HTTP 401".into());
+        assert!(is_online(None, false, &[conf, auth_denied]));
     }
 }
