@@ -3,6 +3,59 @@
 Rust, один exe без рантаймов ([ADR 0001](adr/0001-rust.md)). Требования — [requirements.md](requirements.md), поставка —
 [ADR 0004](adr/0004-delivery-github-releases.md).
 
+## Тихая установка и настройка из внешней CLI-утилиты (v0.16.2, [ADR 0025](adr/0025-cli-quiet-install-and-setup.md))
+
+Приложение поддерживает тихую установку без всплывающего окна мастера и полную программную настройку всех 4 шагов мастера (вход AD, нейросети «Мир», уведомления, стиль) через версионированный JSON (`schema: 1`, обратно совместимо) или флаги CLI. Пароль AD **никогда** не принимается аргументом командной строки — только через `stdin` pipe.
+
+> При запуске из PowerShell/cmd используйте пайп (`| Out-String`) или `subprocess` с перехватом `stdout`: у GUI-бинарника Windows без пайпа консоль не ждёт завершения процесса.
+
+```powershell
+# 1. Получить JSON-схему всех параметров мастера (schema: 1), каталог нейросетей и текущие значения (без секретов)
+.\domini-vpn-monitor.exe --setup-schema | Out-String
+
+# 2. Тихо установить без диалогов и без всплывающего окна мастера (если настраивать отдельным шагом)
+.\domini-vpn-monitor.exe --quiet | Out-String
+
+# 3a. Установить и настроить за один вызов — JSON целиком через stdin pipe
+'{"schema":1,"login":"s.rykov","password":"...","world_visible":["chatgpt","claude","gemini"],"notify":{"slow":false},"tone":"strict"}' | .\domini-vpn-monitor.exe --quiet --setup --stdin | Out-String
+
+# 3b. Или параметры флагами + пароль через stdin pipe (как docker login --password-stdin)
+"MyPassword" | .\domini-vpn-monitor.exe --quiet --setup --login s.rykov --password-stdin --world chatgpt,claude --tone strict --channel latest | Out-String
+
+# 3c. Или JSON-файл без пароля + пароль через stdin pipe
+"MyPassword" | .\domini-vpn-monitor.exe --quiet --setup --config setup.json --password-stdin | Out-String
+```
+
+Пример вызова из Python-утилиты:
+```python
+import json, subprocess
+
+cfg = {
+    "schema": 1,
+    "login": "s.rykov",
+    "password": ad_password,  # идёт только в stdin pipe, не в args
+    "world_visible": ["chatgpt", "claude", "gemini"],  # или None = авто
+    "notify": {"vpn": True, "auth": True, "tickets": True, "update": True, "slow": False},
+    "tone": "strict",
+    "taskbar_anim": False,
+}
+res = subprocess.run(
+    ["domini-vpn-monitor.exe", "--quiet", "--setup", "--stdin"],
+    input=json.dumps(cfg),
+    text=True,
+    capture_output=True,
+    check=True,
+)
+report = json.loads(res.stdout)
+# report["ok"], report["warnings"], report["login"]["saved"], report["login"]["verified"]
+```
+
+Поведение входа AD при `--setup`:
+- Офисные сервисы доступны и приняли пароль → сохраняет AD + обменивает на PAT/OAuth (`saved: true, verified: true`).
+- Офис недоступен (VPN ещё выключен) → доводит настройку до конца, сохраняет логин/пароль в Диспетчер учётных данных Windows и возвращает предупреждение (`saved: true, verified: false, warnings: [...]`).
+- Сервер явно ответил `401/403` → не сохраняет неверный пароль (защита от блокировки учётки AD), применяет остальные настройки и возвращает предупреждение (`saved: false, verified: false`).
+- Дополнительные флаги: `--no-start` (не запускать трей после установки/настройки), `--skip-login-check` (сохранить креды без сетевой проверки).
+
 ## v0.11.3
 - **Тон фраз, новогодние микро-сценки и таскбар-оверлей:** `prefs.tone` (`ny`/`fun`/`strict`, по умолчанию `ny`), `prefs.taskbar_anim` (`true` по умолчанию), 6 SVG-сценок в `flyout.html`, прозрачный Win32 `UpdateLayeredWindow` оверлей над панелью задач у часов (`taskbar_anim.rs`, без второго WebView2, с проверкой `SHQueryUserNotificationState`) и тестовые кнопки в Настройках.
 

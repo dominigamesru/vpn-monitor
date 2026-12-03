@@ -9,26 +9,38 @@ use vpn_monitor::{VERSION, error, info, log, warn};
 
 const SECRETS_TEMPLATE: &str = include_str!("../config/secrets.example.env");
 
-pub fn run() {
+pub fn run(quiet: bool, start_tray: bool) -> Result<PathBuf, String> {
     let settings = Settings::embedded();
     let dir = settings.install_dir();
     log::init(&dir.join("vpn-monitor.log"), false);
-    crate::log_start("установка", &dir, "встроенные");
-    match install(&dir) {
-        Ok(Done { exe, .. }) => {
-            // Без модального окна: запущенный трей сам раскроет мастер настройки (или обычное меню) у часов.
+    crate::log_start(
+        if quiet {
+            "установка (quiet)"
+        } else {
+            "установка"
+        },
+        &dir,
+        "встроенные",
+    );
+    match install(&dir, quiet, start_tray) {
+        Ok(Done { exe }) => {
+            // Без модального окна: запущенный трей сам раскроет мастер настройки (если не --quiet).
             info!("install", "готово: {}", exe.display());
+            Ok(exe)
         }
         Err(e) => {
             error!("install", "{e}");
-            win::message(
-                "VPN Monitor — ошибка установки",
-                &format!(
-                    "{e}\n\nПодробности — в {}",
-                    dir.join("vpn-monitor.log").display()
-                ),
-                true,
-            );
+            if !quiet {
+                win::message(
+                    "VPN Monitor — ошибка установки",
+                    &format!(
+                        "{e}\n\nПодробности — в {}",
+                        dir.join("vpn-monitor.log").display()
+                    ),
+                    true,
+                );
+            }
+            Err(e)
         }
     }
 }
@@ -37,7 +49,8 @@ struct Done {
     exe: PathBuf,
 }
 
-fn install(dir: &Path) -> Result<Done, String> {
+/// Устанавливает файлы, настройки, ярлык, автозапуск и запись Uninstall без запуска трея (используется в `--setup`).
+pub fn install_files_only(dir: &Path) -> Result<PathBuf, String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("не создать папку {}: {e}", dir.display()))?;
 
     if win::is_running() {
@@ -79,8 +92,27 @@ fn install(dir: &Path) -> Result<Done, String> {
         "автозапуск: {}",
         win::autostart_get().unwrap_or_default()
     );
-    win::spawn_detached(&target, &["--tray", "--first-run"])?;
+    Ok(target)
+}
+
+fn install(dir: &Path, quiet: bool, start_tray: bool) -> Result<Done, String> {
+    let target = install_files_only(dir)?;
+    if start_tray {
+        let tray_args: &[&str] = if quiet {
+            &["--tray", "--first-run", "--quiet"]
+        } else {
+            &["--tray", "--first-run"]
+        };
+        win::spawn_detached(&target, tray_args)?;
+    }
     Ok(Done { exe: target })
+}
+
+/// Проверяет, запущен ли текущий exe уже из папки установки.
+pub fn is_running_from_install_dir(dir: &Path) -> bool {
+    std::env::current_exe()
+        .ok()
+        .is_some_and(|me| same_file(&me, &dir.join(STABLE_EXE)))
 }
 
 /// Удаление через «Установка и удаление программ» (`--uninstall`, опционально `--quiet`).

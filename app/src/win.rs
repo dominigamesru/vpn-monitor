@@ -382,7 +382,18 @@ pub fn message(title: &str, text: &str, warning: bool) {
 }
 
 pub fn attach_console() {
-    unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
+    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+    use windows_sys::Win32::Storage::FileSystem::{FILE_TYPE_UNKNOWN, GetFileType};
+    use windows_sys::Win32::System::Console::{GetStdHandle, STD_OUTPUT_HANDLE};
+    unsafe {
+        let h = GetStdHandle(STD_OUTPUT_HANDLE);
+        // Если stdout уже перенаправлен в pipe/файл (вызов из CLI-утилиты / subprocess / `|`),
+        // AttachConsole вызывать нельзя — он перезапишет перенаправленный хэндл консолью.
+        if !h.is_null() && h != INVALID_HANDLE_VALUE && GetFileType(h) != FILE_TYPE_UNKNOWN {
+            return;
+        }
+        AttachConsole(ATTACH_PARENT_PROCESS);
+    }
 }
 
 /// «Windows 11 Pro 24H2 (сборка 26100)» из реестра.
