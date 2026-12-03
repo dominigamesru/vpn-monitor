@@ -67,10 +67,39 @@ pub struct DefenderDetails {
     pub behavior: Option<bool>,
     pub tamper: Option<bool>,
     pub cloud: Option<bool>,
+    /// Версия платформы Microsoft Defender (`AMProductVersion`, например `4.18.26100.4`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub product_version: Option<String>,
     pub sig_version: Option<String>,
     pub sig_age_hours: Option<u32>,
     pub last_quick_scan_days: Option<u32>,
     pub last_full_scan_days: Option<u32>,
+}
+
+/// Установленный на ПК антивирус (объединение SecurityCenter2, «Установки и удаления программ» Windows и процессов).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InstalledAv {
+    pub name: String,
+    pub vendor: String,
+    pub is_defender: bool,
+    /// Активен ли в реальном времени (`state == enabled`).
+    pub active: bool,
+    /// Запущен ли процесс/служба антивируса сейчас.
+    pub running: bool,
+    /// Статус из SecurityCenter2 (`enabled`/`disabled`/`snoozed`/`expired`/`unknown`).
+    pub state: AvState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signatures_up_to_date: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    /// Откуда получена версия: `defender_wmi` | `uninstall` | `file_version`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version_source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub install_path: Option<String>,
+    /// Источники обнаружения: `wsc`, `defender`, `uninstall`, `uninstall_auto`, `process`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub detected_by: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -151,6 +180,9 @@ pub struct SecurityReport {
     pub issues_detail: Vec<SecIssue>,
     pub blocks: Vec<CheckBlock>,
     pub av_products: Vec<AvProduct>,
+    /// Установленные антивирусы с версиями, путями установки и статусами `active`/`running` (как `vpn_clients`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub antiviruses: Vec<InstalledAv>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub defender: Option<DefenderDetails>,
     pub ransomware_mode: String,
@@ -164,6 +196,8 @@ pub struct SecurityReport {
 #[derive(Debug, Clone, Default)]
 pub struct RawSecurity {
     pub av_raw: Vec<(String, u32)>,
+    /// `displayName` → `pathToSignedProductExe` из `SecurityCenter2\AntiVirusProduct` (только реальные пути к exe).
+    pub av_paths: std::collections::BTreeMap<String, String>,
     pub fw_third_party: Vec<String>,
     pub defender: Option<DefenderDetails>,
     /// `None` — не прочитано; `Some(0)` выкл, `Some(1)` блок, `Some(2)` аудит.
@@ -221,10 +255,280 @@ pub fn normalize_vendor(display_name: &str) -> &'static str {
         "avast"
     } else if l.contains("malwarebytes") {
         "malwarebytes"
+    } else if l.contains("mcafee") {
+        "mcafee"
+    } else if l.contains("sophos") {
+        "sophos"
+    } else if l.contains("trend micro") || l.contains("trendmicro") {
+        "trendmicro"
+    } else if l.contains("crowdstrike") || l.contains("falcon") {
+        "crowdstrike"
+    } else if l.contains("sentinelone") || l.contains("sentinel agent") {
+        "sentinelone"
+    } else if l.contains("avira") {
+        "avira"
+    } else if l.contains("f-secure") || l.contains("fsecure") {
+        "fsecure"
+    } else if l.contains("comodo") {
+        "comodo"
+    } else if l.contains("webroot") {
+        "webroot"
+    } else if l.contains("emsisoft") {
+        "emsisoft"
+    } else if l.contains("hitmanpro") {
+        "hitmanpro"
+    } else if l.contains("g data") || l.contains("gdata") {
+        "gdata"
+    } else if l.contains("totalav") {
+        "totalav"
+    } else if l.contains("panda") {
+        "panda"
     } else if l.is_empty() {
         "none"
     } else {
         "other"
+    }
+}
+
+/// Является ли запись «Установки и удаления программ» антивирусом/EDR (исключаем VPN-продукты, менеджеры паролей и чистилки).
+pub fn is_antivirus_uninstall(display_name: &str) -> bool {
+    let l = display_name.trim().to_lowercase();
+    if l.is_empty() {
+        return false;
+    }
+    const EXCLUDE: &[&str] = &[
+        "vpn",
+        "secureline",
+        "password",
+        "cleanup",
+        "cleaner",
+        "browser",
+        "driver updater",
+        "safe kids",
+        "parental",
+        "domini vpn monitor",
+    ];
+    if EXCLUDE.iter().any(|bad| l.contains(bad)) {
+        return false;
+    }
+    const PATTERNS: &[&str] = &[
+        "antivirus",
+        "anti-virus",
+        "антивирус",
+        "endpoint security",
+        "internet security",
+        "total security",
+        "kaspersky",
+        "касперск",
+        "dr.web",
+        "drweb",
+        "eset",
+        "nod32",
+        "bitdefender",
+        "pro32",
+        "nano antivirus",
+        "norton 360",
+        "norton security",
+        "norton antivirus",
+        "avast",
+        "avg antivirus",
+        "avg internet",
+        "malwarebytes",
+        "mcafee",
+        "sophos",
+        "trend micro",
+        "crowdstrike",
+        "sentinelone",
+        "sentinel agent",
+        "avira",
+        "f-secure",
+        "comodo",
+        "webroot",
+        "emsisoft",
+        "hitmanpro",
+        "g data",
+        "totalav",
+        "panda dome",
+    ];
+    PATTERNS.iter().any(|p| l.contains(p))
+}
+
+fn uninstall_matches_av(display_name: &str, av: &AvProduct) -> bool {
+    if !is_antivirus_uninstall(display_name) {
+        return false;
+    }
+    let dl = display_name.to_lowercase();
+    let al = av.name.to_lowercase();
+    if dl.contains(&al) || al.contains(&dl) {
+        return true;
+    }
+    av.vendor != "other" && av.vendor != "none" && normalize_vendor(display_name) == av.vendor
+}
+
+/// Объединяет данные SecurityCenter2, Defender, реестра Uninstall и процессов в единый список `InstalledAv`.
+pub fn merge_installed_antiviruses(
+    av_products: &[AvProduct],
+    av_paths: &std::collections::BTreeMap<String, String>,
+    defender: Option<&DefenderDetails>,
+    uninstall: &[crate::vpn::UninstallEntry],
+    processes: &[String],
+) -> Vec<InstalledAv> {
+    let procs: Vec<String> = processes.iter().map(|p| p.to_lowercase()).collect();
+    let mut matched_u: Vec<usize> = Vec::new();
+    let mut out: Vec<InstalledAv> = Vec::new();
+
+    for av in av_products {
+        let mut detected_by = vec![if av.raw_state != 0 {
+            "wsc".to_string()
+        } else {
+            "defender".to_string()
+        }];
+
+        let u_match = if av.is_defender {
+            None
+        } else {
+            uninstall
+                .iter()
+                .enumerate()
+                .find(|(_, e)| uninstall_matches_av(&e.display_name, av))
+        };
+        if let Some((idx, _)) = u_match {
+            matched_u.push(idx);
+            detected_by.push("uninstall".into());
+        }
+
+        let wsc_exe = av_paths
+            .get(&av.name)
+            .map(|p| p.trim().trim_matches('"').to_string())
+            .filter(|p| !p.is_empty() && !p.contains("://"));
+        let icon_exe = u_match
+            .and_then(|(_, e)| e.display_icon.as_deref())
+            .and_then(crate::vpn::clean_icon_exe);
+
+        let exe_running = |path: &str| {
+            path.rsplit(['\\', '/'])
+                .next()
+                .filter(|bn| !bn.is_empty())
+                .is_some_and(|bn| procs.contains(&bn.to_lowercase()))
+        };
+
+        let proc_running = if av.is_defender {
+            procs.iter().any(|p| p == "msmpeng.exe")
+        } else {
+            wsc_exe.as_deref().is_some_and(exe_running)
+                || icon_exe.as_deref().is_some_and(exe_running)
+        };
+        if proc_running {
+            detected_by.push("process".into());
+        }
+        let active = av.state == AvState::Enabled;
+        let running = proc_running || active;
+
+        let (version, version_source) = if av.is_defender {
+            if let Some(v) = defender.and_then(|d| d.product_version.clone()) {
+                (Some(v), Some("defender_wmi".into()))
+            } else {
+                (None, None)
+            }
+        } else if let Some(v) = u_match.and_then(|(_, e)| e.display_version.clone()) {
+            (Some(v), Some("uninstall".into()))
+        } else if let Some(ref p) = wsc_exe
+            && let Some(v) = crate::vpn::file_version_path(std::path::Path::new(p))
+        {
+            (Some(v), Some("file_version".into()))
+        } else if let Some(ref p) = icon_exe
+            && let Some(v) = crate::vpn::file_version_path(std::path::Path::new(p))
+        {
+            (Some(v), Some("file_version".into()))
+        } else {
+            (None, None)
+        };
+
+        let install_path = u_match
+            .and_then(|(_, e)| e.install_location.clone())
+            .or(wsc_exe)
+            .or(icon_exe);
+
+        out.push(InstalledAv {
+            name: av.name.clone(),
+            vendor: av.vendor.clone(),
+            is_defender: av.is_defender,
+            active,
+            running,
+            state: av.state,
+            signatures_up_to_date: Some(av.signatures_up_to_date),
+            version,
+            version_source,
+            install_path,
+            detected_by,
+        });
+    }
+
+    // Дополнительно: антивирусы/сканеры из «Установки и удаления программ», не зарегистрированные в SecurityCenter2
+    for (idx, e) in uninstall.iter().enumerate() {
+        if matched_u.contains(&idx) || !is_antivirus_uninstall(&e.display_name) {
+            continue;
+        }
+        let icon_exe = e
+            .display_icon
+            .as_deref()
+            .and_then(crate::vpn::clean_icon_exe);
+        let running = icon_exe
+            .as_deref()
+            .and_then(|p| p.rsplit(['\\', '/']).next())
+            .filter(|bn| !bn.is_empty())
+            .is_some_and(|bn| procs.contains(&bn.to_lowercase()));
+        let (version, version_source) = if let Some(v) = e.display_version.clone() {
+            (Some(v), Some("uninstall".into()))
+        } else if let Some(ref p) = icon_exe
+            && let Some(v) = crate::vpn::file_version_path(std::path::Path::new(p))
+        {
+            (Some(v), Some("file_version".into()))
+        } else {
+            (None, None)
+        };
+        let vendor = normalize_vendor(&e.display_name).to_string();
+        let mut detected_by = vec!["uninstall_auto".to_string()];
+        if running {
+            detected_by.insert(0, "process".to_string());
+        }
+        out.push(InstalledAv {
+            name: e.display_name.clone(),
+            is_defender: vendor == "defender",
+            vendor,
+            active: false,
+            running,
+            state: AvState::Unknown,
+            signatures_up_to_date: None,
+            version,
+            version_source,
+            install_path: e.install_location.clone().or(icon_exe),
+            detected_by,
+        });
+    }
+
+    out
+}
+
+/// Быстро собирает список установленных антивирусов (из готового `SecurityReport` или живых Uninstall/процессов).
+pub fn installed_antiviruses(report: Option<&SecurityReport>) -> Vec<InstalledAv> {
+    if let Some(rep) = report
+        && !rep.antiviruses.is_empty()
+    {
+        return rep.antiviruses.clone();
+    }
+    let uninstall = crate::vpn::uninstall_entries();
+    let procs = crate::vpn::processes();
+    let empty_paths = std::collections::BTreeMap::new();
+    match report {
+        Some(rep) => merge_installed_antiviruses(
+            &rep.av_products,
+            &empty_paths,
+            rep.defender.as_ref(),
+            &uninstall,
+            &procs,
+        ),
+        None => merge_installed_antiviruses(&[], &empty_paths, None, &uninstall, &procs),
     }
 }
 
@@ -925,6 +1229,7 @@ pub fn evaluate(raw: &RawSecurity, now_ms: i64) -> SecurityReport {
         issues_detail,
         blocks,
         av_products,
+        antiviruses: vec![],
         defender: raw.defender.clone(),
         ransomware_mode: ransom_mode,
         bitlocker,
@@ -1030,7 +1335,17 @@ pub fn open_action(target: &str) -> Result<(), String> {
 /// Собирает диагностику безопасности на текущем ПК (без прав администратора).
 pub fn collect() -> SecurityReport {
     let raw = collect_raw();
-    evaluate(&raw, crate::metrics::now_ms())
+    let mut rep = evaluate(&raw, crate::metrics::now_ms());
+    let uninstall = crate::vpn::uninstall_entries();
+    let procs = crate::vpn::processes();
+    rep.antiviruses = merge_installed_antiviruses(
+        &rep.av_products,
+        &raw.av_paths,
+        rep.defender.as_ref(),
+        &uninstall,
+        &procs,
+    );
+    rep
 }
 
 #[cfg(not(windows))]
@@ -1123,6 +1438,7 @@ fn collect_raw() -> RawSecurity {
         behavior: None,
         tamper: None,
         cloud: None,
+        product_version: None,
         sig_version: None,
         sig_age_hours: None,
         last_quick_scan_days: None,
@@ -1179,7 +1495,7 @@ try {
   $avs = Get-CimInstance -Namespace root\SecurityCenter2 -ClassName AntiVirusProduct
   foreach ($a in @($avs)) {
     if ($a -and $a.displayName) {
-      $out.av += @{ n = [string]$a.displayName; s = [uint32]$a.productState }
+      $out.av += @{ n = [string]$a.displayName; s = [uint32]$a.productState; p = [string]$a.pathToSignedProductExe }
     }
   }
 } catch {}
@@ -1203,6 +1519,7 @@ try {
       rt = [bool]$d.RealTimeProtectionEnabled
       bm = [bool]$d.BehaviorMonitorEnabled
       tp = [bool]$d.IsTamperProtected
+      prod_ver = [string]$d.AMProductVersion
       ver = [string]$d.AntivirusSignatureVersion
       sig_h = $sigH
       qs_d = $qsD
@@ -1289,6 +1606,9 @@ $out | ConvertTo-Json -Depth 4 -Compress
             for item in arr {
                 if let (Some(n), Some(s)) = (item["n"].as_str(), item["s"].as_u64()) {
                     raw.av_raw.push((n.to_string(), s as u32));
+                    if let Some(p) = item["p"].as_str().map(str::trim).filter(|p| !p.is_empty()) {
+                        raw.av_paths.insert(n.to_string(), p.to_string());
+                    }
                 }
             }
         }
@@ -1312,6 +1632,9 @@ $out | ConvertTo-Json -Depth 4 -Compress
             }
             if let Some(b) = d["tp"].as_bool() {
                 def.tamper = Some(b);
+            }
+            if let Some(pv) = d["prod_ver"].as_str().filter(|s| !s.is_empty()) {
+                def.product_version = Some(pv.to_string());
             }
             if let Some(ver) = d["ver"].as_str().filter(|s| !s.is_empty()) {
                 def.sig_version = Some(ver.to_string());
@@ -1373,6 +1696,7 @@ mod tests {
     fn healthy_raw() -> RawSecurity {
         RawSecurity {
             av_raw: vec![("Windows Defender".into(), 397568)],
+            av_paths: std::collections::BTreeMap::new(),
             fw_third_party: vec![],
             defender: Some(DefenderDetails {
                 running_mode: Some("Normal".into()),
@@ -1380,6 +1704,7 @@ mod tests {
                 behavior: Some(true),
                 tamper: Some(true),
                 cloud: Some(true),
+                product_version: Some("4.18.26100.4".into()),
                 sig_version: Some("1.463.546.0".into()),
                 sig_age_hours: Some(4),
                 last_quick_scan_days: Some(2),
@@ -1528,5 +1853,59 @@ mod tests {
             Some(SecurityAction::Uri("ms-settings:deviceencryption"))
         );
         assert_eq!(resolve_action("cmd.exe", false), None);
+    }
+
+    #[test]
+    fn merges_wsc_defender_and_uninstall_antiviruses_excluding_vpn_apps() {
+        let rep = evaluate(&healthy_raw(), 1_764_000_000_000);
+        let uninstall = vec![
+            crate::vpn::UninstallEntry {
+                display_name: "Malwarebytes version 5.1.11".into(),
+                display_version: Some("5.1.11".into()),
+                install_location: Some("C:\\Program Files\\Malwarebytes\\Anti-Malware\\".into()),
+                display_icon: Some(
+                    "C:\\Program Files\\Malwarebytes\\Anti-Malware\\mbam.exe".into(),
+                ),
+            },
+            // VPN-продукты от антивирусных вендоров не должны попадать в список антивирусов
+            crate::vpn::UninstallEntry {
+                display_name: "Kaspersky VPN Secure Connection".into(),
+                display_version: Some("21.18.5".into()),
+                install_location: None,
+                display_icon: None,
+            },
+            crate::vpn::UninstallEntry {
+                display_name: "Bitdefender VPN".into(),
+                display_version: Some("26.0".into()),
+                install_location: None,
+                display_icon: None,
+            },
+            crate::vpn::UninstallEntry {
+                display_name: "Domini VPN Monitor".into(),
+                display_version: Some("0.16.0".into()),
+                install_location: None,
+                display_icon: None,
+            },
+        ];
+        let avs = merge_installed_antiviruses(
+            &rep.av_products,
+            &std::collections::BTreeMap::new(),
+            rep.defender.as_ref(),
+            &uninstall,
+            &["MsMpEng.exe".into(), "mbam.exe".into()],
+        );
+        assert_eq!(
+            avs.len(),
+            2,
+            "должны быть Defender и Malwarebytes, без VPN-приложений"
+        );
+        assert_eq!(avs[0].vendor, "defender");
+        assert!(avs[0].active && avs[0].running);
+        assert_eq!(avs[0].version.as_deref(), Some("4.18.26100.4"));
+        assert_eq!(avs[0].version_source.as_deref(), Some("defender_wmi"));
+        assert_eq!(avs[1].vendor, "malwarebytes");
+        assert!(!avs[1].active && avs[1].running);
+        assert_eq!(avs[1].version.as_deref(), Some("5.1.11"));
+        assert_eq!(avs[1].version_source.as_deref(), Some("uninstall"));
     }
 }

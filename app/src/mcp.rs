@@ -122,6 +122,8 @@ pub fn llms_txt(base_url: &str, version: &str) -> String {
 - `GET {base}/api/history?range=day|week|month` — сырые записи истории (до 30 дней)
 - `GET {base}/api/issues?range=week|month|all` — накопленные критичные и типичные проблемы (до 90 дней)
 - `GET {base}/api/vpn-clients` — установленные клиенты VPN (топ-25 + реестр программ Windows), версии и статус `running`/`active`
+- `GET {base}/api/security?fresh=false` — полный статус защиты ПК (антивирусы, CFA, BitLocker, брандмауэр, обновления Windows)
+- `GET {base}/api/antiviruses` — установленные антивирусы (SecurityCenter2 + реестр программ Windows), версии и статус `active`/`running`
 - `GET {base}/api/summary` — текстовая сводка + окружение + клиенты за 7 дней
 - `GET {base}/api/diagnostics` — последний отчёт диагностики
 - `GET {base}/api/log?lines=200` — хвост лога

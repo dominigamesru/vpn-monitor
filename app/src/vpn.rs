@@ -286,6 +286,16 @@ pub fn processes() -> Vec<String> {
     platform::processes()
 }
 
+/// Системный список программ из «Установки и удаления программ» Windows (реестр Uninstall).
+pub fn uninstall_entries() -> Vec<UninstallEntry> {
+    platform::uninstall_entries()
+}
+
+/// Читает `FileVersionInfo` произвольного `.exe` на диске (без запуска процесса).
+pub fn file_version_path(path: &std::path::Path) -> Option<String> {
+    platform::file_version_path(path)
+}
+
 /// Запись из системного списка «Установка и удаление программ» Windows (реестр Uninstall).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UninstallEntry {
@@ -530,8 +540,8 @@ pub fn installed(rules: &[VpnClientRule]) -> Vec<Installed> {
         };
         let running = icon_exe
             .as_deref()
-            .and_then(|p| std::path::Path::new(p).file_name())
-            .and_then(|n| n.to_str())
+            .and_then(|p| p.rsplit(['\\', '/']).next())
+            .filter(|n| !n.is_empty())
             .is_some_and(|exe_name| procs.contains(&exe_name.to_lowercase()));
         let install_path = e
             .install_location
