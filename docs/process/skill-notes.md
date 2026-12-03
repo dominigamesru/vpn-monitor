@@ -25,8 +25,8 @@
 | все / rules/rust.md | **перенесено 2026-12-01 (CLAUDE.md, rules/rust.md)** — внешние идентификаторы (имена `.exe`, пути установки, адаптеры, бренды устройств, LDAP-схемы) **не придумывать из головы**: проверять на живой среде или по документации вендора и выносить списки в `settings.json`, а не хардкодить | ретро 2026-12-01 (v0.13.0): захардкодили `Antigravity.exe` вместо `Antigravity IDE.exe` / `agy.exe`; тест на придуманной строке спрятал баг |
 | web-ui / rules/web.md | **перенесено 2026-12-01 (rules/web.md)** — для `<input type="password">` в WebView2 (Edge) обязательно скрывать нативный глаз `::-ms-reveal` / `::-ms-clear`, если есть своя кнопка «Показать» | ретро 2026-12-01 (v0.13.0): наслоение «Показать» и глаза Edge в мастере (не видно в Chromium) |
 | rules/rust.md | **перенесено 2026-12-01 (rules/rust.md)** — в ответах MCP-инструментов дублировать ключевые структурированные данные в текстовый `content`, а не прятать их только в `structuredContent` | ретро 2026-12-01 (v0.13.0): MCP-клиенты игнорировали `structuredContent` у `vpn_status` |
-| rules/rust.md | Windows-пути в кросс-платформенном коде резать через `.rsplit(['\\', '/']).next()`, а не `std::path::Path::file_name()` | ретро 2026-12-03 (v0.16.1, PR #48): Linux CI упал на тесте с путём `C:\...\foo.exe` |
-| rules/rust.md | в GUI-бинарнике Windows (`windows_subsystem = "windows"`) перед `AttachConsole` проверять, не перенаправлен ли уже `stdout` (`GetStdHandle` + `GetFileType != FILE_TYPE_UNKNOWN`), и тестировать CLI через реальный pipe в Windows CI | ретро 2026-12-03 (v0.16.2): `AttachConsole` ломал захват `stdout` в PowerShell и Python `subprocess` |
+| rules/rust.md | **перенесено 2026-12-03 (rules/rust.md)** — Windows-пути в кросс-платформенном коде резать через `.rsplit(['\\', '/']).next()`, а не `std::path::Path::file_name()` | ретро 2026-12-03 (v0.16.1, PR #48): Linux CI упал на тесте с путём `C:\...\foo.exe` |
+| rules/rust.md | **перенесено 2026-12-03 (rules/rust.md)** — в GUI-бинарнике Windows (`windows_subsystem = "windows"`) перед `AttachConsole` проверять, не перенаправлен ли уже `stdout` (`GetStdHandle` + `GetFileType != FILE_TYPE_UNKNOWN`), и тестировать CLI через реальный pipe в Windows CI | ретро 2026-12-03 (v0.16.2): `AttachConsole` ломал захват `stdout` в PowerShell и Python `subprocess` |
 
 **2026-11-03, решение заказчика:** кандидаты 2–9 перенесены (rules/rust.md — `json!`, одна логика, повтор;
 ux-scenarios — что за число, аудитория поля; web-ui — префиксы классов, мок по настоящим ответам; release — ветка
@@ -34,3 +34,5 @@ ux-scenarios — что за число, аудитория поля; web-ui —
 страховаться».
 
 **2026-12-01, решение заказчика:** 3 кандидата по ретро v0.13.0 перенесены в `CLAUDE.md`, `.claude/rules/rust.md` и `.claude/rules/web.md`.
+
+**2026-12-03, решение заказчика:** 2 кандидата по ретро v0.14.0–v0.16.2 перенесены в `.claude/rules/rust.md`.

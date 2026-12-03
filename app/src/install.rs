@@ -135,6 +135,7 @@ pub fn uninstall_cli(quiet: bool) {
     let _ = win::autostart_remove();
     let _ = win::desktop_shortcut_remove();
     let _ = vpn_monitor::creds::delete_ad();
+    let _ = std::fs::remove_file(dir.join(vpn_monitor::creds::API_TOKEN_FILE));
     let _ = win::unregister_uninstall();
     let _ = win::unregister_notifications();
     win::mark_uninstalled(&dir);

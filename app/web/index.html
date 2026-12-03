@@ -542,8 +542,9 @@ pre.log { background: var(--surface-2); border-radius: 10px; padding: 12px; over
   <section data-tab="agent" hidden>
     <div class="card">
       <h2>Подключить к своему AI-агенту</h2>
-      <p class="sub">Агент (Claude Code, Claude Desktop, ChatGPT Codex) сможет сам спросить «что с VPN?», собрать отчёт для
-        поддержки, показать историю и позвать вас уведомлением. Сервер слушает только этот компьютер; паролей и токенов в ответах нет.</p>
+      <p class="sub">Агент (Claude Code, Claude Desktop, Antigravity, ChatGPT Codex) сможет сам спросить «что с VPN?», собрать отчёт для
+        поддержки, показать историю и позвать вас уведомлением. Сервер слушает только <code>127.0.0.1</code>; весь API и MCP защищены
+        постоянным пользовательским Bearer-токеном из <code>%LOCALAPPDATA%\DominiVPNMonitor\api.token</code> (в команды ниже он уже подставлен).</p>
       <div class="agent">
         <div>
           <h3>Claude Code (терминал, VS Code)</h3>
@@ -579,7 +580,7 @@ pre.log { background: var(--surface-2); border-radius: 10px; padding: 12px; over
       </div>
       <div class="card">
         <h2>API для скриптов и /llms.txt</h2>
-        <p class="sub">Карта для любых AI-агентов: <a id="llmsLink" href="/llms.txt" target="_blank" rel="noopener">/llms.txt</a> · справка HTTP API: <a id="apiHelp" href="/api/help" target="_blank" rel="noopener">/api/help</a>. Меняющие запросы — POST с заголовком <code>X-Domini-VPN-Monitor: 1</code>.</p>
+        <p class="sub">Карта для любых AI-агентов: <a id="llmsLink" href="/llms.txt" target="_blank" rel="noopener">/llms.txt</a> · справка HTTP API: <a id="apiHelp" href="/api/help" target="_blank" rel="noopener">/api/help</a> (открываются без токена). Все остальные <code>/api/*</code> и <code>POST /mcp</code> требуют <code>Authorization: Bearer &lt;token&gt;</code> из <code>%LOCALAPPDATA%\DominiVPNMonitor\api.token</code>.</p>
         <pre class="code" id="cmdCurl"></pre>
       </div>
     </div>
@@ -721,15 +722,18 @@ async function refreshApiToken() {
 async function api(path, opts = {}, _retried = false) {
   const init = { ...opts, headers: { ...(opts.headers || {}) } };
   const isMut = !!(init.method && init.method !== "GET");
+  if (API_TOKEN) {
+    init.headers["Authorization"] = `Bearer ${API_TOKEN}`;
+    init.headers["X-Domini-Token"] = API_TOKEN;
+  }
   if (isMut) {
     init.headers["X-Domini-VPN-Monitor"] = "1";
-    if (API_TOKEN) init.headers["X-Domini-Token"] = API_TOKEN;
     if (!init.headers["Content-Type"]) init.headers["Content-Type"] = "application/json";
   }
   const r = await fetch(path, init);
-  // После автообновления / перезапуска приложения сессионный токен меняется:
-  // молча подтягиваем свежий токен из GET / и повторяем POST 1 раз, чтобы кнопки не «молчали» без F5.
-  if (r.status === 403 && isMut && !_retried && await refreshApiToken()) {
+  // После автообновления / перезапуска приложения токен мог обновиться:
+  // молча подтягиваем свежий токен из GET / и повторяем запрос 1 раз, чтобы интерфейс не «молчал» без F5.
+  if ((r.status === 401 || r.status === 403) && !_retried && await refreshApiToken()) {
     return api(path, opts, true);
   }
   return (r.headers.get("content-type") || "").includes("json") ? r.json() : r.text();
@@ -1656,7 +1660,20 @@ async function openSupport(pre) {
     try { await navigator.clipboard.writeText(await api("/api/summary")); } catch {}
     // после await браузер может не дать открыть окно сам — даём ссылку и архив для прикрепления
     const link = supDraft?.portal_url && /^https:\/\//.test(supDraft.portal_url) ? el("a", { href: supDraft.portal_url, target: "_blank", rel: "noopener", text: "Открыть портал Jira" }) : null;
-    const zipLink = el("a", { href: "/api/support/bundle.zip", download: "vpn-monitor-bundle.zip", text: "Скачать пакет (.zip)" });
+    const zipLink = el("button", { class: "btn ghost sm", type: "button", text: "Скачать пакет (.zip)" });
+    zipLink.addEventListener("click", async () => {
+      zipLink.disabled = true;
+      try {
+        const headers = API_TOKEN ? { Authorization: `Bearer ${API_TOKEN}`, "X-Domini-Token": API_TOKEN } : {};
+        const resp = await fetch("/api/support/bundle.zip", { headers });
+        if (!resp.ok) throw new Error(String(resp.status));
+        const blob = await resp.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a"); a.href = url; a.download = "vpn-monitor-bundle.zip"; a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 5000);
+      } catch {}
+      zipLink.disabled = false;
+    });
     if (pre) location.hash = "#settings/diagnostics";
     $("#supResult").replaceChildren(`Отправить запрос из приложения нельзя: ${supDraft?.reason || "приложение не ответило"}. Сводка скопирована — вставьте её в форму и приложите пакет. `, zipLink, link ? " · " : "", ...[link].filter(Boolean)); return; }
   $("#supWho").textContent = `От вашего имени (${supDraft.login}) в Jira Service Desk. После создания заявка откроется в браузере.`;
@@ -1708,7 +1725,7 @@ $("#supForm").addEventListener("submit", async (e) => { e.preventDefault(); cons
       zipBtn.disabled = true; zipBtn.textContent = "2. Собираю пакет…";
       try {
         const headers = { "Content-Type": "application/json", "X-Domini-VPN-Monitor": "1" };
-        if (API_TOKEN) headers["X-Domini-Token"] = API_TOKEN;
+        if (API_TOKEN) { headers["Authorization"] = `Bearer ${API_TOKEN}`; headers["X-Domini-Token"] = API_TOKEN; }
         const resp = await fetch("/api/support/bundle.zip", { method: "POST", headers, body: JSON.stringify({ summary: $("#supSummary").value, description: $("#supDesc").value, attach }) });
         const blob = await resp.blob();
         const url = URL.createObjectURL(blob);
@@ -1752,11 +1769,20 @@ async function news() { if (!S || S.prefs.last_seen_version === S.version) retur
 // ---------- AI-АГЕНТ ----------
 function renderAgent() {
   const base = `http://${location.host}`;
-  $("#cmdCode").textContent = `claude mcp add --transport http domini-vpn-monitor ${base}/mcp`;
-  $("#cmdCodex").textContent = `codex mcp add domini-vpn-monitor --url ${base}/mcp`;
-  $("#cmdCodexToml").textContent = `[mcp_servers.domini-vpn-monitor]\nurl = "${base}/mcp"`;
-  $("#cmdDesktop").textContent = JSON.stringify({ mcpServers: { "domini-vpn-monitor": { type: "http", url: `${base}/mcp` } } }, null, 2);
-  $("#cmdCurl").textContent = `curl ${base}/llms.txt\ncurl ${base}/api/state\ncurl ${base}/api/summary`;
+  const tok = API_TOKEN || "<токен из %LOCALAPPDATA%\\DominiVPNMonitor\\api.token>";
+  $("#cmdCode").textContent = `claude mcp add --transport http --header "Authorization: Bearer ${tok}" domini-vpn-monitor ${base}/mcp`;
+  $("#cmdCodex").textContent = `# Сохраните токен в переменную окружения или укажите http_headers в ~/.codex/config.toml:\ncodex mcp add domini-vpn-monitor --url ${base}/mcp --bearer-token-env-var VPN_MONITOR_API_TOKEN`;
+  $("#cmdCodexToml").textContent = `[mcp_servers.domini-vpn-monitor]\nurl = "${base}/mcp"\nhttp_headers = { Authorization = "Bearer ${tok}" }`;
+  $("#cmdDesktop").textContent = JSON.stringify({
+    mcpServers: {
+      "domini-vpn-monitor": {
+        type: "http",
+        url: `${base}/mcp`,
+        headers: { Authorization: `Bearer ${tok}` },
+      },
+    },
+  }, null, 2);
+  $("#cmdCurl").textContent = `# PowerShell — читаем токен из пользовательского файла:\n$tok = (Get-Content "$env:LOCALAPPDATA\\DominiVPNMonitor\\api.token").Trim()\ncurl.exe ${base}/llms.txt\ncurl.exe -H "Authorization: Bearer $tok" ${base}/api/state\ncurl.exe -H "Authorization: Bearer $tok" ${base}/api/issues\ncurl.exe -H "Authorization: Bearer $tok" ${base}/api/security`;
   document.querySelectorAll(".copyi").forEach((b) => { if (!b.firstChild) b.append(svgIcon(COPY_D)); });
 }
 const COPY_D = "M9 9h10v10H9zM5 15V5h10", CHECK_D = "M5 12l5 5 9-10";
@@ -1981,7 +2007,7 @@ async function uploadAdminZip(file) {
   try {
     const buf = await file.arrayBuffer();
     const headers = { "X-Domini-VPN-Monitor": "1", "Content-Type": "application/zip", "X-Bundle-Name": encodeURIComponent(file.name || "vpn-monitor-bundle.zip") };
-    if (API_TOKEN) headers["X-Domini-Token"] = API_TOKEN;
+    if (API_TOKEN) { headers["Authorization"] = `Bearer ${API_TOKEN}`; headers["X-Domini-Token"] = API_TOKEN; }
     const r = await fetch("/api/admin/bundles/upload", { method: "POST", headers, body: buf });
     const data = await r.json();
     if (!r.ok || data.error) { errEl.textContent = data.error || `Ошибка ${r.status}`; errEl.hidden = false; return; }

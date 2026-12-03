@@ -1,7 +1,34 @@
 # VPN Monitor — локальный API (для скриптов и ИИ-агентов)
 
-Адрес: `http://127.0.0.1:{port}` — только с этой машины. Меняющие запросы (POST, DELETE) требуют заголовка
-`X-Domini-VPN-Monitor: 1`. Ответы — JSON (UTF-8), обратно совместимы: поля только добавляются. Секретов в ответах нет.
+Адрес: `http://127.0.0.1:{port}` — сервер слушает **строго loopback (`127.0.0.1`)**, по сети снаружи недоступен.
+Ответы — JSON (UTF-8), обратно совместимы: поля только добавляются. Секретов (паролей AD, токенов) в ответах нет.
+
+## Авторизация (Bearer-токен, v0.16.3+)
+
+Все маршруты `/api/*` (кроме публичной справки `GET /api/help` и `GET /llms.txt`) и `POST /mcp` требуют
+постоянный пользовательский **Bearer-токен** в заголовке:
+
+```http
+Authorization: Bearer <token>
+```
+
+**Откуда взять токен (для локальных сервисов, скриптов и LLM):**
+- Файл: `%LOCALAPPDATA%\DominiVPNMonitor\api.token` (1 строка, 64 hex-символа; создаётся автоматически при запуске или `--setup` и сохраняется между перезапусками и обновлениями).
+- PowerShell:
+  ```powershell
+  $tok = (Get-Content "$env:LOCALAPPDATA\DominiVPNMonitor\api.token").Trim()
+  Invoke-RestMethod -Headers @{ Authorization = "Bearer $tok" } http://127.0.0.1:{port}/api/state
+  ```
+- Python:
+  ```python
+  import os, pathlib, urllib.request
+  tok = (pathlib.Path(os.environ["LOCALAPPDATA"]) / "DominiVPNMonitor" / "api.token").read_text().strip()
+  req = urllib.request.Request("http://127.0.0.1:{port}/api/state", headers={"Authorization": f"Bearer {tok}"})
+  ```
+- При передаче `Authorization: Bearer <token>` дополнительный заголовок `X-Domini-VPN-Monitor: 1` для `POST`/`DELETE` не обязателен (для UI также поддерживается `X-Domini-Token` + `X-Domini-VPN-Monitor: 1`).
+- Без токена сервер отвечает `401 Unauthorized` с подсказкой пути к `api.token`.
+
+## Эндпоинты
 
 | Метод | Адрес | Что делает |
 |---|---|---|
@@ -40,13 +67,15 @@
 name: vpn-monitor
 description: Состояние VPN в офис Domini на этой машине — проверить, запустить проверку, посмотреть историю.
 ---
-1. Состояние: `curl -s http://127.0.0.1:{port}/api/state` — смотри `snapshot.color`, `snapshot.badge`, `snapshot.score`.
-   `badge = novpn` — VPN не включён; `weak` — плохой сам интернет; иначе оценка 1–99 (≥70 — хорошо).
-2. Проверить сейчас: `curl -s -X POST -H "X-Domini-VPN-Monitor: 1" http://127.0.0.1:{port}/api/check`, подождать, пока
+1. Токен: прочитать одну строку из `%LOCALAPPDATA%\DominiVPNMonitor\api.token` и передавать в заголовке
+   `Authorization: Bearer <token>` для всех запросов к `/api/*` и `POST /mcp`.
+2. Состояние: `curl -s -H "Authorization: Bearer $TOK" http://127.0.0.1:{port}/api/state` — смотри `snapshot.color`,
+   `snapshot.badge`, `snapshot.score`. `badge = novpn` — VPN не включён; `weak` — плохой сам интернет; иначе оценка 1–99 (≥70 — хорошо).
+3. Проверить сейчас: `curl -s -X POST -H "Authorization: Bearer $TOK" http://127.0.0.1:{port}/api/check`, подождать, пока
    `/api/state` → `checking: false`.
-3. Почему плохо: `POST /api/diagnostics`, затем `GET /api/diagnostics` до `running: false`; по каждой цели — шаги
+4. Почему плохо: `POST /api/diagnostics`, затем `GET /api/diagnostics` до `running: false`; по каждой цели — шаги
    (DNS, маршрут, TCP, HTTP, вход) и `hint`.
-4. История: `/api/history?range=day` — ищи записи с `b = novpn`, `lat` выше `thresholds.latency_bad_ms`, `spd` ниже
+5. История: `/api/history?range=day` — ищи записи с `b = novpn`, `lat` выше `thresholds.latency_bad_ms`, `spd` ниже
    `thresholds.speed_bad_mbps`.
 Порт — 5151; если занят, приложение берёт следующий (до 5160).
 ```

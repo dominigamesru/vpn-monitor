@@ -274,9 +274,131 @@ mod store {
     }
 }
 
+/// Имя файла постоянного пользовательского Bearer-токена для локального HTTP API и MCP (ADR 0026).
+pub const API_TOKEN_FILE: &str = "api.token";
+
+/// Читает токен из `dir/api.token` или создаёт новый криптостойкий 256-битный hex-токен (64 символа).
+/// Токен постоянный для текущего пользователя Windows, чтобы подключённые MCP-клиенты не ломались после
+/// перезапуска или автообновления. Папка `%LOCALAPPDATA%\DominiVPNMonitor` доступна только текущему пользователю.
+pub fn load_or_create_api_token(dir: &std::path::Path) -> String {
+    let path = dir.join(API_TOKEN_FILE);
+    if let Ok(raw) = std::fs::read_to_string(&path) {
+        let tok = raw.trim();
+        if is_valid_api_token_format(tok) {
+            return tok.to_string();
+        }
+    }
+    let tok = generate_api_token();
+    let _ = std::fs::create_dir_all(dir);
+    if let Err(e) = write_private_file(&path, &format!("{tok}\n")) {
+        crate::warn!("api", "не записать {}: {e}", path.display());
+    } else {
+        crate::info!("api", "создан локальный Bearer-токен ({})", path.display());
+    }
+    tok
+}
+
+/// Проверяет, что строка похожа на валидный токен из `api.token` (32..=128 ASCII-символов без пробелов).
+pub fn is_valid_api_token_format(s: &str) -> bool {
+    (32..=128).contains(&s.len())
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// Генерирует 256-битный криптостойкий hex-токен (64 символа) из системного CSPRNG.
+pub fn generate_api_token() -> String {
+    let mut bytes = [0u8; 32];
+    if !os_random_bytes(&mut bytes) {
+        use sha2::{Digest, Sha256};
+        let mut h = Sha256::new();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        h.update(now.to_le_bytes());
+        h.update(std::process::id().to_le_bytes());
+        let addr = (&bytes as *const [u8; 32]) as usize;
+        h.update(addr.to_le_bytes());
+        bytes.copy_from_slice(&h.finalize());
+    }
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Извлекает токен из заголовка `Authorization: Bearer <token>` (регистронезависимо к схеме `Bearer`).
+pub fn extract_bearer(header_val: &str) -> Option<&str> {
+    let trimmed = header_val.trim();
+    let (scheme, rest) = trimmed.split_once(char::is_whitespace)?;
+    if !scheme.eq_ignore_ascii_case("bearer") {
+        return None;
+    }
+    let tok = rest.trim();
+    (!tok.is_empty()).then_some(tok)
+}
+
+/// Сравнение секретов за постоянное время (защита от timing-атак).
+pub fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+#[cfg(windows)]
+fn os_random_bytes(buf: &mut [u8]) -> bool {
+    #[link(name = "advapi32")]
+    unsafe extern "system" {
+        fn SystemFunction036(buf: *mut u8, len: u32) -> u8;
+    }
+    // SAFETY: `buf` валиден на `buf.len()` байт; RtlGenRandom заполняет переданный буфер.
+    unsafe { SystemFunction036(buf.as_mut_ptr(), buf.len() as u32) != 0 }
+}
+
+#[cfg(not(windows))]
+fn os_random_bytes(buf: &mut [u8]) -> bool {
+    use std::io::Read;
+    std::fs::File::open("/dev/urandom")
+        .and_then(|mut f| f.read_exact(buf))
+        .is_ok()
+}
+
+fn write_private_file(path: &std::path::Path, content: &str) -> std::io::Result<()> {
+    std::fs::write(path, content)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn api_token_persists_and_extracts_bearer() {
+        let dir = std::env::temp_dir().join(format!("vpnmon-api-tok-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let t1 = load_or_create_api_token(&dir);
+        assert_eq!(t1.len(), 64);
+        assert!(is_valid_api_token_format(&t1));
+        let t2 = load_or_create_api_token(&dir);
+        assert_eq!(t1, t2, "токен должен сохраняться между перезапусками");
+        assert_eq!(extract_bearer(&format!("Bearer {t1}")), Some(t1.as_str()));
+        assert_eq!(
+            extract_bearer(&format!("bearer   {t1}  ")),
+            Some(t1.as_str())
+        );
+        assert_eq!(extract_bearer("Basic abc"), None);
+        assert_eq!(extract_bearer("Bearer "), None);
+        assert!(ct_eq(t1.as_bytes(), t2.as_bytes()));
+        assert!(!ct_eq(t1.as_bytes(), b"wrong"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn debug_hides_secrets() {

@@ -27,6 +27,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.request
 
 
@@ -173,30 +174,69 @@ def check_quiet_install_and_tray_in_ci(src_exe: pathlib.Path) -> None:
         assert rep.get("ok") is True and rep.get("quiet") is True and rep.get("started") is False, rep
         install_dir = tmp_path / "DominiVPNMonitor"
         installed_exe = install_dir / "domini-vpn-monitor.exe"
+        token_file = install_dir / "api.token"
         assert installed_exe.exists(), "domini-vpn-monitor.exe не установлен"
         assert (install_dir / "settings.json").exists(), "settings.json не установлен"
         assert (install_dir / "secrets.env").exists(), "secrets.env не создан"
-        print("OK [CI 1/3]: --quiet --no-start тихо поставил файлы и вернул JSON")
+        assert token_file.exists(), "api.token не создан при тихой установке"
+        api_token = token_file.read_text(encoding="utf-8").strip()
+        assert len(api_token) == 64, f"ожидали 64-hex api.token, получили длину {len(api_token)}"
+        print("OK [CI 1/3]: --quiet --no-start тихо поставил файлы, создал api.token и вернул JSON")
 
         # 7c. Запуск --tray --first-run --quiet не должен поднимать мастер WebView2 автоматически
         proc = subprocess.Popen([str(installed_exe), "--tray", "--first-run", "--quiet"], cwd=install_dir, env=env)
         try:
-            api_ok = False
+            api_port = None
             deadline = time.time() + 45
             while time.time() < deadline:
                 for port in range(5151, 5161):
                     try:
-                        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/state", timeout=3) as resp:
+                        req = urllib.request.Request(
+                            f"http://127.0.0.1:{port}/api/state",
+                            headers={"Authorization": f"Bearer {api_token}"},
+                        )
+                        with urllib.request.urlopen(req, timeout=3) as resp:
                             st = json.loads(resp.read().decode("utf-8"))
                             if st.get("version"):
-                                api_ok = True
+                                api_port = port
                                 break
                     except Exception:
                         continue
-                if api_ok:
+                if api_port is not None:
                     break
                 time.sleep(1.5)
-            assert api_ok, "--tray --first-run --quiet не поднял локальный API за 45 с"
+            assert api_port is not None, "--tray --first-run --quiet не поднял локальный API за 45 с"
+
+            # Проверяем Bearer-защиту /api/* и POST /mcp (401 без токена, 200 с токеном) и публичность /api/help + /llms.txt
+            for unauth_url, unauth_data in (
+                (f"http://127.0.0.1:{api_port}/api/state", None),
+                (f"http://127.0.0.1:{api_port}/mcp", b'{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}'),
+            ):
+                req = urllib.request.Request(
+                    unauth_url,
+                    data=unauth_data,
+                    headers={"Content-Type": "application/json"} if unauth_data else {},
+                )
+                try:
+                    urllib.request.urlopen(req, timeout=5)
+                    raise AssertionError(f"{unauth_url} без Bearer-токена вернул 200 вместо 401")
+                except urllib.error.HTTPError as e:
+                    assert e.code == 401, f"{unauth_url} без токена вернул {e.code} вместо 401"
+
+            for doc_url in (f"http://127.0.0.1:{api_port}/api/help", f"http://127.0.0.1:{api_port}/llms.txt"):
+                with urllib.request.urlopen(doc_url, timeout=5) as resp:
+                    doc_body = resp.read().decode("utf-8")
+                    assert "api.token" in doc_body and "Bearer" in doc_body, f"{doc_url} не описывает api.token"
+
+            mcp_req = urllib.request.Request(
+                f"http://127.0.0.1:{api_port}/mcp",
+                data=b'{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}',
+                headers={"Content-Type": "application/json", "Authorization": f"Bearer {api_token}"},
+            )
+            with urllib.request.urlopen(mcp_req, timeout=5) as resp:
+                mcp_body = json.loads(resp.read().decode("utf-8"))
+                assert "result" in mcp_body, f"MCP initialize с Bearer-токеном не вернул result: {mcp_body}"
+
             time.sleep(3)
             log_path = install_dir / "vpn-monitor.log"
             log_text = log_path.read_text(encoding="utf-8", errors="replace") if log_path.exists() else ""
@@ -206,7 +246,7 @@ def check_quiet_install_and_tray_in_ci(src_exe: pathlib.Path) -> None:
             assert "страница меню нарисована" not in log_text, (
                 f"в --quiet режиме окно мастера не должно само открываться; лог:\n{log_text[-1500:]}"
             )
-            print("OK [CI 2/3]: --tray --first-run --quiet поднял API без всплывающего мастера")
+            print("OK [CI 2/3]: --tray --first-run --quiet поднял защищённый Bearer API/MCP без всплывающего мастера")
         finally:
             proc.terminate()
             subprocess.run(["taskkill", "/F", "/IM", "domini-vpn-monitor.exe"], capture_output=True)

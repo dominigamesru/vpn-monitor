@@ -56,6 +56,39 @@ report = json.loads(res.stdout)
 - Сервер явно ответил `401/403` → не сохраняет неверный пароль (защита от блокировки учётки AD), применяет остальные настройки и возвращает предупреждение (`saved: false, verified: false`).
 - Дополнительные флаги: `--no-start` (не запускать трей после установки/настройки), `--skip-login-check` (сохранить креды без сетевой проверки).
 
+## Авторизация локального HTTP API и MCP (`api.token`, v0.16.3+, [ADR 0026](adr/0026-local-api-and-mcp-bearer-token.md))
+
+Локальный сервер слушает строго `127.0.0.1:5151` (по сети снаружи недоступен). Начиная с `v0.16.3`, **все** эндпоинты `/api/*` (кроме статической справки `GET /api/help` и `GET /llms.txt`) и `POST /mcp` требуют заголовок `Authorization: Bearer <token>`.
+
+Токен (64 hex-символа) создаётся автоматически при запуске, `--quiet` или `--setup` в файле `%LOCALAPPDATA%\DominiVPNMonitor\api.token` и **сохраняется между перезапусками и обновлениями** (MCP не нужно переподключать после обновлений).
+
+```powershell
+# PowerShell: обращение к локальному API из внешней утилиты
+$tok = (Get-Content "$env:LOCALAPPDATA\DominiVPNMonitor\api.token").Trim()
+$headers = @{ Authorization = "Bearer $tok" }
+Invoke-RestMethod -Headers $headers http://127.0.0.1:5151/api/state
+Invoke-RestMethod -Headers $headers http://127.0.0.1:5151/api/issues
+Invoke-RestMethod -Method Post -Headers $headers http://127.0.0.1:5151/api/check
+```
+
+```python
+# Python: обращение к локальному API
+import json, os, pathlib, urllib.request
+
+token = (pathlib.Path(os.environ["LOCALAPPDATA"]) / "DominiVPNMonitor" / "api.token").read_text(encoding="utf-8").strip()
+req = urllib.request.Request(
+    "http://127.0.0.1:5151/api/state",
+    headers={"Authorization": f"Bearer {token}"},
+)
+with urllib.request.urlopen(req, timeout=10) as resp:
+    state = json.loads(resp.read().decode("utf-8"))
+```
+
+Подключение MCP с Bearer-токеном (готовые команды с подставленным токеном также есть во вкладке «AI-агент» окна приложения):
+- **Claude Code:** `claude mcp add --transport http --header "Authorization: Bearer <token>" domini-vpn-monitor http://127.0.0.1:5151/mcp`
+- **Antigravity / Claude Desktop / Cursor (`mcp_config.json`):** добавить `"headers": { "Authorization": "Bearer <token>" }` в запись `domini-vpn-monitor`.
+- **Codex (`~/.codex/config.toml`):** добавить `http_headers = { Authorization = "Bearer <token>" }` в `[mcp_servers.domini-vpn-monitor]`.
+
 ## v0.11.3
 - **Тон фраз, новогодние микро-сценки и таскбар-оверлей:** `prefs.tone` (`ny`/`fun`/`strict`, по умолчанию `ny`), `prefs.taskbar_anim` (`true` по умолчанию), 6 SVG-сценок в `flyout.html`, прозрачный Win32 `UpdateLayeredWindow` оверлей над панелью задач у часов (`taskbar_anim.rs`, без второго WebView2, с проверкой `SHQueryUserNotificationState`) и тестовые кнопки в Настройках.
 

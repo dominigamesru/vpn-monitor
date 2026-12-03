@@ -391,7 +391,8 @@ renderThresholds();
 renderAiTable(null);
 updateSim();
 
-fetch("/api/state").then((r) => r.ok ? r.json() : null).then((s) => {
+const _tok = document.querySelector('meta[name="vpnmon-token"]')?.content || "";
+fetch("/api/state", { headers: _tok ? { Authorization: `Bearer ${_tok}`, "X-Domini-Token": _tok } : {} }).then((r) => r.ok ? r.json() : null).then((s) => {
   if (!s) return;
   if (s.prefs) applyAppTheme(s.prefs);
   if (s.thresholds) { TH = { ...TH, ...s.thresholds }; renderThresholds(); updateSim(); }

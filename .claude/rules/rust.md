@@ -32,3 +32,8 @@ paths: ["app/src/**", "app/Cargo.toml", "app/config/**", ".github/**"]
   вместо реальных `Antigravity IDE.exe` / `agy.exe`).
 - **MCP-ответы:** ключевые структурированные данные дублировать в текстовый `content`, а не оставлять только в
   `structuredContent` — часть MCP-клиентов игнорирует `structuredContent`.
+- **Windows-пути в кросс-платформенном коде:** имя файла из пути с `\` резать через `.rsplit(['\\', '/']).next()`,
+  а не `std::path::Path::file_name()` — на Linux `Path::file_name()` не считает `\` разделителем (v0.16.1, PR #48).
+- **CLI в GUI-бинарнике Windows (`windows_subsystem = "windows"`):** перед `AttachConsole(ATTACH_PARENT_PROCESS)`
+  проверять, не перенаправлен ли уже `stdout` (`GetStdHandle` + `GetFileType != FILE_TYPE_UNKNOWN`), иначе ломается
+  piped `stdout` в PowerShell и Python `subprocess`; CLI-контракт проверять E2E-тестом через pipe в Windows CI (v0.16.2).
