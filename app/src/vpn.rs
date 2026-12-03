@@ -540,8 +540,8 @@ pub fn installed(rules: &[VpnClientRule]) -> Vec<Installed> {
         };
         let running = icon_exe
             .as_deref()
-            .and_then(|p| std::path::Path::new(p).file_name())
-            .and_then(|n| n.to_str())
+            .and_then(|p| p.rsplit(['\\', '/']).next())
+            .filter(|n| !n.is_empty())
             .is_some_and(|exe_name| procs.contains(&exe_name.to_lowercase()));
         let install_path = e
             .install_location

@@ -406,9 +406,9 @@ pub fn merge_installed_antiviruses(
             .and_then(crate::vpn::clean_icon_exe);
 
         let exe_running = |path: &str| {
-            std::path::Path::new(path)
-                .file_name()
-                .and_then(|n| n.to_str())
+            path.rsplit(['\\', '/'])
+                .next()
+                .filter(|bn| !bn.is_empty())
                 .is_some_and(|bn| procs.contains(&bn.to_lowercase()))
         };
 
@@ -475,8 +475,8 @@ pub fn merge_installed_antiviruses(
             .and_then(crate::vpn::clean_icon_exe);
         let running = icon_exe
             .as_deref()
-            .and_then(|p| std::path::Path::new(p).file_name())
-            .and_then(|n| n.to_str())
+            .and_then(|p| p.rsplit(['\\', '/']).next())
+            .filter(|bn| !bn.is_empty())
             .is_some_and(|bn| procs.contains(&bn.to_lowercase()));
         let (version, version_source) = if let Some(v) = e.display_version.clone() {
             (Some(v), Some("uninstall".into()))
