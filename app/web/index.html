@@ -549,11 +549,15 @@ pre.log { background: var(--surface-2); border-radius: 10px; padding: 12px; over
         <div>
           <h3>Claude Code (терминал, VS Code)</h3>
           <div class="codebox"><pre class="code" id="cmdCode"></pre><button class="copyi" type="button" data-copy="cmdCode" aria-label="Скопировать команду" title="Скопировать"></button></div>
-          <h3 style="margin-top:16px">Claude Desktop и другие MCP-клиенты</h3>
-          <div class="codebox"><pre class="code" id="cmdDesktop"></pre><button class="copyi" type="button" data-copy="cmdDesktop" aria-label="Скопировать настройки" title="Скопировать"></button></div>
+          <h3 style="margin-top:16px">Gemini CLI (<code>~/.gemini/settings.json</code>)</h3>
+          <div class="codebox"><pre class="code" id="cmdGeminiCli"></pre><button class="copyi" type="button" data-copy="cmdGeminiCli" aria-label="Скопировать команду" title="Скопировать"></button></div>
+          <h3 style="margin-top:16px">Google Antigravity IDE (<code>~/.gemini/config/mcp_config.json</code>)</h3>
+          <div class="codebox"><pre class="code" id="cmdAntigravity"></pre><button class="copyi" type="button" data-copy="cmdAntigravity" aria-label="Скопировать настройки" title="Скопировать"></button></div>
         </div>
         <div>
-          <h3>ChatGPT — Codex (приложение, терминал, VS Code)</h3>
+          <h3>Claude Desktop и другие MCP-клиенты</h3>
+          <div class="codebox"><pre class="code" id="cmdDesktop"></pre><button class="copyi" type="button" data-copy="cmdDesktop" aria-label="Скопировать настройки" title="Скопировать"></button></div>
+          <h3 style="margin-top:16px">ChatGPT — Codex (приложение, терминал, VS Code)</h3>
           <div class="codebox"><pre class="code" id="cmdCodex"></pre><button class="copyi" type="button" data-copy="cmdCodex" aria-label="Скопировать команду" title="Скопировать"></button></div>
           <p class="sub" style="margin:6px 0 0">Или в <code>~/.codex/config.toml</code>:</p>
           <div class="codebox"><pre class="code" id="cmdCodexToml"></pre><button class="copyi" type="button" data-copy="cmdCodexToml" aria-label="Скопировать настройки" title="Скопировать"></button></div>
@@ -1770,7 +1774,16 @@ async function news() { if (!S || S.prefs.last_seen_version === S.version) retur
 function renderAgent() {
   const base = `http://${location.host}`;
   const tok = API_TOKEN || "<токен из %LOCALAPPDATA%\\DominiVPNMonitor\\api.token>";
-  $("#cmdCode").textContent = `claude mcp add --transport http --header "Authorization: Bearer ${tok}" domini-vpn-monitor ${base}/mcp`;
+  $("#cmdCode").textContent = `claude mcp add --transport http domini-vpn-monitor ${base}/mcp --header "Authorization: Bearer ${tok}"`;
+  $("#cmdGeminiCli").textContent = `gemini mcp add --transport http domini-vpn-monitor ${base}/mcp -H "Authorization: Bearer ${tok}" --scope user`;
+  $("#cmdAntigravity").textContent = JSON.stringify({
+    mcpServers: {
+      "domini-vpn-monitor": {
+        serverUrl: `${base}/mcp`,
+        headers: { Authorization: `Bearer ${tok}` },
+      },
+    },
+  }, null, 2);
   $("#cmdCodex").textContent = `# Сохраните токен в переменную окружения или укажите http_headers в ~/.codex/config.toml:\ncodex mcp add domini-vpn-monitor --url ${base}/mcp --bearer-token-env-var VPN_MONITOR_API_TOKEN`;
   $("#cmdCodexToml").textContent = `[mcp_servers.domini-vpn-monitor]\nurl = "${base}/mcp"\nhttp_headers = { Authorization = "Bearer ${tok}" }`;
   $("#cmdDesktop").textContent = JSON.stringify({

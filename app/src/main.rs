@@ -33,6 +33,14 @@ fn main() {
     if has("--version") || has("-V") {
         attach_console();
         println!("vpn-monitor {VERSION}");
+        let _ = std::io::Write::flush(&mut std::io::stdout());
+        return;
+    }
+
+    if has("--help") || has("-h") || has("/?") {
+        attach_console();
+        print_cli_help();
+        let _ = std::io::Write::flush(&mut std::io::stdout());
         return;
     }
 
@@ -117,6 +125,15 @@ fn main() {
                 win::open_or_start(&me);
             }
         } else {
+            if let Some(unknown) = args
+                .iter()
+                .find(|a| !matches!(a.as_str(), "--quiet" | "-q" | "--no-start"))
+            {
+                attach_console();
+                eprintln!("Неизвестный аргумент: {unknown}. Запустите с --help для списка команд.");
+                let _ = std::io::Write::flush(&mut std::io::stderr());
+                std::process::exit(2);
+            }
             let start_tray = !has("--no-start");
             if quiet {
                 attach_console();
@@ -155,6 +172,34 @@ fn main() {
         );
         std::process::exit(2);
     }
+}
+
+fn print_cli_help() {
+    println!(
+        "Domini VPN Monitor {VERSION}
+
+Использование:
+  domini-vpn-monitor.exe                         Установить и запустить трей с мастером
+  domini-vpn-monitor.exe --quiet [--no-start]    Тихая установка без окон и без всплывающего мастера
+  domini-vpn-monitor.exe --setup-schema          JSON-схема всех параметров мастера (schema: 1) и текущие значения
+  domini-vpn-monitor.exe --setup [ОПЦИИ]         Программная настройка мастера (установит, если нужно)
+  domini-vpn-monitor.exe --tray [--quiet]        Запуск иконки в трее (--replace, --first-run)
+  domini-vpn-monitor.exe --check                 Разовая проверка с выводом в консоль и лог
+  domini-vpn-monitor.exe --uninstall [--quiet]   Удаление приложения
+  domini-vpn-monitor.exe --version               Показать версию
+  domini-vpn-monitor.exe --help                  Показать эту справку
+
+Опции --setup:
+  --stdin                  Прочитать JSON-конфиг из stdin (включая поле password)
+  --config <путь>          Прочитать JSON-конфиг из файла
+  --login <user>           Логин AD (пароль передавать строго через --password-stdin или JSON --stdin)
+  --password-stdin         Прочитать пароль AD из stdin (как docker login --password-stdin)
+  --skip-login-check       Сохранить логин/пароль AD без сетевой проверки
+  --no-start               Не запускать трей после установки/настройки
+  --quiet                  Подавить диалоги и авто-открытие окна мастера
+
+Токен локального API и MCP: %LOCALAPPDATA%\\DominiVPNMonitor\\api.token (Authorization: Bearer <token>)"
+    );
 }
 
 /// CLI-режим `--setup`: тихая установка (если запущен не из папки установки), применение настроек мастера,
