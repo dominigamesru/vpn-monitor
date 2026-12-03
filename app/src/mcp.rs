@@ -93,8 +93,18 @@ pub fn llms_txt(base_url: &str, version: &str) -> String {
 - PowerShell: `$tok = (Get-Content "$env:LOCALAPPDATA\DominiVPNMonitor\api.token").Trim()`
 
 ## Подключение по MCP
+- Имя сервера: `domini-vpn-monitor`
 - Endpoint: `{base}/mcp` (Streamable HTTP, POST JSON-RPC 2.0, `Content-Type: application/json`, `Authorization: Bearer <token>`)
 - Протокол: `{PROTOCOL}`
+- Токен: одна строка (64 hex-символа) из `%LOCALAPPDATA%\DominiVPNMonitor\api.token`.
+
+### Как подключить в популярных AI-клиентах (инструкция для агента)
+- **Claude Code:** `claude mcp add --transport http domini-vpn-monitor {base}/mcp --header "Authorization: Bearer <token>"` (важно: `--header` строго после имени и URL).
+- **Gemini CLI (`~/.gemini/settings.json`):** `gemini mcp add --transport http domini-vpn-monitor {base}/mcp -H "Authorization: Bearer <token>" --scope user` (или поле `"httpUrl": "{base}/mcp"` и `"headers": {{"Authorization": "Bearer <token>"}}`).
+- **Google Antigravity IDE (`~/.gemini/config/mcp_config.json`):** в `mcpServers.domini-vpn-monitor` записать `{{"serverUrl": "{base}/mcp", "headers": {{"Authorization": "Bearer <token>"}}}}`.
+- **Claude Desktop / Cursor и другие MCP-клиенты:** в `mcpServers.domini-vpn-monitor` записать `{{"type": "http", "url": "{base}/mcp", "headers": {{"Authorization": "Bearer <token>"}}}}`.
+- **ChatGPT Codex (`~/.codex/config.toml`):** добавить секцию `[mcp_servers.domini-vpn-monitor]` с `url = "{base}/mcp"` и `http_headers = {{ Authorization = "Bearer <token>" }}`.
+- После подключения сразу проверь работу вызовом `vpn_status` и ответь пользователю кратко, всё ли в порядке с VPN. Если агент не может править конфиг сам — дай пользователю 2 коротких шага, куда вставить настройки.
 
 ## Инструменты MCP
 - `vpn_status` — текущее состояние, оценка 1–99, звенья маршрута (`интернет → VPN → офис → мир`), скорость скачивания и отдачи (`DL/UL`), клиент VPN (название, версия, профиль), окружение (`environment`), статус защиты ПК (`security`, всегда включён независимо от настроек показа в трее), активные объявления админов (`announce`), микроджобы (`jobs`), открытые заявки Jira (`tickets`), пользовательские сервисы (`custom_targets`).
