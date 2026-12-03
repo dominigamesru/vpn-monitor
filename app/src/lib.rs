@@ -8,6 +8,7 @@ pub mod creds;
 pub mod diag;
 pub mod gitlab;
 pub mod icon;
+pub mod issues;
 pub mod jobs;
 pub mod jsm;
 pub mod ldap;

@@ -114,6 +114,26 @@ pub fn apply(base: &Settings, office_text: &str) -> Result<(Settings, Vec<String
             && let Some(io) = v.as_object()
         {
             sanitized.insert(k.clone(), filter_obj(io, ALLOWED_INTERNET));
+        } else if k == "vpn_clients"
+            && let Some(arr) = v.as_array()
+        {
+            // Политика безопасности: `office.json` не может задавать `version_cmd` (запуск локальных exe).
+            let cleaned: Vec<Value> = arr
+                .iter()
+                .map(|item| {
+                    let mut c = item.clone();
+                    if let Some(obj) = c.as_object_mut()
+                        && obj.remove("version_cmd").is_some()
+                    {
+                        warn!(
+                            "office",
+                            "поле «vpn_clients[].version_cmd» в {FILE} запрещено политикой безопасности — пропущено"
+                        );
+                    }
+                    c
+                })
+                .collect();
+            sanitized.insert(k.clone(), Value::Array(cleaned));
         } else {
             sanitized.insert(k.clone(), v.clone());
         }
@@ -190,6 +210,22 @@ mod tests {
         );
         assert!(keys.contains(&"thresholds".to_string()));
         assert!(!keys.contains(&"release_base_url".to_string()));
+
+        // `office.json` не может подсунуть `version_cmd` внутри `vpn_clients`
+        let (s2, _) = apply(
+            &base,
+            r#"{
+                "vpn_clients": [
+                    {"name": "Evil", "processes": ["evil.exe"], "version_cmd": {"exe": "C:\\Windows\\System32\\cmd.exe", "args": ["--version"]}}
+                ]
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(s2.vpn_clients.len(), 1);
+        assert!(
+            s2.vpn_clients[0].version_cmd.is_none(),
+            "version_cmd из office.json должен отбрасываться политикой безопасности"
+        );
     }
 
     #[test]

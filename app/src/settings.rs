@@ -209,7 +209,17 @@ fn d_true() -> bool {
     true
 }
 
-/// Правило «адаптер / процесс → клиент VPN» (R3.6).
+/// Команда для получения версии клиента VPN (безопасный фолбэк, если нет FileVersionInfo и DisplayVersion).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct VersionCmd {
+    /// Путь к `.exe` с переменными `%VAR%` (выполняется напрямую без оболочки).
+    pub exe: String,
+    /// Только безопасные read-only флаги (`--version`, `-v`, `-V`, `version`).
+    #[serde(default)]
+    pub args: Vec<String>,
+}
+
+/// Правило «адаптер / процесс / пути / Uninstall → клиент VPN» (R3.6, v0.16).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VpnClientRule {
     pub name: String,
@@ -219,6 +229,18 @@ pub struct VpnClientRule {
     /// Имена exe клиента.
     #[serde(default)]
     pub processes: Vec<String>,
+    /// Пути установки (папки или `.exe`, с `%ProgramFiles%`, `%LOCALAPPDATA%` и т. д.).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub paths: Vec<String>,
+    /// Подстроки `DisplayName` в «Установке и удалении программ» (реестр Uninstall Windows).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub uninstall: Vec<String>,
+    /// Подстроки `DisplayName`, которые нужно исключить (например, для OpenVPN GUI исключаем `Connect`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub uninstall_exclude: Vec<String>,
+    /// Безопасный фолбэк CLI-команды для чтения версии (игнорируется из удалённого `office.json`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version_cmd: Option<VersionCmd>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -17,6 +17,13 @@ pub trait Data {
     fn environment(&self) -> Value;
     /// История: `hour` / `day` / `week` / `month` — сводка, отрезки «плохо», разбивка по клиентам VPN и сетям.
     fn history(&self, range: &str) -> Value;
+    /// Критичные проблемы и повторяющиеся деградации (`week` / `month` / `all`) с однострочными описаниями и рекомендацией тикета.
+    fn issues(&self, _range: &str, _include_local: bool) -> (String, Value) {
+        (
+            "Критичных проблем не зафиксировано.".into(),
+            json!({"total_episodes": 0, "typical_issues": [], "recent_issues": []}),
+        )
+    }
     /// Проверить сейчас (всё или конкретную цель `target`) и вернуть итог.
     fn check(&self, target: Option<&str>) -> String;
     /// Диагностика подключения: шаги проверки каждого сервиса (`fresh=true` форсирует новый прогон).
@@ -88,6 +95,7 @@ pub fn llms_txt(base_url: &str, version: &str) -> String {
 - `vpn_probe_host(host, port?, scheme?)` — read-only проверка любого корпоративного или внешнего хоста: системный DNS vs физический UDP DNS, маршрут Windows (адаптер и `via_vpn`), TCP-коннект (`fake-ip` детектируется), TLS и `HTTP HEAD`.
 - `vpn_suggest_target(name, url, role?, reason?)` — парный инструмент к `vpn_probe_host`: предлагает сотруднику добавить проверенный хост в постоянный мониторинг, историю (30 дней) и отчёты сисадминам. Сотрудник сам утверждает или правит короткое имя в окне приложения.
 - `vpn_history(range?)` — история за `hour` | `day` | `week` | `month` (30 дней): отрезки «плохо» с клиентом VPN и сетью, разбивка `by_client` (Happ vs OpenVPN, версии и профили), `by_network` и `by_custom_target`, медианы `vpn_ms`, `svn_mbps`, `inet_mbps`, `inet_upload_mbps`.
+- `vpn_issues(range?, include_local?)` — накопленные критичные проблемы (`issues.json`, до 90 дней): если проблема идёт прямо сейчас — однострочное описание и рекомендация создать тикет (с учётом объявлений админов и открытых заявок Jira); типичные повторяющиеся проблемы и последние эпизоды (каждая проблема — в одну строчку).
 - `vpn_diagnostics(fresh?)` — пошаговая диагностика каждого сервиса (DNS → маршрут → TCP → HTTP → вход). Автоматически перепрогоняет, если отчёт старше 5 минут или передан `fresh: true`.
 - `vpn_check(target?)` — немедленная проверка всех сервисов или одного конкретного (`svn`, `jira`, `confluence`, `gitlab`, `world` или `custom_*`).
 - `vpn_log(lines?, tag?, level?, query?)` — чтение и фильтрация лога (`tag`: `probe`/`vpn`/`check`/`diag`/`update`/`office`; `level`: `warn`/`error`).
@@ -112,6 +120,8 @@ pub fn llms_txt(base_url: &str, version: &str) -> String {
 - `GET {base}/api/help` — полная справка по HTTP API
 - `GET {base}/api/state` — полное состояние JSON
 - `GET {base}/api/history?range=day|week|month` — сырые записи истории (до 30 дней)
+- `GET {base}/api/issues?range=week|month|all` — накопленные критичные и типичные проблемы (до 90 дней)
+- `GET {base}/api/vpn-clients` — установленные клиенты VPN (топ-25 + реестр программ Windows), версии и статус `running`/`active`
 - `GET {base}/api/summary` — текстовая сводка + окружение + клиенты за 7 дней
 - `GET {base}/api/diagnostics` — последний отчёт диагностики
 - `GET {base}/api/log?lines=200` — хвост лога
@@ -139,6 +149,13 @@ fn tools() -> Value {
         {"name": "vpn_history", "title": "История VPN (до 30 дней)",
          "description": "История за hour, day, week или month (30 дней): отрезки «плохо» с клиентом VPN и сетью, разбивка по клиентам (версии/профили), сетям и пользовательским сервисам, медианы задержки VPN, SVN и интернета (DL и UL).",
          "inputSchema": {"type": "object", "properties": {"range": {"type": "string", "enum": ["hour", "day", "week", "month"], "description": "период: hour, day, week или month (30 дней); по умолчанию day"}}, "additionalProperties": false},
+         "annotations": {"readOnlyHint": true}},
+        {"name": "vpn_issues", "title": "Критичные и типичные проблемы (до 90 дней)",
+         "description": "Показывает регулярные критичные проблемы за week, month (30 дн., по умолчанию) или all (90 дн.) с описанием каждой проблемы в одну строчку, а если проблема идёт прямо сейчас — рекомендует, стоит ли создавать тикет в Jira (с учётом аварий админов и уже открытых заявок).",
+         "inputSchema": {"type": "object", "properties": {
+             "range": {"type": "string", "enum": ["week", "month", "all"], "description": "период: week (7 дн.), month (30 дн., по умолчанию) или all (90 дн.)"},
+             "include_local": {"type": "boolean", "description": "включать ли локальные проблемы интернета/Wi-Fi/входа AD (по умолчанию true; false — только корпоративные VPN/офис)"}},
+           "additionalProperties": false},
          "annotations": {"readOnlyHint": true}},
         {"name": "vpn_check", "title": "Проверить VPN или сервис сейчас",
          "description": "Запускает свежую проверку (всё целиком или один конкретный сервис по target: svn, jira, confluence, gitlab, world или id пользовательского сервиса). Безопасно: только читает.",
@@ -311,7 +328,7 @@ pub fn handle(req: &Value, data: &dyn Data) -> Option<Value> {
                     "prompts": {"listChanged": false}
                 },
                 "serverInfo": {"name": "domini-vpn-monitor", "title": "Domini VPN Monitor", "version": data.version()},
-                "instructions": "Диагностика VPN и корп. сети сотрудника: сначала проверь vpn_status (в т.ч. announce, route.cause, environment и fake-ip); для нестандартного домена/порта вызови vpn_probe_host и при необходимости предложи добавить его в мониторинг через vpn_suggest_target (утверждает человек в UI); для динамики и сравнения Happ/OpenVPN — vpn_history (до 30 дней: month); для ошибок — vpn_log(level='warn'). Отвечай по-русски, начинай с вывода и причины.",
+                "instructions": "Диагностика VPN и корп. сети сотрудника: сначала проверь vpn_status (в т.ч. announce, route.cause, active_issue, ticket_recommendation, environment и fake-ip); чтобы быстро увидеть повторяющиеся критичные проблемы и понять, пора ли заводить тикет — вызови vpn_issues; для нестандартного домена/порта вызови vpn_probe_host и при необходимости предложи добавить его в мониторинг через vpn_suggest_target (утверждает человек в UI); для динамики и сравнения Happ/OpenVPN — vpn_history (до 30 дней: month); для ошибок — vpn_log(level='warn'). Отвечай по-русски, начинай с вывода и причины.",
             }),
         ),
         "ping" => ok(&id, json!({})),
@@ -351,7 +368,17 @@ pub fn handle(req: &Value, data: &dyn Data) -> Option<Value> {
             match name {
                 "vpn_status" => {
                     let st = data.status();
-                    let body = format!("{}\n\n```json\n{}\n```", data.summary(), pretty(&st));
+                    let mut extra = String::new();
+                    if let Some(line) = st["active_issue"]["one_line"].as_str() {
+                        extra.push_str(&format!("\nАктивная критичная проблема: {line}"));
+                    }
+                    if let Some(rec) = st["ticket_recommendation"]["one_line"].as_str()
+                        && st["active_issue"].is_object()
+                    {
+                        extra.push_str(&format!("\nТикет: {rec}"));
+                    }
+                    let body =
+                        format!("{}{extra}\n\n```json\n{}\n```", data.summary(), pretty(&st));
                     let mut r = text(body);
                     r["structuredContent"] = st;
                     ok(&id, r)
@@ -375,6 +402,25 @@ pub fn handle(req: &Value, data: &dyn Data) -> Option<Value> {
                     let h = data.history(range);
                     let mut r = text(pretty(&h));
                     r["structuredContent"] = h;
+                    ok(&id, r)
+                }
+                "vpn_issues" => {
+                    let range = args
+                        .get("range")
+                        .and_then(|r| r.as_str())
+                        .unwrap_or("month");
+                    let range = match range {
+                        "week" | "7d" => "week",
+                        "all" | "90d" => "all",
+                        _ => "month",
+                    };
+                    let include_local = args
+                        .get("include_local")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(true);
+                    let (summary_txt, structured) = data.issues(range, include_local);
+                    let mut r = text(summary_txt);
+                    r["structuredContent"] = structured;
                     ok(&id, r)
                 }
                 "vpn_check" => {
@@ -579,6 +625,20 @@ mod tests {
         fn history(&self, range: &str) -> Value {
             json!({"range": range, "checks": 3})
         }
+        fn issues(&self, range: &str, include_local: bool) -> (String, Value) {
+            (
+                format!(
+                    "Типичные проблемы ({range}):\n1. [корп] VPN режет скорость (OpenVPN Connect): 3 раза за 30 дн."
+                ),
+                json!({
+                    "range": range,
+                    "include_local": include_local,
+                    "total_episodes": 3,
+                    "ticket_recommendation": {"should_create": false, "status": "no_active_issue"},
+                    "typical_issues": [{"kind": "vpn_speed", "one_line": "VPN режет скорость (OpenVPN Connect): 3 раза за 30 дн."}]
+                }),
+            )
+        }
         fn check(&self, target: Option<&str>) -> String {
             format!("проверено: {}", target.unwrap_or("всё"))
         }
@@ -651,6 +711,7 @@ mod tests {
                 "vpn_status",
                 "vpn_security",
                 "vpn_history",
+                "vpn_issues",
                 "vpn_check",
                 "vpn_probe_host",
                 "vpn_suggest_target",
@@ -705,6 +766,17 @@ mod tests {
             json!({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "vpn_history", "arguments": {"range": "month"}}}),
         );
         assert_eq!(r["result"]["structuredContent"]["range"], "month");
+        let r = call(
+            json!({"jsonrpc": "2.0", "id": 44, "method": "tools/call", "params": {"name": "vpn_issues", "arguments": {"range": "week", "include_local": false}}}),
+        );
+        assert_eq!(r["result"]["structuredContent"]["range"], "week");
+        assert_eq!(r["result"]["structuredContent"]["include_local"], false);
+        assert!(
+            r["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("VPN режет скорость")
+        );
         let r = call(
             json!({"jsonrpc": "2.0", "id": 40, "method": "tools/call", "params": {"name": "vpn_probe_host", "arguments": {"host": "nexus.corp.dominigames.com"}}}),
         );
