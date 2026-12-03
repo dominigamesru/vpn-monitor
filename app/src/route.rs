@@ -176,7 +176,7 @@ pub fn evaluate(i: &Input, th: &Thresholds) -> Route {
     let st_inet_speed = by_min(inet.value, th.inet_good_mbps, th.inet_bad_mbps);
     let st_inet_lat = by_max(inet_ms.value, th.inet_lat_warn_ms, th.inet_lat_bad_ms);
     let st_inet = worst(st_inet_speed, st_inet_lat);
-    let st_vpn_lat = if i.vpn_up {
+    let raw_vpn_lat = if i.vpn_up {
         by_max(vpn.value, th.vpn_good_ms, th.vpn_bad_ms)
     } else {
         St::Bad
@@ -246,6 +246,18 @@ pub fn evaluate(i: &Input, th: &Thresholds) -> Route {
         St::Bad
     };
     let st_office = worst(st_svn, st_svc);
+    // Не пугаем красным по одной только задержке VPN, если все сервисы офиса отвечают (200 OK)
+    // и скорость SVN в норме (≥ svn_good_mbps), пока задержка не запредельная (≤ 1.5× vpn_bad_ms, ~2.25 с).
+    let st_vpn_lat = if i.vpn_up
+        && raw_vpn_lat == St::Bad
+        && st_svc == St::Good
+        && st_svn == St::Good
+        && vpn.value.is_some_and(|v| v <= th.vpn_bad_ms * 1.5)
+    {
+        St::Warn
+    } else {
+        raw_vpn_lat
+    };
 
     let (cause, why) = if st_inet != St::Good {
         (
@@ -759,5 +771,76 @@ mod tests {
         ]);
         assert!(t.chars().count() <= 127);
         assert_eq!(t.lines().count(), 4);
+    }
+
+    #[test]
+    fn elevated_vpn_latency_with_healthy_office_and_fast_svn_is_warn_not_red() {
+        // Реальный кейс из лога 2026-12-03 10:51: tcp=736 мс при SVN 13.38 Мбит/с, svn info 122 мс и 200 OK всех сервисов.
+        let o = office(Svc::Up);
+        let t = th();
+        let r_736 = evaluate(
+            &Input {
+                inet_mbps: &[91.7],
+                inet_ms: &[29.0],
+                vpn_ms: &[736.0],
+                svn_mbps: &[13.38],
+                vpn_up: true,
+                office: &o,
+                svn_server_suspect: false,
+                extra_speeds: &[],
+            },
+            &t,
+        );
+        assert_eq!(r_736.color, St::Warn);
+        assert_eq!(r_736.st_vpn_lat, St::Warn);
+        assert_eq!((r_736.cause, r_736.why), (Some("vpn"), Some("lat")));
+
+        // Даже 1800 мс (> vpn_bad_ms=1500, но ≤ 1.5×) при живых сервисах и быстром SVN — жёлтый, не красный
+        let r_1800 = evaluate(
+            &Input {
+                inet_mbps: &[91.7],
+                inet_ms: &[29.0],
+                vpn_ms: &[1800.0],
+                svn_mbps: &[13.38],
+                vpn_up: true,
+                office: &o,
+                svn_server_suspect: false,
+                extra_speeds: &[],
+            },
+            &t,
+        );
+        assert_eq!(r_1800.color, St::Warn);
+        assert_eq!(r_1800.st_vpn_lat, St::Warn);
+
+        // Но 2500 мс (> 1.5× vpn_bad_ms) или 1800 мс вместе с просадкой SVN (1.5 Мбит/с) — уже красный
+        let r_2500 = evaluate(
+            &Input {
+                inet_mbps: &[91.7],
+                inet_ms: &[29.0],
+                vpn_ms: &[2500.0],
+                svn_mbps: &[13.38],
+                vpn_up: true,
+                office: &o,
+                svn_server_suspect: false,
+                extra_speeds: &[],
+            },
+            &t,
+        );
+        assert_eq!(r_2500.color, St::Bad);
+
+        let r_slow = evaluate(
+            &Input {
+                inet_mbps: &[91.7],
+                inet_ms: &[29.0],
+                vpn_ms: &[1800.0],
+                svn_mbps: &[1.5],
+                vpn_up: true,
+                office: &o,
+                svn_server_suspect: false,
+                extra_speeds: &[],
+            },
+            &t,
+        );
+        assert_eq!(r_slow.color, St::Bad);
     }
 }

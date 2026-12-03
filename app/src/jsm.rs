@@ -348,10 +348,37 @@ pub fn fetch_status(
     parse_status(&text).ok_or_else(|| "в ответе Jira нет статуса".into())
 }
 
+/// Возвращает `true`, если заявка в Jira уже закрыта / решена (единая логика для jsm и issues).
+pub fn is_ticket_closed(t: &Ticket) -> bool {
+    let cat = t.status_category.trim().to_ascii_lowercase();
+    if matches!(cat.as_str(), "done" | "complete" | "completed" | "closed") {
+        return true;
+    }
+    let st = t.status.trim().to_lowercase();
+    matches!(
+        st.as_str(),
+        "done"
+            | "closed"
+            | "resolved"
+            | "completed"
+            | "canceled"
+            | "cancelled"
+            | "declined"
+            | "готово"
+            | "закрыто"
+            | "закрыта"
+            | "решено"
+            | "решена"
+            | "выполнено"
+            | "отменено"
+            | "отклонено"
+    )
+}
+
 /// Заявки, статус которых стоит спросить: не решённые (и ещё не узнанные).
 pub fn open_tickets(list: &[Ticket]) -> Vec<String> {
     list.iter()
-        .filter(|t| t.status_category != "DONE")
+        .filter(|t| !is_ticket_closed(t))
         .map(|t| t.key.clone())
         .collect()
 }
@@ -379,7 +406,7 @@ pub fn status_toast(t: &Ticket, old: &str) -> Option<(String, String)> {
     if old.is_empty() {
         return None;
     }
-    let title = if t.status_category == "DONE" {
+    let title = if is_ticket_closed(t) {
         format!("Заявка {} решена", t.key)
     } else {
         format!("Заявка {}: {}", t.key, t.status)
@@ -513,6 +540,24 @@ mod tests {
             "Заявка DEVOPS-1287 решена"
         );
         assert!(open_tickets(&list).is_empty());
+        // Статус "Done" при пустой или COMPLETE категории тоже считается закрытым (кейс ITS-425)
+        let done_by_text = vec![
+            Ticket {
+                key: "ITS-425".into(),
+                status: "Done".into(),
+                status_category: String::new(),
+                ..Default::default()
+            },
+            Ticket {
+                key: "ITS-426".into(),
+                status: "Выполнено".into(),
+                status_category: "COMPLETE".into(),
+                ..Default::default()
+            },
+        ];
+        assert!(open_tickets(&done_by_text).is_empty());
+        assert!(is_ticket_closed(&done_by_text[0]));
+        assert!(is_ticket_closed(&done_by_text[1]));
     }
 
     #[test]

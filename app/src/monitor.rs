@@ -150,6 +150,48 @@ impl Monitor {
         }
     }
 
+    /// Прогревает буферы медианы трёх проверок последними свежими записями из `metrics_7d.json` (младше 45 мин,
+    /// той же сети и того же клиента VPN), чтобы одиночный выброс на проверке #1 сразу после перезапуска или
+    /// автообновления не пробивал ложный красный статус. Возвращает число загруженных записей (0..=2).
+    pub fn seed_recent_window(&mut self, records: &[crate::metrics::Record], now_ms: i64) -> usize {
+        const MAX_AGE_MS: i64 = 45 * 60 * 1000;
+        let fresh: Vec<&crate::metrics::Record> = records
+            .iter()
+            .filter(|r| {
+                r.t <= now_ms
+                    && now_ms - r.t <= MAX_AGE_MS
+                    && !matches!(r.b.as_str(), "novpn" | "offline" | "captive")
+            })
+            .collect();
+        let Some(latest) = fresh.last().copied() else {
+            return 0;
+        };
+        let mut picked: Vec<&crate::metrics::Record> = fresh
+            .into_iter()
+            .rev()
+            .take_while(|r| r.vc == latest.vc && r.net == latest.net)
+            .take(crate::route::LAST.saturating_sub(1))
+            .collect();
+        picked.reverse();
+        for r in &picked {
+            if let Some(lat) = r.lat.filter(|v| *v > 0.0) {
+                push_capped(&mut self.r_vpn, lat, crate::route::LAST);
+                push_capped(&mut self.latencies, lat, SMOOTH_CHECKS);
+            }
+            if let Some(spd) = r.spd.filter(|v| *v > 0.0) {
+                push_capped(&mut self.r_svn, spd, crate::route::LAST);
+                push_capped(&mut self.speeds, spd, SMOOTH_CHECKS);
+            }
+            if let Some(inet) = r.inet.filter(|v| *v > 0.0) {
+                push_capped(&mut self.r_inet, inet, crate::route::LAST);
+            }
+        }
+        if let Some(vc) = &latest.vc {
+            self.last_client = Some(vc.clone());
+        }
+        picked.len()
+    }
+
     /// Одна проверка. `manual` — по клику: интернет мерится, только если подошёл его интервал (рейт-лимиты).
     pub fn run_check(&mut self, manual: bool) -> Snapshot {
         self.run_check_for(manual, None)
@@ -1274,5 +1316,36 @@ mod tests {
         auth_denied.fail = Some(crate::probe::Fail::Auth);
         auth_denied.error = Some("HTTP 401".into());
         assert!(is_online(None, false, &[conf, auth_denied]));
+    }
+
+    #[test]
+    fn seed_recent_window_dampens_first_restart_spike() {
+        let mut m = Monitor::new(Settings::embedded(), PathBuf::from("secrets.env"));
+        let now = 1_800_000_000_000_i64;
+        let mk = |ago_min: i64, lat: f64, spd: f64, vc: &str| crate::metrics::Record {
+            t: now - ago_min * 60_000,
+            c: "green".into(),
+            b: "score".into(),
+            s: Some(99),
+            lat: Some(lat),
+            spd: Some(spd),
+            inet: Some(90.0),
+            stab: Some(1.0),
+            vc: Some(vc.into()),
+            net: Some("HomeWiFi".into()),
+            nk: Some("wifi".into()),
+            sig: Some(90),
+            ..Default::default()
+        };
+        let recs = vec![
+            mk(60, 500.0, 4.0, "OpenVPN Connect"), // слишком старая (> 45 мин)
+            mk(30, 118.0, 11.2, "OpenVPN Connect"),
+            mk(15, 122.0, 10.8, "OpenVPN Connect"),
+        ];
+        let n = m.seed_recent_window(&recs, now);
+        assert_eq!(n, 2);
+        // На проверке #1 после автообновления прилетает одиночный скачок 736 мс — медиана трёх = 122 мс!
+        push_capped(&mut m.r_vpn, 736.0, crate::route::LAST);
+        assert_eq!(median(&m.r_vpn), Some(122.0));
     }
 }

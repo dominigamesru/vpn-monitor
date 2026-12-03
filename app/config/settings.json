@@ -42,7 +42,7 @@
     "inet_lat_warn_ms": 1000,
     "inet_lat_bad_ms": 3000,
     "vpn_good_ms": 300,
-    "vpn_bad_ms": 700
+    "vpn_bad_ms": 1500
   },
   "targets": [
     {
