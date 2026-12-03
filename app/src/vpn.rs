@@ -286,6 +286,16 @@ pub fn processes() -> Vec<String> {
     platform::processes()
 }
 
+/// Системный список программ из «Установки и удаления программ» Windows (реестр Uninstall).
+pub fn uninstall_entries() -> Vec<UninstallEntry> {
+    platform::uninstall_entries()
+}
+
+/// Читает `FileVersionInfo` произвольного `.exe` на диске (без запуска процесса).
+pub fn file_version_path(path: &std::path::Path) -> Option<String> {
+    platform::file_version_path(path)
+}
+
 /// Запись из системного списка «Установка и удаление программ» Windows (реестр Uninstall).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UninstallEntry {

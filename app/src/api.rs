@@ -562,6 +562,21 @@ fn handle(
             json_resp(&serde_json::to_value(&rep).unwrap_or(Value::Null), 200)
         }
         (Method::Get, "/api/vpn-clients") => json_resp(&vpn_clients_api(shared), 200),
+        (Method::Get, "/api/security") => {
+            let fresh = query
+                .split('&')
+                .find_map(|kv| kv.strip_prefix("fresh="))
+                .is_some_and(|v| v == "true" || v == "1");
+            let rep = ensure_security(shared, fresh);
+            json_resp(&serde_json::to_value(&rep).unwrap_or(Value::Null), 200)
+        }
+        (Method::Get, "/api/antiviruses") => {
+            let fresh = query
+                .split('&')
+                .find_map(|kv| kv.strip_prefix("fresh="))
+                .is_some_and(|v| v == "true" || v == "1");
+            json_resp(&antiviruses_api(shared, fresh), 200)
+        }
         (Method::Post, "/api/check") => {
             let busy = lock(shared).checking;
             // 0.9.9: {"watch": true} — «Обновить» в «Подключении по сервисам»: не ответившим — джоба «сообщу, когда
@@ -1855,6 +1870,18 @@ fn vpn_clients_api(shared: &SharedRef) -> Value {
     })
 }
 
+fn antiviruses_api(shared: &SharedRef, fresh: bool) -> Value {
+    let rep = ensure_security(shared, fresh);
+    let installed = vpn_monitor::security::installed_antiviruses(rep.as_ref());
+    json!({
+        "security_status": rep.as_ref().map(|r| r.status),
+        "security_code": rep.as_ref().map(|r| r.code.as_str()),
+        "security_title": rep.as_ref().map(|r| r.title.as_str()),
+        "checked_at_ms": rep.as_ref().map(|r| r.checked_at_ms),
+        "installed": installed,
+    })
+}
+
 /// Сбросить кэш (вошли, вышли, переключили автозапуск) — следующий `/api/state` прочитает заново.
 fn os_facts_reset() {
     *OS_FACTS.lock().unwrap_or_else(|e| e.into_inner()) = None;
@@ -2039,9 +2066,27 @@ fn state(shared: &SharedRef) -> Value {
         "is_admin": sh.admin.is_admin,
         "updated_ms": os.updated_ms,
     });
+    let security_status = sh.security.as_ref().map(|r| {
+        json!({
+            "status": r.status,
+            "code": r.code,
+            "title": r.title,
+            "subtitle": r.subtitle,
+            "issues_count": r.issues.len(),
+            "jira_line": r.jira_line,
+            "checked_at_ms": r.checked_at_ms,
+        })
+    });
+    let antiviruses_list = sh
+        .security
+        .as_ref()
+        .map(|r| r.antiviruses.clone())
+        .unwrap_or_default();
     if let Some(m) = out.as_object_mut() {
         m.insert("release_page_url".into(), json!(s.release_page_url));
         m.insert("vpn_clients".into(), json!(vpn_clients_list));
+        m.insert("security_status".into(), json!(security_status));
+        m.insert("antiviruses".into(), json!(antiviruses_list));
         m.insert("active_issue".into(), json!(issues_7d.active_issue));
         m.insert(
             "ticket_recommendation".into(),
