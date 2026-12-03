@@ -22,6 +22,7 @@ import sys
 import threading
 import time
 import tomllib
+import urllib.error
 import urllib.request
 import zlib
 
@@ -30,8 +31,9 @@ PORT = 8765
 BASE = f"http://127.0.0.1:{PORT}"
 
 
-def fetch(url: str) -> bytes:
-    with urllib.request.urlopen(url, timeout=60) as r:
+def fetch(url: str, headers: dict[str, str] | None = None) -> bytes:
+    req = urllib.request.Request(url, headers=headers or {})
+    with urllib.request.urlopen(req, timeout=60) as r:
         return r.read()
 
 
@@ -108,22 +110,43 @@ def main() -> int:
     subprocess.Popen([str(old_exe), "--tray"], cwd=install, env=env)
     log = install / "vpn-monitor.log"
     ok = False
+    ok_port = None
     deadline = time.time() + args.timeout
     while time.time() < deadline:
         time.sleep(3)
         text = log.read_text(encoding="utf-8", errors="replace") if log.exists() else ""
         if "ERROR [update]" in text or "не создать иконку" in text:
             break
+        tok_file = install / "api.token"
+        auth_headers = (
+            {"Authorization": f"Bearer {tok_file.read_text(encoding='utf-8').strip()}"}
+            if tok_file.exists()
+            else {}
+        )
         for port in range(5151, 5161):
             try:
-                st = json.loads(fetch(f"http://127.0.0.1:{port}/api/state"))
+                st = json.loads(fetch(f"http://127.0.0.1:{port}/api/state", headers=auth_headers))
             except Exception:
                 continue
             if st.get("version") == new_ver:
                 ok = True
+                ok_port = port
             break
         if ok:
             break
+
+    # Проверяем, что новая версия действительно закрыла /api/state Bearer-токеном (401 без токена)
+    if ok and ok_port is not None:
+        try:
+            fetch(f"http://127.0.0.1:{ok_port}/api/state")
+            print("::error::GET /api/state без Bearer-токена вернул 200 вместо 401")
+            ok = False
+        except urllib.error.HTTPError as e:
+            if e.code != 401:
+                print(f"::error::GET /api/state без токена вернул {e.code} вместо 401")
+                ok = False
+            else:
+                print("OK: GET /api/state без Bearer-токена отклонён (401), с api.token — 200")
 
     # Меню у иконки: страница в WebView2 должна загрузиться и заговорить (её скрипт шлёт первое сообщение).
     # В браузере на моках это не проверить — v0.5.0 там работала, а у заказчика меню было пустым.

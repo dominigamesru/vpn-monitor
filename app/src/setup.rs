@@ -168,6 +168,7 @@ pub fn schema_doc(settings: &Settings, prefs: &Prefs, ad_login: Option<&str>) ->
             "--skip-login-check"
         ],
         "security_note": "Пароль AD нельзя передавать флагом командной строки — только через --password-stdin или JSON в --stdin. Если офисные сервисы недоступны при установке (VPN выключен), логин и пароль сохраняются в Диспетчер учётных данных Windows с предупреждением; при явном отказе 401 пароль не сохраняется.",
+        "api_token_file": settings.install_dir().join(crate::creds::API_TOKEN_FILE).display().to_string(),
         "current": {
             "onboarded": prefs.onboarded,
             "ad_login": ad_login,

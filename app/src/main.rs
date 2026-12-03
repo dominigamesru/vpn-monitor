@@ -123,6 +123,7 @@ fn main() {
             }
             match install::run(quiet, start_tray) {
                 Ok(exe) => {
+                    let _ = vpn_monitor::creds::load_or_create_api_token(&dir);
                     if quiet {
                         println!(
                             "{}",
@@ -131,6 +132,7 @@ fn main() {
                                 "installed": true,
                                 "install_dir": dir.display().to_string(),
                                 "exe": exe.display().to_string(),
+                                "api_token_file": dir.join(vpn_monitor::creds::API_TOKEN_FILE).display().to_string(),
                                 "started": start_tray,
                                 "quiet": true
                             })
@@ -278,12 +280,14 @@ fn run_setup_cli(args: &[String]) -> i32 {
         warnings.len()
     );
 
+    let _ = vpn_monitor::creds::load_or_create_api_token(&dir);
     let out = serde_json::json!({
         "ok": true,
         "schema": apply_rep.schema_used,
         "app_version": VERSION,
         "installed": installed_now,
         "install_dir": dir.display().to_string(),
+        "api_token_file": dir.join(vpn_monitor::creds::API_TOKEN_FILE).display().to_string(),
         "started": started,
         "onboarded": prefs.onboarded,
         "applied": apply_rep.applied,

@@ -85,8 +85,15 @@ pub fn llms_txt(base_url: &str, version: &str) -> String {
 Локальный инструмент диагностики корпоративной сети и VPN (Happ, OpenVPN Connect, OpenVPN GUI) на Windows.
 Работает только на `127.0.0.1`, пароли и токены никогда не возвращаются.
 
+## Авторизация (Bearer-токен, v0.16.3+)
+- Сервер слушает строго `127.0.0.1` (снаружи по сети недоступен).
+- **Все запросы к `POST /mcp` и `/api/*`** (кроме публичной документации `GET /llms.txt` и `GET /api/help`) требуют заголовок:
+  `Authorization: Bearer <token>`
+- **Где взять токен:** одна строка (64 hex-символа) в пользовательском файле `%LOCALAPPDATA%\DominiVPNMonitor\api.token` (создаётся автоматически при первом запуске или `--setup`, переживает перезапуски и обновления).
+- PowerShell: `$tok = (Get-Content "$env:LOCALAPPDATA\DominiVPNMonitor\api.token").Trim()`
+
 ## Подключение по MCP
-- Endpoint: `{base}/mcp` (Streamable HTTP, POST JSON-RPC 2.0, `Content-Type: application/json`)
+- Endpoint: `{base}/mcp` (Streamable HTTP, POST JSON-RPC 2.0, `Content-Type: application/json`, `Authorization: Bearer <token>`)
 - Протокол: `{PROTOCOL}`
 
 ## Инструменты MCP
@@ -116,8 +123,9 @@ pub fn llms_txt(base_url: &str, version: &str) -> String {
 - `vpn://llms.txt` — этот документ
 
 ## HTTP API (если агент без MCP)
-- `GET {base}/llms.txt` — этот документ
-- `GET {base}/api/help` — полная справка по HTTP API
+- `GET {base}/llms.txt` — этот документ (без токена)
+- `GET {base}/api/help` — полная справка по HTTP API и авторизации (без токена)
+- Все маршруты ниже требуют `Authorization: Bearer <token>` (токен из `%LOCALAPPDATA%\DominiVPNMonitor\api.token`):
 - `GET {base}/api/state` — полное состояние JSON
 - `GET {base}/api/history?range=day|week|month` — сырые записи истории (до 30 дней)
 - `GET {base}/api/issues?range=week|month|all` — накопленные критичные и типичные проблемы (до 90 дней)
@@ -127,7 +135,7 @@ pub fn llms_txt(base_url: &str, version: &str) -> String {
 - `GET {base}/api/summary` — текстовая сводка + окружение + клиенты за 7 дней
 - `GET {base}/api/diagnostics` — последний отчёт диагностики
 - `GET {base}/api/log?lines=200` — хвост лога
-- Изменяющие `POST`/`DELETE` требуют заголовка `X-Domini-VPN-Monitor: 1` (а критичные — ещё и сессионный токен окна `X-Domini-Token`).
+- Изменяющие `POST`/`DELETE` работают по `Authorization: Bearer <token>` (для встроенного UI также поддерживается `X-Domini-Token` + `X-Domini-VPN-Monitor: 1`).
 
 ## Порядок диагностики проблем с корп. сетью
 1. Вызови `vpn_status`: сначала проверь `announce` (нет ли уже объявленной аварии у админов), `world_warning` (в РФ «мир» должен идти через Happ) и `route.cause` (`inet` vs `vpn` vs `office`).

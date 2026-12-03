@@ -372,9 +372,10 @@ const refreshApiToken = async () => {
 const api = async (path, opts = {}, _retried = false) => {
   const init = { ...opts, headers: { ...(opts.headers || {}) } };
   const isMut = !!(init.method && init.method !== "GET");
-  if (isMut) { init.headers["X-Domini-VPN-Monitor"] = "1"; if (API_TOKEN) init.headers["X-Domini-Token"] = API_TOKEN; init.headers["Content-Type"] = "application/json"; }
+  if (API_TOKEN) { init.headers["Authorization"] = `Bearer ${API_TOKEN}`; init.headers["X-Domini-Token"] = API_TOKEN; }
+  if (isMut) { init.headers["X-Domini-VPN-Monitor"] = "1"; init.headers["Content-Type"] = "application/json"; }
   const r = await fetch(path, init);
-  if (r.status === 403 && isMut && !_retried && await refreshApiToken()) return api(path, opts, true);
+  if ((r.status === 401 || r.status === 403) && !_retried && await refreshApiToken()) return api(path, opts, true);
   return (r.headers.get("content-type") || "").includes("json") ? r.json() : r.text();
 };
 function flagSvg(code) {

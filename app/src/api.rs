@@ -1,11 +1,13 @@
-//! Локальный HTTP API и окно в браузере (R7, ADR 0005). Только `127.0.0.1`, порт 5151; занят — следующий, до 10
-//! попыток. Защита от чужих страниц: проверяется заголовок `Host`, а меняющие запросы (POST) требуют заголовка
-//! `X-Domini-VPN-Monitor: 1` (до 0.9.5 — `X-VPN-Monitor`, его тоже принимаем) — браузер не пошлёт его с чужого сайта без preflight, на который мы не отвечаем.
+//! Локальный HTTP API и окно в браузере (R7, ADR 0005, ADR 0026). Только `127.0.0.1`, порт 5151; занят — следующий,
+//! до 10 попыток. Все маршруты `/api/*` (кроме публичной справки `GET /api/help`) и `POST /mcp` защищены постоянным
+//! пользовательским Bearer-токеном из `%LOCALAPPDATA%\DominiVPNMonitor\api.token` (`Authorization: Bearer <token>` или
+//! `X-Domini-Token: <token>`). Заголовок `Host` проверяется строго на локальный порт.
 
 use crate::app::{Cmd, SharedRef, lock};
 use crate::win;
 use serde_json::{Value, json};
 use std::io::Read;
+use std::path::Path;
 use std::sync::mpsc::Sender;
 use std::time::UNIX_EPOCH;
 use tiny_http::{Header, Method, Request, Response, Server};
@@ -31,6 +33,8 @@ pub fn start(
     cmd: Sender<Cmd>,
     update_now: Sender<()>,
 ) -> Result<String, String> {
+    let dir = lock(&shared).dir.clone();
+    init_api_token(&dir);
     let mut last_err = String::new();
     for port in BASE_PORT..BASE_PORT + 10 {
         match Server::http(("127.0.0.1", port)) {
@@ -56,22 +60,45 @@ fn serve(server: Server, port: u16, shared: SharedRef, cmd: Sender<Cmd>, update_
     });
 }
 
-/// Сессионный токен на запуск процесса (защита критичных эндпоинтов локального API).
+/// Постоянный пользовательский Bearer-токен из `%LOCALAPPDATA%\DominiVPNMonitor\api.token` (ADR 0026).
+static API_TOKEN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+pub fn init_api_token(dir: &Path) -> &'static str {
+    API_TOKEN.get_or_init(|| vpn_monitor::creds::load_or_create_api_token(dir))
+}
+
 fn api_token() -> &'static str {
-    static TOK: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    TOK.get_or_init(|| {
-        use sha2::{Digest, Sha256};
-        let mut h = Sha256::new();
-        let now = std::time::SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
-        h.update(now.to_le_bytes());
-        h.update(std::process::id().to_le_bytes());
-        let stack_addr = (&now as *const u128) as usize;
-        h.update(stack_addr.to_le_bytes());
-        h.finalize().iter().map(|b| format!("{b:02x}")).collect()
-    })
+    API_TOKEN.get_or_init(vpn_monitor::creds::generate_api_token)
+}
+
+fn has_valid_bearer(req: &Request) -> bool {
+    header(req, "Authorization")
+        .as_deref()
+        .and_then(vpn_monitor::creds::extract_bearer)
+        .is_some_and(|t| vpn_monitor::creds::ct_eq(t.as_bytes(), api_token().as_bytes()))
+}
+
+fn has_valid_domini_token(req: &Request) -> bool {
+    header(req, "X-Domini-Token")
+        .as_deref()
+        .map(str::trim)
+        .is_some_and(|t| vpn_monitor::creds::ct_eq(t.as_bytes(), api_token().as_bytes()))
+}
+
+fn unauthorized_resp(port: u16) -> Response<std::io::Cursor<Vec<u8>>> {
+    json_resp(
+        &json!({
+            "error": "требуется Bearer-токен (Authorization: Bearer <token>)",
+            "token_file": "%LOCALAPPDATA%\\DominiVPNMonitor\\api.token",
+            "docs": format!("http://127.0.0.1:{port}/api/help"),
+            "llms": format!("http://127.0.0.1:{port}/llms.txt"),
+        }),
+        401,
+    )
+    .with_header(hdr(
+        b"WWW-Authenticate",
+        b"Bearer realm=\"domini-vpn-monitor\"",
+    ))
 }
 
 fn inject_token(html: &str) -> String {
@@ -174,13 +201,18 @@ fn handle(
     let url = req.url().to_string();
     let (path, query) = url.split_once('?').unwrap_or((url.as_str(), ""));
     if method == Method::Post && path == "/mcp" {
-        // MCP-клиенты (Claude Code, Desktop) не шлют X-Domini-VPN-Monitor: защита — Origin только локальный и JSON
+        // MCP-клиенты (Claude Code, Desktop, Antigravity, Codex): Origin только локальный, JSON и Bearer-токен (ADR 0026)
         let origin = header(&req, "Origin");
         let ct = header(&req, "Content-Type").unwrap_or_default();
         if !vpn_monitor::mcp::origin_allowed(origin.as_deref()) || !ct.contains("application/json")
         {
             return req
                 .respond(json_resp(&json!({"error": "MCP: только локальные клиенты, Content-Type: application/json"}), 403))
+                .map_err(|e| e.to_string());
+        }
+        if !has_valid_bearer(&req) && !has_valid_domini_token(&req) {
+            return req
+                .respond(unauthorized_resp(port))
                 .map_err(|e| e.to_string());
         }
         let mut body = String::new();
@@ -201,39 +233,25 @@ fn handle(
         });
         return Ok(());
     }
-    // 0.9.5: заголовок X-Domini-VPN-Monitor; старый X-VPN-Monitor принимаем — скрипты сотрудников (контракт API)
+    // Все эндпоинты `/api/*`, кроме публичной статической справки `GET /api/help`, требуют Bearer-токен (ADR 0026).
+    let is_protected_api =
+        path.starts_with("/api/") && !(method == Method::Get && path == "/api/help");
+    let is_bearer = has_valid_bearer(&req);
+    let is_ui_tok = has_valid_domini_token(&req);
+    if is_protected_api && !is_bearer && !is_ui_tok {
+        return req
+            .respond(unauthorized_resp(port))
+            .map_err(|e| e.to_string());
+    }
+    // Для запросов без Bearer-заголовка (например, через X-Domini-Token из UI) на мутирующих методах сохраняем проверку CSRF-заголовка
     if method != Method::Get
+        && !is_bearer
         && header(&req, "X-Domini-VPN-Monitor").as_deref() != Some("1")
         && header(&req, "X-VPN-Monitor").as_deref() != Some("1")
     {
         return req
             .respond(json_resp(
-                &json!({"error": "нужен заголовок X-Domini-VPN-Monitor: 1"}),
-                403,
-            ))
-            .map_err(|e| e.to_string());
-    }
-    // Критичные мутирующие эндпоинты требуют ещё и сессионный токен окна (`X-Domini-Token`)
-    let needs_token = method != Method::Get
-        && matches!(
-            path,
-            "/api/credentials"
-                | "/api/support"
-                | "/api/uninstall"
-                | "/api/quit"
-                | "/api/open"
-                | "/api/autostart"
-                | "/api/update"
-                | "/api/custom-targets"
-                | "/api/pending-targets/dismiss"
-                | "/api/admin/bundles/upload"
-                | "/api/admin/bundles/self"
-                | "/api/admin/check"
-        );
-    if needs_token && header(&req, "X-Domini-Token").as_deref() != Some(api_token()) {
-        return req
-            .respond(json_resp(
-                &json!({"error": "нужен сессионный токен окна (перезагрузите страницу)"}),
+                &json!({"error": "нужен заголовок X-Domini-VPN-Monitor: 1 или Authorization: Bearer <token>"}),
                 403,
             ))
             .map_err(|e| e.to_string());
@@ -515,7 +533,11 @@ fn handle(
                 )
         }
         (Method::Get, "/mcp") => json_resp(
-            &json!({"error": "MCP: только POST (Streamable HTTP без SSE)"}),
+            &json!({
+                "error": "MCP: только POST (Streamable HTTP без SSE) с заголовком Authorization: Bearer <token>",
+                "token_file": "%LOCALAPPDATA%\\DominiVPNMonitor\\api.token",
+                "llms": format!("http://127.0.0.1:{port}/llms.txt"),
+            }),
             405,
         ),
         (Method::Get, "/api/help") => {

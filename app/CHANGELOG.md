@@ -2,6 +2,15 @@
 
 Паспорт приложения в Confluence: https://confluence.corp.dominigames.com/spaces/IT/pages/46499140/IT+%D0%A2%D1%80%D0%B5%D0%B9+%D0%BF%D1%80%D0%B8%D0%BB%D0%BE%D0%B6%D0%B5%D0%BD%D0%B8%D0%B5+Domini+VPN+Monitor
 
+## 0.16.3 (2026-12-03) — Bearer-токен для всего локального API и MCP (`api.token`)
+- **Весь локальный API и MCP защищены Bearer-токеном.** Все эндпоинты `/api/*` (кроме публичной справки `/api/help` и `/llms.txt`) и `POST /mcp` теперь требуют заголовок `Authorization: Bearer <token>`. Токен хранится в пользовательском файле `%LOCALAPPDATA%\DominiVPNMonitor\api.token` и сохраняется между перезапусками и обновлениями, чтобы подключённые AI-агенты не отваливались.
+- **Обновлена вкладка «AI-агент» и документация API.** Команды подключения для Claude Code, Codex, Antigravity / Claude Desktop и `curl` автоматически подставляют Bearer-токен, а `/api/help` и `/llms.txt` объясняют внешним утилитам и LLM, откуда читать `api.token`.
+
+### Технически
+- `creds.rs` / `api.rs` / `install.rs` / `main.rs` / `setup.rs` (ADR 0026): постоянный 256-битный `api.token` (через `RtlGenRandom` на Windows / `/dev/urandom` на Unix), `ct_eq`, `401 Unauthorized` + `WWW-Authenticate: Bearer` при отсутствии токена, поле `api_token_file` в `--setup-schema` / `--setup` / `--quiet`.
+- `update.rs`: `MIN_SAFE_VERSION` поднята с `0.10.0` до `0.11.0` (версия с патчами безопасности ADR 0019).
+- `.github/scripts/cli_setup_test.py` / `upgrade_test.py` / `ci.yml`: добавлен Windows E2E-тест CLI-контракта (`--quiet`, `--setup`, `--setup-schema`) и проверки Bearer-авторизации `/api/*` и `/mcp`.
+
 ## 0.16.2 (2026-12-03) — Тихая установка (`--quiet`) и CLI-настройка мастера (`--setup`)
 - **Тихая установка без всплывающего мастера.** Флаг `--quiet` устанавливает VPN Monitor без диалогов и запускает его в трее без авто-раскрытия окна мастера настройки.
 - **Программная настройка мастера из CLI-утилиты.** Команда `--setup-schema` отдаёт версионированную JSON-схему всех параметров мастера (`schema: 1`), а `--setup` принимает их через JSON из `stdin` (`--stdin` / `--config`) или флагами с передачей пароля AD строго через pipe (`--password-stdin`). Если при установке VPN ещё выключен и офис недоступен, логин и пароль сохраняются в Диспетчер учётных данных с предупреждением, а настройка доводится до конца.
