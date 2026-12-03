@@ -56,6 +56,8 @@ pub struct Shared {
     pub latest: Option<String>,
     pub update_error: Option<String>,
     pub store: Store,
+    /// 0.15.6: журнал критичных проблем (`issues.json`, до 90 дней, ADR 0024).
+    pub issues: vpn_monitor::issues::IssueStore,
     pub api_url: Option<String>,
     pub api_error: Option<String>,
     pub diag: Option<serde_json::Value>,
@@ -271,6 +273,18 @@ pub fn run(replace: bool, first_run: bool) {
         .extend(vpn_monitor::prefs::custom_to_settings_targets(
             &prefs.custom_targets,
         ));
+    let issues = vpn_monitor::issues::IssueStore::open(
+        &dir,
+        &store.records,
+        &settings.thresholds,
+        vpn_monitor::metrics::now_ms(),
+    );
+    info!(
+        "issues",
+        "журнал критичных проблем: {} эпизодов ({})",
+        issues.issues.len(),
+        vpn_monitor::issues::ISSUES_FILE
+    );
     let init_fp = vpn_monitor::netctx::current().fingerprint;
     let cached_geo = (!init_fp.is_empty())
         .then(|| prefs.geo_cache.get(&init_fp).cloned())
@@ -301,6 +315,7 @@ pub fn run(replace: bool, first_run: bool) {
         latest: None,
         update_error: None,
         store,
+        issues,
         api_url: None,
         api_error: None,
         diag: None,
@@ -1009,6 +1024,10 @@ fn spawn_checker(
                             sh.vpn_city.clone(),
                         )
                         .with_advice(rules, advices);
+                    let th = sh.settings.thresholds.clone();
+                    if let Err(e) = sh.issues.observe(&rec, &th) {
+                        error!("issues", "не записать issues.json: {e}");
+                    }
                     if let Err(e) = sh.store.push(rec) {
                         error!("metrics", "не записать метрики: {e}");
                     }

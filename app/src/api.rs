@@ -548,6 +548,20 @@ fn handle(
                 .unwrap_or("day");
             json_resp(&history(shared, range), 200)
         }
+        (Method::Get, "/api/issues") => {
+            let range = query
+                .split('&')
+                .find_map(|kv| kv.strip_prefix("range="))
+                .unwrap_or("month");
+            let include_local = query
+                .split('&')
+                .find_map(|kv| kv.strip_prefix("include_local="))
+                .map(|v| v != "false" && v != "0")
+                .unwrap_or(true);
+            let rep = build_issues_report(shared, Some(port), range, include_local);
+            json_resp(&serde_json::to_value(&rep).unwrap_or(Value::Null), 200)
+        }
+        (Method::Get, "/api/vpn-clients") => json_resp(&vpn_clients_api(shared), 200),
         (Method::Post, "/api/check") => {
             let busy = lock(shared).checking;
             // 0.9.9: {"watch": true} — «Обновить» в «Подключении по сервисам»: не ответившим — джоба «сообщу, когда
@@ -1740,19 +1754,31 @@ struct OsFacts {
     notify_blocked: &'static str,
     updated_ms: Option<i64>,
     running_ai: std::collections::BTreeMap<String, String>,
+    installed_vpn: Vec<vpn_monitor::vpn::Installed>,
+    vpn_loaded: bool,
 }
 
 static OS_FACTS: std::sync::Mutex<Option<(std::time::Instant, OsFacts)>> =
     std::sync::Mutex::new(None);
 
-fn os_facts_for(targets: &[vpn_monitor::settings::Target]) -> OsFacts {
+fn os_facts_for(
+    targets: &[vpn_monitor::settings::Target],
+    vpn_rules: &[vpn_monitor::settings::VpnClientRule],
+) -> OsFacts {
     if let Some((t, f)) = OS_FACTS.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
         && t.elapsed() < std::time::Duration::from_secs(15)
+        && (vpn_rules.is_empty() || f.vpn_loaded)
     {
         return f.clone();
     }
     let t0 = std::time::Instant::now();
     let procs = vpn_monitor::vpn::processes();
+    let vpn_loaded = !vpn_rules.is_empty();
+    let installed_vpn = if vpn_loaded {
+        vpn_monitor::vpn::installed(vpn_rules)
+    } else {
+        vec![]
+    };
     let f = OsFacts {
         autostart: win::autostart_get().is_some(),
         login: vpn_monitor::creds::load_ad_login(),
@@ -1764,12 +1790,14 @@ fn os_facts_for(targets: &[vpn_monitor::settings::Target]) -> OsFacts {
             .and_then(|m| m.modified().ok())
             .map(ms),
         running_ai: vpn_monitor::prefs::detect_local_ai_apps_with_targets(&procs, targets),
+        installed_vpn,
+        vpn_loaded,
     };
     let took = t0.elapsed().as_millis();
     if took > 500 {
         warn!(
             "api",
-            "чтение Windows (автозапуск, вход AD, уведомления) заняло {took} мс"
+            "чтение Windows (автозапуск, вход AD, уведомления, VPN-клиенты) заняло {took} мс"
         );
     }
     *OS_FACTS.lock().unwrap_or_else(|e| e.into_inner()) =
@@ -1778,7 +1806,53 @@ fn os_facts_for(targets: &[vpn_monitor::settings::Target]) -> OsFacts {
 }
 
 fn os_facts() -> OsFacts {
-    os_facts_for(&[])
+    os_facts_for(&[], &[])
+}
+
+fn format_vpn_clients_list(
+    installed: &[vpn_monitor::vpn::Installed],
+    active_name: Option<&str>,
+    world_name: Option<&str>,
+) -> Vec<Value> {
+    installed
+        .iter()
+        .map(|c| {
+            let is_active = active_name.is_some_and(|a| a.eq_ignore_ascii_case(&c.name))
+                || world_name.is_some_and(|w| w.eq_ignore_ascii_case(&c.name));
+            json!({
+                "name": c.name,
+                "running": c.running,
+                "active": is_active,
+                "version": c.version,
+                "version_source": c.version_source,
+                "install_path": c.install_path,
+                "profile": c.profile,
+                "detected_by": c.detected_by,
+            })
+        })
+        .collect()
+}
+
+fn vpn_clients_api(shared: &SharedRef) -> Value {
+    let (rules, active, world) = {
+        let sh = lock(shared);
+        (
+            sh.settings.vpn_clients.clone(),
+            sh.snapshot.as_ref().and_then(|s| s.client.clone()),
+            sh.snapshot.as_ref().and_then(|s| s.world_client.clone()),
+        )
+    };
+    let inst = vpn_monitor::vpn::installed(&rules);
+    let list = format_vpn_clients_list(
+        &inst,
+        active.as_ref().map(|c| c.name.as_str()),
+        world.as_ref().map(|c| c.name.as_str()),
+    );
+    json!({
+        "active": active,
+        "world_client": world,
+        "installed": list,
+    })
 }
 
 /// Сбросить кэш (вошли, вышли, переключили автозапуск) — следующий `/api/state` прочитает заново.
@@ -1787,9 +1861,25 @@ fn os_facts_reset() {
 }
 
 fn state(shared: &SharedRef) -> Value {
-    let targets_for_os = lock(shared).settings.targets.clone();
-    let os = os_facts_for(&targets_for_os);
+    let (targets_for_os, vpn_rules_for_os) = {
+        let sh = lock(shared);
+        (sh.settings.targets.clone(), sh.settings.vpn_clients.clone())
+    };
+    let os = os_facts_for(&targets_for_os, &vpn_rules_for_os);
+    let issues_7d = build_issues_report(shared, None, "week", true);
+    let top_typical_issue = issues_7d.typical_issues.first().map(|t| t.one_line.clone());
     let sh = lock(shared);
+    let vpn_clients_list = format_vpn_clients_list(
+        &os.installed_vpn,
+        sh.snapshot
+            .as_ref()
+            .and_then(|s| s.client.as_ref())
+            .map(|c| c.name.as_str()),
+        sh.snapshot
+            .as_ref()
+            .and_then(|s| s.world_client.as_ref())
+            .map(|c| c.name.as_str()),
+    );
     let s = &sh.settings;
     let world_catalog_ids: Vec<String> = s
         .targets
@@ -1951,6 +2041,14 @@ fn state(shared: &SharedRef) -> Value {
     });
     if let Some(m) = out.as_object_mut() {
         m.insert("release_page_url".into(), json!(s.release_page_url));
+        m.insert("vpn_clients".into(), json!(vpn_clients_list));
+        m.insert("active_issue".into(), json!(issues_7d.active_issue));
+        m.insert(
+            "ticket_recommendation".into(),
+            json!(issues_7d.ticket_recommendation),
+        );
+        m.insert("issues_7d_count".into(), json!(issues_7d.total_episodes));
+        m.insert("top_typical_issue".into(), json!(top_typical_issue));
     }
     out
 }
@@ -1968,6 +2066,27 @@ fn history(shared: &SharedRef, range: &str) -> Value {
         now - 86_400_000
     };
     json!({"range": range, "from": from, "to": now, "records": sh.store.since(from)})
+}
+
+fn build_issues_report(
+    shared: &SharedRef,
+    port: Option<u16>,
+    range: &str,
+    include_local: bool,
+) -> vpn_monitor::issues::IssuesReport {
+    let now = vpn_monitor::metrics::now_ms();
+    let dir = lock(shared).dir.clone();
+    let tickets = vpn_monitor::jsm::load_tickets(&dir);
+    let support_ui_url = port.map(|p| format!("http://domini-vpn.localhost:{p}/#support"));
+    let sh = lock(shared);
+    sh.issues.report(
+        range,
+        include_local,
+        now,
+        &sh.announce,
+        &tickets,
+        support_ui_url.as_deref(),
+    )
 }
 
 fn tail_log(n: usize) -> String {
@@ -2071,6 +2190,8 @@ impl vpn_monitor::mcp::Data for McpData {
         let env = environment_json(&self.shared);
         let dir = lock(&self.shared).dir.clone();
         let tickets = vpn_monitor::jsm::load_tickets(&dir);
+        let issues_7d = build_issues_report(&self.shared, Some(self.port), "week", true);
+        let top_typical_issue = issues_7d.typical_issues.first().map(|t| t.one_line.clone());
         json!({
             "version": st["version"],
             "city": st["city"],
@@ -2091,6 +2212,10 @@ impl vpn_monitor::mcp::Data for McpData {
             "world_visible_effective": st["world_visible_effective"],
             "what_changed": st["what_changed"],
             "degraded_for_min": st["degraded_for_min"],
+            "active_issue": issues_7d.active_issue,
+            "ticket_recommendation": issues_7d.ticket_recommendation,
+            "issues_7d_count": issues_7d.total_episodes,
+            "top_typical_issue": top_typical_issue,
             "is_admin": st["is_admin"],
             "tickets": tickets,
             "snapshot": {
@@ -2252,6 +2377,12 @@ impl vpn_monitor::mcp::Data for McpData {
                 "score": med("s"),
             },
         })
+    }
+    fn issues(&self, range: &str, include_local: bool) -> (String, Value) {
+        let rep = build_issues_report(&self.shared, Some(self.port), range, include_local);
+        let txt = vpn_monitor::issues::format_report_text(&rep);
+        let val = serde_json::to_value(&rep).unwrap_or(Value::Null);
+        (txt, val)
     }
     fn check(&self, target: Option<&str>) -> String {
         let before = lock(&self.shared).snapshot.as_ref().map(|s| s.at);
@@ -2602,6 +2733,8 @@ fn diagnostics_document(shared: &SharedRef, summary: &str) -> Value {
             sh.what_changed.clone(),
         )
     };
+    let issues_30d = serde_json::to_value(build_issues_report(shared, None, "month", true))
+        .unwrap_or(Value::Null);
     json!({
         "app": {"version": VERSION, "computer": st["computer"], "user": st["user"], "login": st["login"],
                 "channel": st["prefs"]["channel"], "latest": st["latest"], "dir": st["dir"]},
@@ -2612,6 +2745,7 @@ fn diagnostics_document(shared: &SharedRef, summary: &str) -> Value {
                   "world_catalog": st["world_catalog"], "world_visible_effective": st["world_visible_effective"]},
         "diagnostics": diag,
         "what_changed": what_changed,
+        "issues_30d": issues_30d,
         "security": security,
         "custom_targets": custom_targets,
         "geo_week": geo_week,

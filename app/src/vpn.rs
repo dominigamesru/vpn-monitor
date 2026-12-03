@@ -77,8 +77,9 @@ impl Client {
 pub fn route(ip: &IpAddr, rules: &[VpnClientRule], ignore: &[String]) -> Option<Route> {
     let (name, description, vpn_like) = platform::route(ip)?;
     let both = format!("{name} {description}");
-    let by_rule = rules.iter().any(|r| matches_any(&both, &r.adapters));
-    let via_vpn = by_rule || (vpn_like && !matches_any(&both, ignore));
+    let ignored = matches_any(&both, ignore);
+    let by_rule = !ignored && rules.iter().any(|r| matches_any(&both, &r.adapters));
+    let via_vpn = !ignored && (by_rule || vpn_like);
     Some(Route {
         adapter: name,
         description,
@@ -155,7 +156,7 @@ pub fn detect(
             profile = tag_for_server(v, s, &resolve);
         }
     }
-    let version = platform::version_of(&rule.name, &rule.processes);
+    let version = platform::version_of(rule, &platform::uninstall_entries()).map(|(v, _)| v);
     Some(Client {
         name: rule.name.clone(),
         profile,
@@ -285,57 +286,275 @@ pub fn processes() -> Vec<String> {
     platform::processes()
 }
 
-/// Клиент VPN на этой машине — для сводки поддержке.
-#[derive(Debug, Clone, serde::Serialize)]
+/// Запись из системного списка «Установка и удаление программ» Windows (реестр Uninstall).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UninstallEntry {
+    pub display_name: String,
+    pub display_version: Option<String>,
+    pub install_location: Option<String>,
+    pub display_icon: Option<String>,
+}
+
+/// Клиент VPN на этой машине — для API, MCP и сводки поддержке.
+#[derive(Debug, Clone, serde::Serialize, PartialEq)]
 pub struct Installed {
     pub name: String,
     pub running: bool,
     /// Профиль — то же безопасное название, что в меню (без ключей и ссылок).
     pub profile: Option<String>,
-    /// Версия клиента VPN (из exe процесса или реестра Uninstall).
+    /// Версия клиента VPN (из FileVersionInfo запущенного/установленного exe, реестра Uninstall или version_cmd).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
+    /// Откуда получена версия: `process_exe` | `uninstall` | `file_version` | `version_cmd`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version_source: Option<String>,
+    /// Папка или exe установки (если найдено через реестр или пути).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub install_path: Option<String>,
+    /// Чем обнаружен клиент: `process`, `uninstall`, `path`, `uninstall_auto`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub detected_by: Vec<String>,
 }
 
-/// Какие клиенты из `vpn_clients` установлены (по папкам программы и настроек) и запущены (по процессам).
+/// Достаёт путь к `.exe` из поля `DisplayIcon` реестра (убирает кавычки и суффикс `,0`).
+pub fn clean_icon_exe(raw: &str) -> Option<String> {
+    let s = raw.trim();
+    if s.is_empty() {
+        return None;
+    }
+    let without_idx = match s.rsplit_once(',') {
+        Some((left, right))
+            if right
+                .trim()
+                .trim_start_matches('-')
+                .chars()
+                .all(|c| c.is_ascii_digit()) =>
+        {
+            left
+        }
+        _ => s,
+    };
+    let clean = without_idx.trim().trim_matches('"').trim();
+    clean
+        .to_lowercase()
+        .ends_with(".exe")
+        .then(|| clean.to_string())
+}
+
+/// Проверяет, соответствует ли `DisplayName` из «Установки и удаления программ» правилу `VpnClientRule`.
+pub fn matches_uninstall(display_name: &str, rule: &VpnClientRule) -> bool {
+    let dnl = display_name.trim().to_lowercase();
+    if dnl.is_empty() {
+        return false;
+    }
+    if rule
+        .uninstall_exclude
+        .iter()
+        .any(|ex| !ex.is_empty() && dnl.contains(&ex.to_lowercase()))
+    {
+        return false;
+    }
+    let fallback = [rule.name.clone()];
+    let patterns: &[String] = if rule.uninstall.is_empty() {
+        &fallback
+    } else {
+        &rule.uninstall
+    };
+    patterns.iter().any(|p| {
+        let pl = p.trim().to_lowercase();
+        if pl.is_empty() {
+            return false;
+        }
+        if pl.len() <= 5 {
+            // Короткие имена вроде `Happ`: требуем границу слова, чтобы не зацепить «Happy…»
+            dnl == pl
+                || dnl.starts_with(&format!("{pl} "))
+                || dnl.starts_with(&format!("{pl}-"))
+                || dnl.contains(&format!(" {pl} "))
+                || dnl.ends_with(&format!(" {pl}"))
+        } else {
+            dnl.contains(&pl)
+        }
+    })
+}
+
+/// Автоматическое обнаружение сторонних VPN-клиентов в «Установке и удалении программ» (кроме нашего приложения и драйверов).
+pub fn is_extra_vpn_uninstall(display_name: &str) -> bool {
+    let dnl = display_name.trim().to_lowercase();
+    if dnl.is_empty() {
+        return false;
+    }
+    const IGNORE: &[&str] = &[
+        "domini vpn monitor",
+        "tap-windows",
+        "wintun",
+        "ovpn-dco",
+        "openvpn tap",
+        "virtual adapter",
+        "driver",
+        "sdk",
+    ];
+    if IGNORE.iter().any(|bad| dnl.contains(bad)) {
+        return false;
+    }
+    // Ищем отдельное слово `vpn` (или суффикс `vpn`), чтобы не ловить случайные подстроки
+    dnl.split(|c: char| !c.is_alphanumeric())
+        .any(|w| w == "vpn" || w.ends_with("vpn"))
+}
+
+/// Извлекает версию из вывода CLI (`openvpn --version`, `wg --version`, `warp-cli --version`, `tailscale version`…).
+pub fn parse_version_output(stdout: &str) -> Option<String> {
+    for line in stdout.lines().take(5) {
+        for raw_tok in line
+            .split(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | '(' | ')' | '[' | ']'))
+        {
+            let tok = raw_tok
+                .trim_start_matches('v')
+                .trim_start_matches('V')
+                .trim_end_matches('.');
+            let mut parts = tok.split('.');
+            let (Some(a), Some(b)) = (parts.next(), parts.next()) else {
+                continue;
+            };
+            if !a.is_empty()
+                && a.len() <= 4
+                && a.chars().all(|c| c.is_ascii_digit())
+                && !b.is_empty()
+                && b.chars().take_while(|c| c.is_ascii_digit()).count() > 0
+            {
+                let cleaned: String = tok
+                    .chars()
+                    .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+'))
+                    .take(32)
+                    .collect();
+                if cleaned.len() >= 3 {
+                    return Some(cleaned);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Безопасный белый список аргументов CLI для чтения версии (никаких произвольных команд).
+pub fn is_safe_version_args(args: &[String]) -> bool {
+    const SAFE: &[&str] = &["--version", "-v", "-V", "version", "--cli-version"];
+    !args.is_empty() && args.len() <= 2 && args.iter().all(|a| SAFE.contains(&a.as_str()))
+}
+
+/// Какие клиенты из `vpn_clients` (и системного списка программ Windows) установлены и запущены.
 pub fn installed(rules: &[VpnClientRule]) -> Vec<Installed> {
     let procs: Vec<String> = processes().iter().map(|p| p.to_lowercase()).collect();
-    rules
-        .iter()
-        .filter_map(|r| {
-            let lower = r.name.to_lowercase();
-            let places: &[(&str, &str)] = if lower.contains("happ") {
-                &[("LOCALAPPDATA", "Happ"), ("ProgramFiles", "Happ")]
-            } else if lower.contains("connect") {
-                &[
-                    ("APPDATA", "OpenVPN Connect"),
-                    ("ProgramFiles", "OpenVPN Connect"),
-                ]
-            } else if lower.contains("openvpn") {
-                &[
-                    ("ProgramFiles", "OpenVPN"),
-                    ("USERPROFILE", "OpenVPN\\config"),
-                ]
-            } else if lower.contains("wireguard") {
-                &[("ProgramFiles", "WireGuard")]
-            } else {
-                &[]
-            };
-            let running = r
-                .processes
-                .iter()
-                .any(|p| procs.contains(&p.to_lowercase()));
-            let present = places
-                .iter()
-                .any(|(var, rest)| env_path(var, rest).is_some_and(|p| p.exists()));
-            (present || running).then(|| Installed {
-                name: r.name.clone(),
-                running,
-                profile: profile(&r.name),
-                version: platform::version_of(&r.name, &r.processes),
+    let entries = platform::uninstall_entries();
+    let mut matched_uninstall: Vec<usize> = Vec::new();
+    let mut out: Vec<Installed> = Vec::new();
+
+    for r in rules {
+        let running = r
+            .processes
+            .iter()
+            .any(|p| procs.contains(&p.to_lowercase()));
+        let mut detected_by: Vec<String> = Vec::new();
+        if running {
+            detected_by.push("process".into());
+        }
+
+        // 1) Поиск в системном «Установка и удаление программ» (реестр Uninstall)
+        let u_match = entries
+            .iter()
+            .enumerate()
+            .find(|(_, e)| matches_uninstall(&e.display_name, r));
+        if let Some((idx, _)) = u_match {
+            matched_uninstall.push(idx);
+            detected_by.push("uninstall".into());
+        }
+
+        // 2) Поиск по путям установки из `settings.json` (раскрываем `%VAR%`)
+        let existing_path: Option<PathBuf> = r
+            .paths
+            .iter()
+            .map(|p| PathBuf::from(crate::settings::expand_env(p)))
+            .find(|p| p.exists());
+        if existing_path.is_some() {
+            detected_by.push("path".into());
+        }
+
+        if detected_by.is_empty() {
+            continue;
+        }
+
+        let install_path = u_match
+            .and_then(|(_, e)| {
+                e.install_location
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .map(str::to_string)
+                    .or_else(|| e.display_icon.as_deref().and_then(clean_icon_exe))
             })
-        })
-        .collect()
+            .or_else(|| existing_path.as_ref().map(|p| p.display().to_string()));
+
+        let (version, version_source) = match platform::version_of_with_entry(
+            r,
+            u_match.map(|(_, e)| e),
+            existing_path.as_deref(),
+        ) {
+            Some((v, src)) => (Some(v), Some(src.to_string())),
+            None => (None, None),
+        };
+
+        out.push(Installed {
+            name: r.name.clone(),
+            running,
+            profile: profile(&r.name),
+            version,
+            version_source,
+            install_path,
+            detected_by,
+        });
+    }
+
+    // 3) Системно обнаруженные VPN-программы из Add/Remove Programs, не попавшие в правила `vpn_clients`
+    for (idx, e) in entries.iter().enumerate() {
+        if matched_uninstall.contains(&idx) || !is_extra_vpn_uninstall(&e.display_name) {
+            continue;
+        }
+        let icon_exe = e.display_icon.as_deref().and_then(clean_icon_exe);
+        let (version, version_source) = if let Some(v) = e.display_version.clone() {
+            (Some(v), Some("uninstall".to_string()))
+        } else if let Some(ref exe) = icon_exe
+            && let Some(v) = platform::file_version_path(std::path::Path::new(exe))
+        {
+            (Some(v), Some("file_version".to_string()))
+        } else {
+            (None, None)
+        };
+        let running = icon_exe
+            .as_deref()
+            .and_then(|p| std::path::Path::new(p).file_name())
+            .and_then(|n| n.to_str())
+            .is_some_and(|exe_name| procs.contains(&exe_name.to_lowercase()));
+        let install_path = e
+            .install_location
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .map(str::to_string)
+            .or(icon_exe);
+        let mut detected_by = vec!["uninstall_auto".to_string()];
+        if running {
+            detected_by.insert(0, "process".to_string());
+        }
+        out.push(Installed {
+            name: e.display_name.clone(),
+            running,
+            profile: None,
+            version,
+            version_source,
+            install_path,
+            detected_by,
+        });
+    }
+
+    out
 }
 
 fn env_path(var: &str, rest: &str) -> Option<PathBuf> {
@@ -746,12 +965,176 @@ mod platform {
         None
     }
 
-    /// Версия клиента VPN: сначала FileVersionInfo запущенного exe процесса, затем DisplayVersion из реестра Uninstall.
-    pub fn version_of(client_name: &str, proc_names: &[String]) -> Option<String> {
-        if let Some(v) = version_from_processes(proc_names) {
-            return Some(v);
+    /// Читает список установленных программ из всех трёх веток реестра Uninstall («Установка и удаление программ»).
+    pub fn uninstall_entries() -> Vec<super::UninstallEntry> {
+        use winreg::RegKey;
+        use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+        let roots = [
+            (
+                HKEY_LOCAL_MACHINE,
+                "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall",
+            ),
+            (
+                HKEY_LOCAL_MACHINE,
+                "SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall",
+            ),
+            (
+                HKEY_CURRENT_USER,
+                "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall",
+            ),
+        ];
+        let mut out = Vec::new();
+        for (hive, path) in roots {
+            let Ok(base) = RegKey::predef(hive).open_subkey(path) else {
+                continue;
+            };
+            for sub in base.enum_keys().flatten() {
+                let Ok(k) = base.open_subkey(&sub) else {
+                    continue;
+                };
+                let Ok(dn): Result<String, _> = k.get_value("DisplayName") else {
+                    continue;
+                };
+                let dn = dn.trim().to_string();
+                if dn.is_empty() {
+                    continue;
+                }
+                let dv = k
+                    .get_value::<String, _>("DisplayVersion")
+                    .ok()
+                    .map(|v| v.trim().trim_start_matches('v').to_string())
+                    .filter(|v| !v.is_empty() && v.len() <= 32);
+                let loc = k
+                    .get_value::<String, _>("InstallLocation")
+                    .ok()
+                    .map(|v| v.trim().to_string())
+                    .filter(|v| !v.is_empty());
+                let icon = k
+                    .get_value::<String, _>("DisplayIcon")
+                    .ok()
+                    .map(|v| v.trim().to_string())
+                    .filter(|v| !v.is_empty());
+                out.push(super::UninstallEntry {
+                    display_name: dn,
+                    display_version: dv,
+                    install_location: loc,
+                    display_icon: icon,
+                });
+            }
         }
-        version_from_uninstall(client_name)
+        out
+    }
+
+    /// Версия клиента VPN для активного туннеля (`detect`).
+    pub fn version_of(
+        rule: &crate::settings::VpnClientRule,
+        entries: &[super::UninstallEntry],
+    ) -> Option<(String, &'static str)> {
+        let u = entries
+            .iter()
+            .find(|e| super::matches_uninstall(&e.display_name, rule));
+        let disk = rule
+            .paths
+            .iter()
+            .map(|p| std::path::PathBuf::from(crate::settings::expand_env(p)))
+            .find(|p| p.exists());
+        version_of_with_entry(rule, u, disk.as_deref())
+    }
+
+    /// Версия клиента VPN по приоритету:
+    /// 1) FileVersionInfo запущенного exe процесса
+    /// 2) DisplayVersion из реестра Uninstall (OS Add/Remove Programs)
+    /// 3) FileVersionInfo установленного `.exe` на диске (из `paths` или `DisplayIcon`)
+    /// 4) Безопасная CLI-команда `version_cmd` (только белый список read-only аргументов, без shell).
+    pub fn version_of_with_entry(
+        rule: &crate::settings::VpnClientRule,
+        u: Option<&super::UninstallEntry>,
+        existing_path: Option<&std::path::Path>,
+    ) -> Option<(String, &'static str)> {
+        if let Some(v) = version_from_processes(&rule.processes) {
+            return Some((v, "process_exe"));
+        }
+        if let Some(v) = u.and_then(|e| e.display_version.clone()) {
+            return Some((v, "uninstall"));
+        }
+        if let Some(p) = existing_path
+            && p.extension()
+                .and_then(|x| x.to_str())
+                .is_some_and(|x| x.eq_ignore_ascii_case("exe"))
+            && let Some(v) = file_version_path(p)
+        {
+            return Some((v, "file_version"));
+        }
+        if let Some(exe) = u
+            .and_then(|e| e.display_icon.as_deref())
+            .and_then(super::clean_icon_exe)
+            && let Some(v) = file_version_path(std::path::Path::new(&exe))
+        {
+            return Some((v, "file_version"));
+        }
+        if let Some(cmd) = &rule.version_cmd
+            && let Some(v) = version_from_cmd(cmd)
+        {
+            return Some((v, "version_cmd"));
+        }
+        None
+    }
+
+    pub fn file_version_path(path: &std::path::Path) -> Option<String> {
+        if !path.is_file() {
+            return None;
+        }
+        use std::os::windows::ffi::OsStrExt;
+        let mut w: Vec<u16> = path.as_os_str().encode_wide().collect();
+        w.push(0);
+        file_version_w(&w)
+    }
+
+    fn version_from_cmd(cmd: &crate::settings::VersionCmd) -> Option<String> {
+        use std::os::windows::process::CommandExt;
+        use std::process::{Command, Stdio};
+        if !super::is_safe_version_args(&cmd.args) {
+            return None;
+        }
+        let exe_path = std::path::PathBuf::from(crate::settings::expand_env(&cmd.exe));
+        if !exe_path.is_file()
+            || !exe_path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("exe"))
+        {
+            return None;
+        }
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let mut child = Command::new(&exe_path)
+            .args(&cmd.args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .ok()?;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(1500);
+        loop {
+            match child.try_wait() {
+                Ok(Some(_)) => break,
+                Ok(None) if std::time::Instant::now() < deadline => {
+                    std::thread::sleep(std::time::Duration::from_millis(30));
+                }
+                _ => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return None;
+                }
+            }
+        }
+        let out = child.wait_with_output().ok()?;
+        let combined = format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        super::parse_version_output(&combined)
     }
 
     fn version_from_processes(names: &[String]) -> Option<String> {
@@ -830,59 +1213,6 @@ mod platform {
             })
         }
     }
-
-    fn version_from_uninstall(client_name: &str) -> Option<String> {
-        use winreg::RegKey;
-        use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
-        let want = client_name.to_lowercase();
-        let roots = [
-            (
-                HKEY_LOCAL_MACHINE,
-                "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall",
-            ),
-            (
-                HKEY_LOCAL_MACHINE,
-                "SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall",
-            ),
-            (
-                HKEY_CURRENT_USER,
-                "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall",
-            ),
-        ];
-        for (hive, path) in roots {
-            let Ok(base) = RegKey::predef(hive).open_subkey(path) else {
-                continue;
-            };
-            for sub in base.enum_keys().flatten() {
-                let Ok(k) = base.open_subkey(&sub) else {
-                    continue;
-                };
-                let Ok(dn): Result<String, _> = k.get_value("DisplayName") else {
-                    continue;
-                };
-                let dnl = dn.to_lowercase();
-                let matched = if want.contains("happ") {
-                    dnl == "happ" || dnl.starts_with("happ ") || dnl.contains("happ desktop")
-                } else if want.contains("connect") {
-                    dnl.contains("openvpn connect")
-                } else if want.contains("openvpn") {
-                    dnl.contains("openvpn") && !dnl.contains("connect")
-                } else {
-                    dnl.contains(&want)
-                };
-                if !matched {
-                    continue;
-                }
-                if let Ok(ver) = k.get_value::<String, _>("DisplayVersion") {
-                    let v = ver.trim().trim_start_matches('v').to_string();
-                    if !v.is_empty() && v.len() <= 32 {
-                        return Some(v);
-                    }
-                }
-            }
-        }
-        None
-    }
 }
 
 #[cfg(not(windows))]
@@ -897,7 +1227,23 @@ mod platform {
     pub fn server_of(_names: &[String]) -> Option<String> {
         None
     }
-    pub fn version_of(_client_name: &str, _proc_names: &[String]) -> Option<String> {
+    pub fn uninstall_entries() -> Vec<super::UninstallEntry> {
+        vec![]
+    }
+    pub fn version_of(
+        _rule: &crate::settings::VpnClientRule,
+        _entries: &[super::UninstallEntry],
+    ) -> Option<(String, &'static str)> {
+        None
+    }
+    pub fn version_of_with_entry(
+        _rule: &crate::settings::VpnClientRule,
+        _u: Option<&super::UninstallEntry>,
+        _existing_path: Option<&std::path::Path>,
+    ) -> Option<(String, &'static str)> {
+        None
+    }
+    pub fn file_version_path(_path: &std::path::Path) -> Option<String> {
         None
     }
 }
@@ -1076,5 +1422,58 @@ mod tests {
             Some("DG main")
         );
         assert!(looks_like_id(id) && !looks_like_id("Lisbon"));
+    }
+
+    #[test]
+    fn top20_vpn_rules_and_uninstall_matching_work() {
+        let r = rules();
+        assert!(
+            r.len() >= 20,
+            "в settings.json должно быть не меньше 20 известных VPN-клиентов, сейчас {}",
+            r.len()
+        );
+        let happ = r.iter().find(|x| x.name == "Happ").unwrap();
+        assert!(matches_uninstall("Happ - Proxy Utility 4.7.2(636)", happ));
+        assert!(matches_uninstall("Happ Desktop", happ));
+        assert!(!matches_uninstall("Happy Notes 1.0", happ));
+
+        let ovpn_gui = r.iter().find(|x| x.name == "OpenVPN GUI").unwrap();
+        assert!(matches_uninstall("OpenVPN 2.6.12-I001 amd64", ovpn_gui));
+        assert!(!matches_uninstall("OpenVPN Connect", ovpn_gui));
+        assert!(!matches_uninstall("TAP-Windows 9.24.7", ovpn_gui));
+
+        // Автообнаружение сторонних VPN из Add/Remove Programs (исключая себя и драйверы)
+        assert!(is_extra_vpn_uninstall("CyberGhost 8 VPN"));
+        assert!(is_extra_vpn_uninstall("Hide.me VPN"));
+        assert!(!is_extra_vpn_uninstall("Domini VPN Monitor"));
+        assert!(!is_extra_vpn_uninstall("TAP-Windows 9.24.7"));
+
+        // Парсинг DisplayIcon и CLI-вывода версий
+        assert_eq!(
+            clean_icon_exe("\"C:\\Program Files\\FlyFrogLLC\\Happ\\Happ.exe\",0").as_deref(),
+            Some("C:\\Program Files\\FlyFrogLLC\\Happ\\Happ.exe")
+        );
+        assert_eq!(
+            parse_version_output("OpenVPN 2.6.12 x86_64-w64-mingw32 [SSL (OpenSSL)]").as_deref(),
+            Some("2.6.12")
+        );
+        assert_eq!(
+            parse_version_output("warp-cli 2025.2.600.0").as_deref(),
+            Some("2025.2.600.0")
+        );
+        assert_eq!(
+            parse_version_output("1.80.3\n  tailscale commit: abcdef").as_deref(),
+            Some("1.80.3")
+        );
+        assert!(is_safe_version_args(&["--version".into()]));
+        assert!(!is_safe_version_args(&["/c".into(), "calc.exe".into()]));
+
+        // Живой smoke-тест `installed(&r)`: не падает и никогда не добавляет сам Domini VPN Monitor
+        let live = installed(&r);
+        assert!(
+            !live
+                .iter()
+                .any(|c| c.name.to_lowercase().contains("domini vpn monitor"))
+        );
     }
 }

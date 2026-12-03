@@ -246,6 +246,16 @@
       "processes": [
         "Happ.exe",
         "happd.exe"
+      ],
+      "paths": [
+        "%ProgramFiles%\\FlyFrogLLC\\Happ\\Happ.exe",
+        "%LOCALAPPDATA%\\Happ\\Happ.exe",
+        "%ProgramFiles%\\Happ\\Happ.exe"
+      ],
+      "uninstall": [
+        "Happ - Proxy Utility",
+        "Happ Desktop",
+        "Happ"
       ]
     },
     {
@@ -256,6 +266,14 @@
       ],
       "processes": [
         "OpenVPNConnect.exe"
+      ],
+      "paths": [
+        "%ProgramFiles%\\OpenVPN Connect\\OpenVPNConnect.exe",
+        "%ProgramFiles(x86)%\\OpenVPN Connect\\OpenVPNConnect.exe",
+        "%APPDATA%\\OpenVPN Connect"
+      ],
+      "uninstall": [
+        "OpenVPN Connect"
       ]
     },
     {
@@ -268,6 +286,431 @@
       "processes": [
         "openvpn-gui.exe",
         "openvpn.exe"
+      ],
+      "paths": [
+        "%ProgramFiles%\\OpenVPN\\bin\\openvpn-gui.exe",
+        "%ProgramFiles%\\OpenVPN\\bin\\openvpn.exe",
+        "%ProgramFiles(x86)%\\OpenVPN\\bin\\openvpn-gui.exe",
+        "%USERPROFILE%\\OpenVPN\\config"
+      ],
+      "uninstall": [
+        "OpenVPN"
+      ],
+      "uninstall_exclude": [
+        "Connect",
+        "TAP-Windows"
+      ],
+      "version_cmd": {
+        "exe": "%ProgramFiles%\\OpenVPN\\bin\\openvpn.exe",
+        "args": [
+          "--version"
+        ]
+      }
+    },
+    {
+      "name": "WireGuard",
+      "adapters": [
+        "WireGuard"
+      ],
+      "processes": [
+        "wireguard.exe"
+      ],
+      "paths": [
+        "%ProgramFiles%\\WireGuard\\wireguard.exe"
+      ],
+      "uninstall": [
+        "WireGuard"
+      ],
+      "version_cmd": {
+        "exe": "%ProgramFiles%\\WireGuard\\wg.exe",
+        "args": [
+          "--version"
+        ]
+      }
+    },
+    {
+      "name": "AmneziaVPN",
+      "adapters": [
+        "AmneziaVPN",
+        "Amnezia"
+      ],
+      "processes": [
+        "AmneziaVPN.exe",
+        "AmneziaVPN-service.exe"
+      ],
+      "paths": [
+        "%ProgramFiles%\\AmneziaVPN\\AmneziaVPN.exe"
+      ],
+      "uninstall": [
+        "AmneziaVPN"
+      ]
+    },
+    {
+      "name": "AmneziaWG",
+      "adapters": [
+        "AmneziaWG"
+      ],
+      "processes": [
+        "amneziawg.exe"
+      ],
+      "paths": [
+        "%ProgramFiles%\\AmneziaWG\\amneziawg.exe",
+        "%LOCALAPPDATA%\\Programs\\AmneziaWG\\amneziawg.exe"
+      ],
+      "uninstall": [
+        "AmneziaWG"
+      ]
+    },
+    {
+      "name": "Hiddify",
+      "adapters": [
+        "Hiddify",
+        "sing-tun"
+      ],
+      "processes": [
+        "Hiddify.exe",
+        "HiddifyCli.exe"
+      ],
+      "paths": [
+        "%ProgramFiles%\\Hiddify\\Hiddify.exe",
+        "%LOCALAPPDATA%\\Programs\\Hiddify\\Hiddify.exe"
+      ],
+      "uninstall": [
+        "Hiddify"
+      ]
+    },
+    {
+      "name": "v2rayN",
+      "adapters": [
+        "v2rayN",
+        "sing-tun"
+      ],
+      "processes": [
+        "v2rayN.exe"
+      ],
+      "paths": [
+        "C:\\v2rayN\\v2rayN.exe",
+        "%LOCALAPPDATA%\\v2rayN\\v2rayN.exe"
+      ],
+      "uninstall": [
+        "v2rayN"
+      ]
+    },
+    {
+      "name": "Clash Verge",
+      "adapters": [
+        "Clash",
+        "Mihomo"
+      ],
+      "processes": [
+        "clash-verge.exe",
+        "clash-verge-service.exe",
+        "mihomo.exe"
+      ],
+      "paths": [
+        "%LOCALAPPDATA%\\Programs\\Clash Verge\\clash-verge.exe",
+        "%ProgramFiles%\\Clash Verge\\clash-verge.exe"
+      ],
+      "uninstall": [
+        "Clash Verge"
+      ]
+    },
+    {
+      "name": "NekoRay / NekoBox",
+      "adapters": [
+        "nekoray-tun",
+        "nekobox-tun"
+      ],
+      "processes": [
+        "nekoray.exe",
+        "nekobox.exe"
+      ],
+      "paths": [
+        "C:\\nekoray\\nekoray.exe",
+        "C:\\nekobox\\nekobox.exe",
+        "%LOCALAPPDATA%\\nekoray\\nekoray.exe"
+      ],
+      "uninstall": [
+        "NekoRay",
+        "NekoBox"
+      ]
+    },
+    {
+      "name": "Outline",
+      "adapters": [
+        "outline-tap0",
+        "Outline"
+      ],
+      "processes": [
+        "Outline.exe",
+        "OutlineService.exe"
+      ],
+      "paths": [
+        "%ProgramFiles(x86)%\\Outline\\Outline.exe",
+        "%ProgramFiles%\\Outline\\Outline.exe"
+      ],
+      "uninstall": [
+        "Outline"
+      ]
+    },
+    {
+      "name": "Cloudflare WARP",
+      "adapters": [
+        "CloudflareWARP"
+      ],
+      "processes": [
+        "Cloudflare WARP.exe",
+        "warp-svc.exe"
+      ],
+      "paths": [
+        "%ProgramFiles%\\Cloudflare\\Cloudflare WARP\\Cloudflare WARP.exe",
+        "%ProgramFiles%\\Cloudflare\\Cloudflare WARP\\warp-cli.exe"
+      ],
+      "uninstall": [
+        "Cloudflare WARP"
+      ],
+      "version_cmd": {
+        "exe": "%ProgramFiles%\\Cloudflare\\Cloudflare WARP\\warp-cli.exe",
+        "args": [
+          "--version"
+        ]
+      }
+    },
+    {
+      "name": "Tailscale",
+      "adapters": [],
+      "processes": [
+        "tailscale-ipn.exe",
+        "tailscaled.exe"
+      ],
+      "paths": [
+        "%ProgramFiles%\\Tailscale\\tailscale-ipn.exe",
+        "%ProgramFiles%\\Tailscale IPN\\tailscale-ipn.exe"
+      ],
+      "uninstall": [
+        "Tailscale"
+      ],
+      "version_cmd": {
+        "exe": "%ProgramFiles%\\Tailscale\\tailscale.exe",
+        "args": [
+          "version"
+        ]
+      }
+    },
+    {
+      "name": "ZeroTier One",
+      "adapters": [],
+      "processes": [
+        "zerotier-one_x64.exe",
+        "ZeroTier Desktop UI.exe"
+      ],
+      "paths": [
+        "%ProgramFiles(x86)%\\ZeroTier\\One\\zerotier-one_x64.exe",
+        "%ProgramFiles%\\ZeroTier\\One\\zerotier-one_x64.exe"
+      ],
+      "uninstall": [
+        "ZeroTier One"
+      ]
+    },
+    {
+      "name": "Cisco Secure Client",
+      "adapters": [
+        "Cisco AnyConnect",
+        "Cisco Secure Client"
+      ],
+      "processes": [
+        "vpnui.exe",
+        "vpnagent.exe"
+      ],
+      "paths": [
+        "%ProgramFiles(x86)%\\Cisco\\Cisco Secure Client\\UI\\csc_ui.exe",
+        "%ProgramFiles(x86)%\\Cisco\\Cisco AnyConnect Secure Mobility Client\\vpnui.exe"
+      ],
+      "uninstall": [
+        "Cisco Secure Client",
+        "Cisco AnyConnect"
+      ]
+    },
+    {
+      "name": "FortiClient",
+      "adapters": [
+        "Fortinet",
+        "FortiClient"
+      ],
+      "processes": [
+        "FortiClient.exe",
+        "FortiTray.exe",
+        "FortiSSLVPNdaemon.exe"
+      ],
+      "paths": [
+        "%ProgramFiles%\\Fortinet\\FortiClient\\FortiClient.exe"
+      ],
+      "uninstall": [
+        "FortiClient"
+      ]
+    },
+    {
+      "name": "GlobalProtect",
+      "adapters": [
+        "PANGP Virtual Ethernet"
+      ],
+      "processes": [
+        "PanGPA.exe",
+        "PanGPS.exe"
+      ],
+      "paths": [
+        "%ProgramFiles%\\Palo Alto Networks\\GlobalProtect\\PanGPA.exe"
+      ],
+      "uninstall": [
+        "GlobalProtect"
+      ]
+    },
+    {
+      "name": "NordVPN",
+      "adapters": [
+        "NordLynx",
+        "NordVPN"
+      ],
+      "processes": [
+        "NordVPN.exe",
+        "nordvpn-service.exe"
+      ],
+      "paths": [
+        "%ProgramFiles%\\NordVPN\\NordVPN.exe"
+      ],
+      "uninstall": [
+        "NordVPN"
+      ]
+    },
+    {
+      "name": "Proton VPN",
+      "adapters": [
+        "ProtonVPN"
+      ],
+      "processes": [
+        "ProtonVPN.exe",
+        "ProtonVPN.Launcher.exe",
+        "ProtonVPNService.exe"
+      ],
+      "paths": [
+        "%ProgramFiles%\\Proton\\VPN\\ProtonVPN.Launcher.exe",
+        "%ProgramFiles(x86)%\\Proton Technologies\\ProtonVPN\\ProtonVPN.exe"
+      ],
+      "uninstall": [
+        "Proton VPN",
+        "ProtonVPN"
+      ]
+    },
+    {
+      "name": "Mullvad VPN",
+      "adapters": [
+        "Mullvad"
+      ],
+      "processes": [
+        "Mullvad VPN.exe",
+        "mullvad-daemon.exe"
+      ],
+      "paths": [
+        "%ProgramFiles%\\Mullvad VPN\\Mullvad VPN.exe"
+      ],
+      "uninstall": [
+        "Mullvad VPN"
+      ],
+      "version_cmd": {
+        "exe": "%ProgramFiles%\\Mullvad VPN\\resources\\mullvad.exe",
+        "args": [
+          "--version"
+        ]
+      }
+    },
+    {
+      "name": "ExpressVPN",
+      "adapters": [
+        "ExpressVPN"
+      ],
+      "processes": [
+        "ExpressVPN.exe",
+        "ExpressVPN.AppService.exe"
+      ],
+      "paths": [
+        "%ProgramFiles(x86)%\\ExpressVPN\\expressvpn-ui\\ExpressVPN.exe",
+        "%ProgramFiles%\\ExpressVPN\\ExpressVPN.exe"
+      ],
+      "uninstall": [
+        "ExpressVPN"
+      ]
+    },
+    {
+      "name": "Surfshark",
+      "adapters": [
+        "Surfshark"
+      ],
+      "processes": [
+        "Surfshark.exe",
+        "Surfshark.Service.exe"
+      ],
+      "paths": [
+        "%ProgramFiles%\\Surfshark\\Surfshark.exe"
+      ],
+      "uninstall": [
+        "Surfshark"
+      ]
+    },
+    {
+      "name": "Windscribe",
+      "adapters": [
+        "Windscribe"
+      ],
+      "processes": [
+        "Windscribe.exe",
+        "WindscribeService.exe"
+      ],
+      "paths": [
+        "%ProgramFiles%\\Windscribe\\Windscribe.exe",
+        "%ProgramFiles(x86)%\\Windscribe\\Windscribe.exe"
+      ],
+      "uninstall": [
+        "Windscribe"
+      ]
+    },
+    {
+      "name": "Private Internet Access",
+      "adapters": [
+        "Private Internet Access",
+        "wgpia"
+      ],
+      "processes": [
+        "pia-client.exe",
+        "pia-service.exe"
+      ],
+      "paths": [
+        "%ProgramFiles%\\Private Internet Access\\pia-client.exe"
+      ],
+      "uninstall": [
+        "Private Internet Access"
+      ],
+      "version_cmd": {
+        "exe": "%ProgramFiles%\\Private Internet Access\\piactl.exe",
+        "args": [
+          "--version"
+        ]
+      }
+    },
+    {
+      "name": "AdGuard VPN",
+      "adapters": [
+        "AdGuard VPN"
+      ],
+      "processes": [
+        "AdGuard.VPN.exe",
+        "AdGuard.VPN.Service.exe"
+      ],
+      "paths": [
+        "%ProgramFiles%\\AdGuard VPN\\AdGuard.VPN.exe",
+        "%ProgramFiles(x86)%\\AdGuard VPN\\AdGuard.VPN.exe"
+      ],
+      "uninstall": [
+        "AdGuard VPN"
       ]
     }
   ],
