@@ -902,7 +902,7 @@ pub fn recommend_ticket(
     // Если за последние 7 дней уже есть открытая заявка в Jira — предлагаем дополнить её
     if let Some(t) = tickets.iter().find(|t| {
         !t.key.is_empty()
-            && !t.status_category.eq_ignore_ascii_case("DONE")
+            && !crate::jsm::is_ticket_closed(t)
             && now_ms.saturating_sub(t.created_ms) <= OPEN_TICKET_WINDOW_MS
     }) {
         let st = if t.status.is_empty() {

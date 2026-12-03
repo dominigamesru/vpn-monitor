@@ -21,7 +21,7 @@ OUT = common.ROOT / "docs" / "screens.html"
 CHANGELOG = common.ROOT / "app" / "CHANGELOG.md"
 
 TH = {"svn_good_mbps": 8, "svn_bad_mbps": 2, "inet_good_mbps": 8, "inet_bad_mbps": 2,
-      "inet_lat_warn_ms": 1000, "inet_lat_bad_ms": 3000, "vpn_good_ms": 300, "vpn_bad_ms": 700}
+      "inet_lat_warn_ms": 1000, "inet_lat_bad_ms": 3000, "vpn_good_ms": 300, "vpn_bad_ms": 1500}
 OFFICE = ("Confluence", "Jira", "SVN")
 
 

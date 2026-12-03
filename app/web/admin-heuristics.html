@@ -245,7 +245,7 @@ try {
 
 let TH = {
   inet_good_mbps: 8, inet_bad_mbps: 2, inet_lat_warn_ms: 1000, inet_lat_bad_ms: 3000,
-  vpn_good_ms: 300, vpn_bad_ms: 700, svn_good_mbps: 8, svn_bad_mbps: 2,
+  vpn_good_ms: 300, vpn_bad_ms: 1500, svn_good_mbps: 8, svn_bad_mbps: 2,
   overhead_good_ms: 60, overhead_bad_ms: 400, share_good: 0.6, share_bad: 0.1,
   score_green: 70, score_yellow: 40, share_fresh_min: 20, baseline_days: 7,
 };
@@ -254,7 +254,7 @@ function renderThresholds() {
   const rows = [
     ["Скорость интернета", `≥ ${TH.inet_good_mbps} Мбит/с`, `< ${TH.inet_bad_mbps} Мбит/с`, "Звено «Интернет» (потолок канала)"],
     ["Задержка интернета", `≤ ${TH.inet_lat_warn_ms} мс`, `> ${TH.inet_lat_bad_ms} мс`, "Звено «Интернет»"],
-    ["Задержка VPN", `≤ ${TH.vpn_good_ms} мс`, `> ${TH.vpn_bad_ms} мс`, "Звено «VPN»"],
+    ["Задержка VPN", `≤ ${TH.vpn_good_ms} мс`, `> ${TH.vpn_bad_ms} мс`, "Звено «VPN» (при живых 200 OK и SVN ≥ нормы — максимум жёлтый до 1.5×)"],
     ["Скорость SVN", `≥ ${TH.svn_good_mbps} Мбит/с`, `< ${TH.svn_bad_mbps} Мбит/с`, "Звено «Офис» / «VPN (speed)»"],
     ["Надбавка VPN", `≤ ${TH.overhead_good_ms} мс`, `≥ ${TH.overhead_bad_ms} мс`, "Оценка 01–99 (score.rs)"],
     ["Доля канала", `≥ ${Math.round(TH.share_good * 100)}%`, `≤ ${Math.round(TH.share_bad * 100)}%`, "Оценка 01–99 (при замере ≤ " + TH.share_fresh_min + " мин)"],
@@ -326,8 +326,9 @@ function updateSim() {
 
   const stInet = worst(byMin(inet, TH.inet_good_mbps, TH.inet_bad_mbps), byMax(ilat, TH.inet_lat_warn_ms, TH.inet_lat_bad_ms));
   const vpnUp = vpn > 0;
-  const stVpnLat = vpnUp ? byMax(vpn, TH.vpn_good_ms, TH.vpn_bad_ms) : "bad";
   const stSvn = vpnUp ? byMin(svn, TH.svn_good_mbps, TH.svn_bad_mbps) : "bad";
+  let stVpnLat = vpnUp ? byMax(vpn, TH.vpn_good_ms, TH.vpn_bad_ms) : "bad";
+  if (vpnUp && stVpnLat === "bad" && stSvn === "good" && vpn <= TH.vpn_bad_ms * 1.5) stVpnLat = "warn";
   const stVpn = (stInet === "good" && vpnUp && stVpnLat === "good" && stSvn !== "good") ? stSvn : stVpnLat;
   const stCall = (loss > 10 || jit > 150 || (jit > 120 && loss > 0)) ? "bad" : (loss > 2 || jit > 40) ? "warn" : "good";
 

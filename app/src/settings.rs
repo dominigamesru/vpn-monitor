@@ -161,7 +161,7 @@ fn d_vpn_good() -> f64 {
     300.0
 }
 fn d_vpn_bad() -> f64 {
-    700.0
+    1500.0
 }
 
 fn d_ovh_good() -> f64 {

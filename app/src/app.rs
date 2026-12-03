@@ -766,6 +766,19 @@ fn spawn_checker(
             settings.check_interval_alert_sec,
         );
         let mut m = Monitor::new(settings, secrets);
+        // Прогреваем окно медианы трёх проверок последними свежими записями из metrics_7d.json (до 45 мин),
+        // чтобы автообновление/перезапуск не сбрасывали защиту от одиночных скачков задержки/скорости.
+        {
+            let now_ms = vpn_monitor::metrics::now_ms();
+            let recent = lock(&shared).store.since(now_ms - 45 * 60 * 1000);
+            let seeded = m.seed_recent_window(&recent, now_ms);
+            if seeded > 0 {
+                info!(
+                    "check",
+                    "окно сглаживания прогрето по {seeded} недавним проверкам (до рестарта)"
+                );
+            }
+        }
         // свой сдвиг расписания (0.9.8): выбрать один раз и запомнить в user.json
         let slot = {
             let mut sh = lock(&shared);
