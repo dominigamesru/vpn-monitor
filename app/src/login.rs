@@ -287,6 +287,125 @@ pub fn login(settings: &Settings, user: &str, password: &str) -> LoginResult {
     }
 }
 
+/// Результат входа AD в режиме тихой CLI-настройки (`--setup`).
+#[derive(Debug, Serialize)]
+pub struct SetupLoginResult {
+    pub saved: bool,
+    pub verified: bool,
+    pub login: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
+    pub checks: Vec<ServiceCheck>,
+    pub message: String,
+}
+
+/// Вход AD для тихого установщика/настройщика `--setup`:
+/// - если офисные сервисы доступны и приняли пароль → сохраняет + меняет на PAT/OAuth (`verified: true`);
+/// - если сервисы недоступны (например, VPN ещё не включён) → сохраняет логин/пароль в Диспетчер учётных данных
+///   Windows и возвращает предупреждение (`saved: true, verified: false, warning: Some(...)`);
+/// - если сервер явно отклонил пароль (401/403) → не сохраняет, чтобы не заблокировать учётку AD, и возвращает предупреждение.
+pub fn login_for_setup(
+    settings: &Settings,
+    user: &str,
+    password: &str,
+    skip_verify: bool,
+) -> SetupLoginResult {
+    let user = user.trim();
+    if user.is_empty() || password.is_empty() {
+        return SetupLoginResult {
+            saved: false,
+            verified: false,
+            login: user.into(),
+            warning: Some("Пустой логин или пароль AD — вход пропущен.".into()),
+            checks: vec![],
+            message: "Нужны непустые login и password.".into(),
+        };
+    }
+    if skip_verify {
+        return match creds::save_ad(&AdCreds {
+            login: user.into(),
+            password: password.into(),
+        }) {
+            Ok(()) => {
+                info!(
+                    "login",
+                    "логин AD «{user}» сохранён без проверки (--skip-login-check)"
+                );
+                let w = "Проверка AD пропущена (--skip-login-check) — логин и пароль сохранены в Диспетчер учётных данных Windows.".to_string();
+                SetupLoginResult {
+                    saved: true,
+                    verified: false,
+                    login: user.into(),
+                    warning: Some(w.clone()),
+                    checks: vec![],
+                    message: w,
+                }
+            }
+            Err(e) => SetupLoginResult {
+                saved: false,
+                verified: false,
+                login: user.into(),
+                warning: Some(format!("Не удалось сохранить логин AD: {e}")),
+                checks: vec![],
+                message: e,
+            },
+        };
+    }
+
+    let r = login(settings, user, password);
+    if r.saved {
+        return SetupLoginResult {
+            saved: true,
+            verified: true,
+            login: r.login,
+            warning: None,
+            checks: r.checks,
+            message: r.message,
+        };
+    }
+
+    let all_unreachable =
+        !r.checks.is_empty() && r.checks.iter().all(|c| c.result == "unreachable");
+    if all_unreachable {
+        return match creds::save_ad(&AdCreds {
+            login: user.into(),
+            password: password.into(),
+        }) {
+            Ok(()) => {
+                let w = "Сервисы офиса сейчас недоступны (VPN выключен?) — логин и пароль AD сохранены в Диспетчер учётных данных без проверки.".to_string();
+                warn!("login", "{w}");
+                SetupLoginResult {
+                    saved: true,
+                    verified: false,
+                    login: r.login,
+                    warning: Some(w.clone()),
+                    checks: r.checks,
+                    message: w,
+                }
+            }
+            Err(e) => SetupLoginResult {
+                saved: false,
+                verified: false,
+                login: r.login,
+                warning: Some(format!("Не удалось сохранить логин AD: {e}")),
+                checks: r.checks,
+                message: e,
+            },
+        };
+    }
+
+    let w = "Сервер отклонил логин/пароль AD — пароль не сохранён, чтобы не заблокировать учётную запись.".to_string();
+    warn!("login", "{w}");
+    SetupLoginResult {
+        saved: false,
+        verified: false,
+        login: r.login,
+        warning: Some(w),
+        checks: r.checks,
+        message: r.message,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

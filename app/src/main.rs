@@ -2,8 +2,10 @@
 //!
 //! Режимы (R1.3–R1.4):
 //! - без аргументов (двойной клик) — режим установки;
-//! - `--tray` — режим трея; `--tray --replace` — то же, предварительно закрыв запущенную копию (после обновления);
-//!   `--tray --first-run` — после установки: если нет входа, открыть окно на вкладке входа;
+//! - `--quiet` — тихая установка без диалогов и без авто-раскрытия окна мастера;
+//! - `--setup-schema` — JSON-схема всех параметров мастера (`schema: 1`) и текущих значений (без секретов);
+//! - `--setup [--stdin | --config <file> | --login <user> --password-stdin ...]` — тихая установка/настройка мастера;
+//! - `--tray` — режим трея (`--replace`, `--first-run`, `--quiet`);
 //! - `--open` — ярлык на рабочем столе: открыть окно (не запущено — запустить трей и открыть);
 //! - `--check` — одна проверка с выводом в консоль и в лог (для отладки);
 //! - `--version`.
@@ -31,6 +33,30 @@ fn main() {
     if has("--version") || has("-V") {
         attach_console();
         println!("vpn-monitor {VERSION}");
+        return;
+    }
+
+    if has("--setup-schema") {
+        attach_console();
+        let embedded = Settings::embedded();
+        let dir = embedded.install_dir();
+        let (settings, _) = Settings::load(&dir);
+        let prefs = vpn_monitor::prefs::Prefs::load(&dir);
+        let ad_login = vpn_monitor::creds::load_ad_login();
+        let doc = vpn_monitor::setup::schema_doc(&settings, &prefs, ad_login.as_deref());
+        println!("{}", serde_json::to_string_pretty(&doc).unwrap_or_default());
+        let _ = std::io::Write::flush(&mut std::io::stdout());
+        return;
+    }
+
+    if has("--setup") {
+        attach_console();
+        let code = run_setup_cli(&args);
+        let _ = std::io::Write::flush(&mut std::io::stdout());
+        let _ = std::io::Write::flush(&mut std::io::stderr());
+        if code != 0 {
+            std::process::exit(code);
+        }
         return;
     }
 
@@ -80,24 +106,192 @@ fn main() {
 
     #[cfg(windows)]
     {
+        let quiet = has("--quiet") || has("-q");
         if has("--uninstall") {
-            install::uninstall_cli(has("--quiet"));
+            install::uninstall_cli(quiet);
         } else if has("--tray") {
-            app::run(has("--replace"), has("--first-run"));
+            app::run(has("--replace"), has("--first-run"), quiet);
         } else if has("--open") {
             // ярлык на рабочем столе: окно запущенного приложения или запуск
             if let Ok(me) = std::env::current_exe() {
                 win::open_or_start(&me);
             }
         } else {
-            install::run();
+            let start_tray = !has("--no-start");
+            if quiet {
+                attach_console();
+            }
+            match install::run(quiet, start_tray) {
+                Ok(exe) => {
+                    if quiet {
+                        println!(
+                            "{}",
+                            serde_json::json!({
+                                "ok": true,
+                                "installed": true,
+                                "install_dir": dir.display().to_string(),
+                                "exe": exe.display().to_string(),
+                                "started": start_tray,
+                                "quiet": true
+                            })
+                        );
+                    }
+                }
+                Err(e) => {
+                    if quiet {
+                        eprintln!("{}", serde_json::json!({"ok": false, "error": e}));
+                        std::process::exit(1);
+                    }
+                }
+            }
         }
     }
     #[cfg(not(windows))]
     {
-        eprintln!("Трей и установка — только Windows. Здесь доступны --check и --version.");
+        eprintln!(
+            "Трей и установка — только Windows. Здесь доступны --setup-schema, --setup, --check и --version."
+        );
         std::process::exit(2);
     }
+}
+
+/// CLI-режим `--setup`: тихая установка (если запущен не из папки установки), применение настроек мастера,
+/// вход AD (с проверкой и сохранением при недоступном офисе + предупреждение) и запуск трея без окна мастера.
+fn run_setup_cli(args: &[String]) -> i32 {
+    use std::io::Read;
+    use zeroize::Zeroize;
+
+    let read_file = |p: &str| {
+        std::fs::read_to_string(p).map_err(|e| format!("не прочитать файл конфигурации {p}: {e}"))
+    };
+    let read_stdin = || {
+        let mut s = String::new();
+        std::io::stdin()
+            .take(256 * 1024)
+            .read_to_string(&mut s)
+            .map_err(|e| format!("не прочитать stdin: {e}"))?;
+        Ok(s)
+    };
+
+    let mut parsed = match vpn_monitor::setup::parse_cli_args_with(args, &read_file, &read_stdin) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("{}", serde_json::json!({"ok": false, "error": e}));
+            return 1;
+        }
+    };
+
+    let embedded = Settings::embedded();
+    let dir = embedded.install_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    log::init(&dir.join("vpn-monitor.log"), false);
+    log_start("setup", &dir, "cli");
+
+    #[cfg(windows)]
+    let (installed_now, target_exe) = if !install::is_running_from_install_dir(&dir) {
+        match install::install_files_only(&dir) {
+            Ok(exe) => (true, exe),
+            Err(e) => {
+                error!("setup", "ошибка установки: {e}");
+                eprintln!("{}", serde_json::json!({"ok": false, "error": e}));
+                return 1;
+            }
+        }
+    } else {
+        (false, dir.join(install::STABLE_EXE))
+    };
+    #[cfg(not(windows))]
+    let (installed_now, target_exe) = (false, dir.join("domini-vpn-monitor"));
+
+    let (settings, _) = Settings::load(&dir);
+    let world_catalog_ids: Vec<String> = settings
+        .targets
+        .iter()
+        .filter(|t| {
+            t.enabled
+                && t.role == vpn_monitor::settings::Role::World
+                && !t.id.starts_with("custom_")
+        })
+        .map(|t| t.id.clone())
+        .collect();
+
+    let mut prefs = vpn_monitor::prefs::Prefs::load(&dir);
+    let apply_rep =
+        vpn_monitor::setup::apply_to_prefs(&mut prefs, &parsed.input, &world_catalog_ids);
+    if let Err(e) = prefs.save(&dir) {
+        error!("setup", "не сохранить user.json: {e}");
+        eprintln!("{}", serde_json::json!({"ok": false, "error": e}));
+        return 1;
+    }
+
+    let mut warnings = apply_rep.warnings;
+    let mut login_report: Option<vpn_monitor::login::SetupLoginResult> = None;
+    if let Some(ref user) = parsed.input.login {
+        let user_clean = user.trim();
+        if !user_clean.is_empty() {
+            if let Some(mut pass) = parsed.input.password.take() {
+                let lr = vpn_monitor::login::login_for_setup(
+                    &settings,
+                    user_clean,
+                    &pass,
+                    parsed.skip_login_check,
+                );
+                pass.zeroize();
+                if let Some(w) = &lr.warning {
+                    warnings.push(w.clone());
+                }
+                login_report = Some(lr);
+            } else {
+                warnings.push(
+                    "Передан login без пароля — вход AD не менялся (передайте пароль через --password-stdin или в JSON через --stdin)."
+                        .into(),
+                );
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    let started = if parsed.no_start {
+        false
+    } else {
+        match win::spawn_detached(&target_exe, &["--tray", "--replace", "--quiet"]) {
+            Ok(()) => true,
+            Err(e) => {
+                warnings.push(format!("Не удалось запустить трей после настройки: {e}"));
+                false
+            }
+        }
+    };
+    #[cfg(not(windows))]
+    let started = {
+        let _ = &target_exe;
+        false
+    };
+
+    info!(
+        "setup",
+        "настройка завершена (schema={}, installed={}, onboarded={}, applied={}, warnings={})",
+        apply_rep.schema_used,
+        installed_now,
+        prefs.onboarded,
+        apply_rep.applied.join(","),
+        warnings.len()
+    );
+
+    let out = serde_json::json!({
+        "ok": true,
+        "schema": apply_rep.schema_used,
+        "app_version": VERSION,
+        "installed": installed_now,
+        "install_dir": dir.display().to_string(),
+        "started": started,
+        "onboarded": prefs.onboarded,
+        "applied": apply_rep.applied,
+        "warnings": warnings,
+        "login": login_report,
+    });
+    println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+    0
 }
 
 pub fn secrets_path(dir: &std::path::Path) -> std::path::PathBuf {

@@ -30,6 +30,7 @@ pub mod score;
 pub mod secrets;
 pub mod security;
 pub mod settings;
+pub mod setup;
 pub mod taskbar_anim;
 pub mod telemetry;
 pub mod update;

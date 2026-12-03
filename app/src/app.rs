@@ -145,7 +145,7 @@ struct Ui {
     update_error: Option<String>,
 }
 
-pub fn run(replace: bool, first_run: bool) {
+pub fn run(replace: bool, first_run: bool, quiet: bool) {
     let embedded = Settings::embedded();
     let dir = embedded.install_dir();
     log::init(&dir.join("vpn-monitor.log"), false);
@@ -265,7 +265,13 @@ pub fn run(replace: bool, first_run: bool) {
         info!("tray", "существующая установка — мастер настройки пропущен");
     }
     let wizard_initial = !prefs.onboarded;
-    let mut auto_show_pending = wizard_initial;
+    let mut auto_show_pending = wizard_initial && !quiet;
+    if wizard_initial && quiet {
+        info!(
+            "tray",
+            "тихий запуск (--quiet): окно мастера не раскрываю автоматически"
+        );
+    }
     let mut settings = settings;
     settings.targets.retain(|t| !t.id.starts_with("custom_"));
     settings
@@ -433,7 +439,7 @@ pub fn run(replace: bool, first_run: bool) {
                         // поднимаем меню лениво по клику и выгружаем через 30 с после закрытия.
                         // Для мастера первого запуска и CI (VPN_MONITOR_SHOW_FLYOUT) создаём сразу.
                         if let Some(url) = &flyout_url {
-                            if wizard_initial || ci_show_flyout {
+                            if (wizard_initial && !quiet) || ci_show_flyout {
                                 match crate::flyout::Flyout::new(
                                     target,
                                     url,
@@ -459,7 +465,7 @@ pub fn run(replace: bool, first_run: bool) {
                                         flyout_supported = false;
                                         fly_last_err = e.to_string();
                                         fly_retry = Some(std::time::Instant::now());
-                                        if first_run && wizard_initial {
+                                        if first_run && wizard_initial && !quiet {
                                             win::open_url(&format!("{url}#welcome"));
                                         }
                                     }
