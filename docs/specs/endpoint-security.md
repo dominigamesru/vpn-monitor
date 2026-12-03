@@ -1,6 +1,6 @@
 # Спека: модуль диагностики безопасности ПК (Endpoint Security / ИБ)
 
-Статус: **черновик на согласование с заказчиком** (исследование + требования + прототип [endpoint-security-v013.html](../prototypes/endpoint-security-v013.html)).
+Статус: **Этап 1 (локальный MVP + API/MCP) реализован** в v0.11.6–v0.16.1 (`app/src/security.rs`, вкладка «Защита», `vpn_security`, `GET /api/security`, `GET /api/antiviruses`); **Этап 2** (телеметрия парка 150+ ПК) отложен вместе с [admin-monitoring.md](admin-monitoring.md), **Этап 3** (vendor-адаптеры) — опционально. Прототип: [endpoint-security-v013.html](../prototypes/endpoint-security-v013.html).
 
 ## 1. Контекст и ограничения заказчика
 

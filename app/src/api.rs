@@ -222,6 +222,7 @@ fn handle(
                 | "/api/uninstall"
                 | "/api/quit"
                 | "/api/open"
+                | "/api/security/open"
                 | "/api/autostart"
                 | "/api/update"
                 | "/api/custom-targets"

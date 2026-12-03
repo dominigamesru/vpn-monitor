@@ -57,8 +57,8 @@ pub fn parse_version(s: &str) -> Result<String, String> {
     }
 }
 
-/// Минимальная безопасная версия: защита от тихого отката на старую версию без исправлений безопасности.
-pub const MIN_SAFE_VERSION: &str = "0.10.0";
+/// Минимальная безопасная версия: защита от тихого отката на старую версию без исправлений безопасности (ADR 0019).
+pub const MIN_SAFE_VERSION: &str = "0.11.0";
 
 fn semver_tuple(v: &str) -> Option<(u64, u64, u64, bool)> {
     let v = v.trim().trim_start_matches('v');
@@ -307,6 +307,9 @@ mod tests {
         assert!(needs_update("0.2.0", "0.1.0"), "откат тоже обновление");
         assert!(needs_update("0.1.0", "0.2.0"));
         assert!(!needs_update("0.1.0", "v0.1.0"));
+        assert!(!needs_update_safe("0.16.2", "0.10.0", MIN_SAFE_VERSION));
+        assert!(needs_update_safe("0.16.2", "0.11.0", MIN_SAFE_VERSION));
+        assert!(needs_update_safe("0.16.2", "0.16.3", MIN_SAFE_VERSION));
     }
 
     #[test]

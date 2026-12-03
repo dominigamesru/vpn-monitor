@@ -65,6 +65,9 @@ jobs:
           if prev == ver:
               prev = ""
           subprocess.run([sys.executable, "scripts/release_notes.py", "--version", ver, "--prev", prev, "--stdout"], check=True)
+      - name: CLI-контракт тихой установки и настройки (--quiet, --setup, --setup-schema)
+        working-directory: .
+        run: python .github/scripts/cli_setup_test.py --exe app/target/release/vpn-monitor.exe --include-install
       - name: Обновление «последний релиз → эта сборка»
         working-directory: .
         run: python .github/scripts/upgrade_test.py --exe app/target/release/vpn-monitor.exe
