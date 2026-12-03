@@ -70,6 +70,17 @@ def check_contract_without_system_install(src_exe: pathlib.Path) -> None:
 
         env = dict(os.environ, LOCALAPPDATA=str(tmp_path))
 
+        # 0. --help и неизвестный флаг не должны запускать установку или убивать трей
+        r_help = run_cli(exe, ["--help"], env)
+        assert r_help.returncode == 0, f"--help завершился с кодом {r_help.returncode}: {r_help.stderr}"
+        assert "--setup-schema" in r_help.stdout and "--quiet" in r_help.stdout, (
+            f"--help не напечатал справку по флагам: {r_help.stdout[:300]!r}"
+        )
+        r_unk = run_cli(exe, ["--definitely-unknown-flag"], env)
+        assert r_unk.returncode != 0, "неизвестный флаг обязан завершаться с ненулевым кодом"
+        assert "Неизвестный аргумент" in r_unk.stderr, f"нет сообщения об ошибке в stderr: {r_unk.stderr!r}"
+        print("OK [0/6]: --help печатает справку (код 0), неизвестный флаг отклоняется без запуска установки")
+
         # 1. --setup-schema
         r = run_cli(exe, ["--setup-schema"], env)
         if r.returncode != 0:

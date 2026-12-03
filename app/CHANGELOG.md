@@ -2,6 +2,14 @@
 
 Паспорт приложения в Confluence: https://confluence.corp.dominigames.com/spaces/IT/pages/46499140/IT+%D0%A2%D1%80%D0%B5%D0%B9+%D0%BF%D1%80%D0%B8%D0%BB%D0%BE%D0%B6%D0%B5%D0%BD%D0%B8%D0%B5+Domini+VPN+Monitor
 
+## 0.16.4 (2026-12-03) — Безопасный `--help` в CLI и подключение MCP для Gemini CLI и Antigravity
+- **Флаг `--help` и неизвестные аргументы больше не закрывают приложение в трее.** Добавлена полноценная справка `-h`/`--help` (печатает список флагов и выходит без установки), а любые неизвестные аргументы командной строки отклоняются с ошибкой вместо запуска установки поверх работающей копии.
+- **Обновлена вкладка «AI-агент» для Gemini и Claude Code.** Добавлены готовые блоки подключения с Bearer-токеном для **Gemini CLI** (`gemini mcp add ... --scope user`) и **Google Antigravity IDE** (`mcp_config.json`), а в команде `claude mcp add` исправлен порядок флагов (`--header` после имени и URL).
+
+### Технически
+- `main.rs`: обработка `--help` / `-h` / `/?` и строгая проверка допустимых флагов перед запуском `install::run`; добавлена E2E-проверка `--help` и неизвестных флагов в `.github/scripts/cli_setup_test.py`.
+- `index.html` / `docs/app.md` / `docs/screens.html`: отдельные карточки `#cmdGeminiCli` и `#cmdAntigravity`, исправленный `#cmdCode`.
+
 ## 0.16.3 (2026-12-03) — Bearer-токен для всего локального API и MCP (`api.token`)
 - **Весь локальный API и MCP защищены Bearer-токеном.** Все эндпоинты `/api/*` (кроме публичной справки `/api/help` и `/llms.txt`) и `POST /mcp` теперь требуют заголовок `Authorization: Bearer <token>`. Токен хранится в пользовательском файле `%LOCALAPPDATA%\DominiVPNMonitor\api.token` и сохраняется между перезапусками и обновлениями, чтобы подключённые AI-агенты не отваливались.
 - **Обновлена вкладка «AI-агент» и документация API.** Команды подключения для Claude Code, Codex, Antigravity / Claude Desktop и `curl` автоматически подставляют Bearer-токен, а `/api/help` и `/llms.txt` объясняют внешним утилитам и LLM, откуда читать `api.token`.

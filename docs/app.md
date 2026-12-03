@@ -85,8 +85,10 @@ with urllib.request.urlopen(req, timeout=10) as resp:
 ```
 
 Подключение MCP с Bearer-токеном (готовые команды с подставленным токеном также есть во вкладке «AI-агент» окна приложения):
-- **Claude Code:** `claude mcp add --transport http --header "Authorization: Bearer <token>" domini-vpn-monitor http://127.0.0.1:5151/mcp`
-- **Antigravity / Claude Desktop / Cursor (`mcp_config.json`):** добавить `"headers": { "Authorization": "Bearer <token>" }` в запись `domini-vpn-monitor`.
+- **Claude Code:** `claude mcp add --transport http domini-vpn-monitor http://127.0.0.1:5151/mcp --header "Authorization: Bearer <token>"`
+- **Gemini CLI (`~/.gemini/settings.json`):** `gemini mcp add --transport http domini-vpn-monitor http://127.0.0.1:5151/mcp -H "Authorization: Bearer <token>" --scope user`
+- **Google Antigravity IDE (`~/.gemini/config/mcp_config.json`):** в `mcpServers.domini-vpn-monitor` указать `"serverUrl": "http://127.0.0.1:5151/mcp"` и `"headers": { "Authorization": "Bearer <token>" }`.
+- **Claude Desktop / Cursor:** добавить `"headers": { "Authorization": "Bearer <token>" }` в запись `domini-vpn-monitor`.
 - **Codex (`~/.codex/config.toml`):** добавить `http_headers = { Authorization = "Bearer <token>" }` в `[mcp_servers.domini-vpn-monitor]`.
 
 ## v0.11.3
