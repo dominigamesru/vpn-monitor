@@ -1,0 +1,592 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Прототип: вкладка «AI-агент» — простой промпт + технические детали</title>
+<style>
+:root {
+  --page: #eef1f5; --surface: #ffffff; --surface-2: #f3f5f8; --ink: #15202e; --muted: #5a6b80; --faint: #8b9bb0; --line: #e2e7ee; --axis: #c9d2dd;
+  --accent: #2f5bea; --accent-ink: #ffffff; --accent-bg: #e9effd;
+  --good: #1f9d55; --warn: #c98a00; --bad: #d6453d; --idle: #8b9bb0;
+  --good-bg: #e6f5ec; --warn-bg: #fbf1d9; --bad-bg: #fbe7e5; --idle-bg: #edf0f4;
+  --font: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --mono: ui-monospace, "Cascadia Code", Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --page: #0d131b; --surface: #161f2a; --surface-2: #1f2935; --ink: #e6edf5; --muted: #8d9db2; --faint: #6f8096; --line: #263342; --axis: #34445a;
+    --accent: #6f93ff; --accent-ink: #0d131b; --accent-bg: #1d2b45;
+    --good: #3cc274; --warn: #e8b23a; --bad: #f0675e; --idle: #7d8ca0;
+    --good-bg: #163323; --warn-bg: #3a2e10; --bad-bg: #3d1b19; --idle-bg: #263140;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --page: #0d131b; --surface: #161f2a; --surface-2: #1f2935; --ink: #e6edf5; --muted: #8d9db2; --faint: #6f8096; --line: #263342; --axis: #34445a;
+  --accent: #6f93ff; --accent-ink: #0d131b; --accent-bg: #1d2b45;
+  --good: #3cc274; --warn: #e8b23a; --bad: #f0675e; --idle: #7d8ca0;
+  --good-bg: #163323; --warn-bg: #3a2e10; --bad-bg: #3d1b19; --idle-bg: #263140;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 14px/1.48 var(--font); font-variant-numeric: tabular-nums; padding: 18px 16px 48px; }
+code, pre { font-family: var(--mono); }
+.proto-wrap { max-width: 1040px; margin: 0 auto; display: grid; gap: 16px; }
+.proto-wrap > * { min-width: 0; }
+
+/* Шапка прототипа */
+.proto-bar { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.proto-bar h1 { margin: 0; font-size: 18px; font-weight: 650; }
+.proto-bar p { margin: 3px 0 0; font-size: 12.5px; color: var(--muted); max-width: 640px; }
+.proto-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.seg { display: inline-flex; flex-wrap: wrap; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 3px; gap: 2px; }
+.seg button { border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 12.5px; padding: 6px 12px; border-radius: 7px; cursor: pointer; transition: background .12s, color .12s; }
+.seg button:hover { color: var(--ink); background: var(--surface-2); }
+.seg button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+
+/* Имитация оболочки окна приложения */
+.win-frame { background: var(--page); border: 1px solid var(--line); border-radius: 16px; overflow: hidden; box-shadow: 0 10px 28px rgba(15, 23, 42, .08); }
+.win-nav { display: flex; align-items: center; gap: 18px; padding: 12px 20px; background: var(--surface); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.win-brand { font-weight: 650; font-size: 14.5px; display: inline-flex; align-items: center; gap: 8px; margin-right: auto; }
+.win-dot { width: 10px; height: 10px; border-radius: 999px; background: var(--good); display: inline-block; }
+.win-tabs { display: flex; gap: 4px; flex-wrap: wrap; }
+.win-tab { padding: 6px 11px; border-radius: 8px; font-size: 13px; color: var(--muted); }
+.win-tab.active { background: var(--accent-bg); color: var(--accent); font-weight: 600; }
+.win-body { padding: 18px 20px 22px; display: grid; gap: 16px; }
+
+/* Внутренние подтабы вкладки «AI-агент» */
+.ag-subtabs-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.ag-subtabs { display: inline-flex; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 3px; gap: 3px; }
+.ag-subtabs button { border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 13px; padding: 7px 14px; border-radius: 7px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+.ag-subtabs button:hover { color: var(--ink); background: var(--surface-2); }
+.ag-subtabs button[aria-selected="true"] { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.ag-pill-note { font-size: 12px; color: var(--muted); display: inline-flex; align-items: center; gap: 6px; background: var(--surface); border: 1px solid var(--line); padding: 5px 10px; border-radius: 999px; }
+.ag-pill-note b { color: var(--good); font-weight: 700; }
+
+/* Карточки */
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px; display: grid; gap: 12px; min-width: 0; }
+.card h2 { margin: 0; font-size: 16px; font-weight: 650; }
+.card h3 { margin: 0; font-size: 14px; font-weight: 650; }
+.sub { margin: 0; color: var(--muted); font-size: 13px; }
+.rec-tag { display: inline-block; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: var(--good-bg); color: var(--good); vertical-align: 1px; margin-left: 6px; }
+
+/* Кнопки */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; border: 1px solid transparent; border-radius: 9px; padding: 9px 15px; font: inherit; font-size: 13.5px; font-weight: 600; cursor: pointer; background: var(--accent); color: var(--accent-ink); transition: filter .12s, background .12s; white-space: nowrap; }
+.btn:hover { filter: brightness(0.95); }
+.btn.ghost { background: var(--surface-2); color: var(--ink); border-color: var(--line); font-weight: 500; }
+.btn.ghost:hover { border-color: var(--axis); }
+.btn.sm { padding: 6px 11px; font-size: 12.5px; border-radius: 8px; }
+.btn.done { background: var(--good); color: var(--accent-ink); border-color: transparent; }
+
+/* Блок промпта (главный элемент) */
+.ag-hero { border-left: 4px solid var(--accent); }
+.ag-hero-top { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.ag-hero-steps { display: flex; flex-wrap: wrap; gap: 8px 16px; font-size: 12.5px; color: var(--muted); }
+.ag-step { display: inline-flex; align-items: center; gap: 6px; }
+.ag-step i { width: 20px; height: 20px; border-radius: 999px; background: var(--accent-bg); color: var(--accent); font-style: normal; font-weight: 700; font-size: 11.5px; display: inline-grid; place-items: center; flex: none; }
+
+.ag-mode-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+.ag-mode-btn { border: 1px solid var(--line); background: var(--surface-2); color: var(--ink); border-radius: 9px; padding: 7px 12px; font: inherit; font-size: 12.5px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; transition: border-color .12s, background .12s; }
+.ag-mode-btn:hover { border-color: var(--axis); }
+.ag-mode-btn[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-bg); color: var(--accent); font-weight: 600; }
+.ag-mode-btn small { font-size: 11px; opacity: .8; font-weight: 400; }
+
+.ag-prompt-box { position: relative; background: var(--surface-2); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; display: grid; gap: 10px; }
+.ag-prompt-text { margin: 0; white-space: pre-wrap; word-break: break-word; font-family: var(--font); font-size: 13.5px; line-height: 1.52; color: var(--ink); }
+.ag-prompt-text.mono { font-family: var(--mono); font-size: 12.5px; }
+.ag-prompt-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
+.ag-chk { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--muted); cursor: pointer; user-select: none; }
+.ag-chk input { accent-color: var(--accent); width: 15px; height: 15px; }
+
+.ag-webchat-note { background: var(--warn-bg); color: var(--ink); border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent); border-radius: 10px; padding: 10px 13px; font-size: 12.5px; display: grid; gap: 4px; }
+.ag-webchat-note b { color: var(--warn); }
+
+/* Сетка примеров промптов */
+.ag-examples-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 740px) { .ag-examples-grid { grid-template-columns: 1fr; } }
+.ag-ex { background: var(--surface-2); border: 1px solid var(--line); border-radius: 12px; padding: 13px 14px; display: grid; gap: 8px; align-content: space-between; transition: border-color .12s; }
+.ag-ex:hover { border-color: var(--axis); }
+.ag-ex-hd { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.ag-ex-title { font-weight: 650; font-size: 13.5px; }
+.ag-ex-tag { font-size: 11px; color: var(--muted); background: var(--surface); border: 1px solid var(--line); border-radius: 999px; padding: 2px 8px; white-space: nowrap; }
+.ag-ex-q { margin: 0; font-size: 13px; color: var(--ink); line-height: 1.45; }
+.ag-ex-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 4px; }
+.ag-ex-why { font-size: 11.5px; color: var(--muted); }
+
+/* Технические детали (подтаб 2) */
+.tech-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+@media (max-width: 780px) { .tech-grid { grid-template-columns: 1fr; } }
+.codebox { position: relative; }
+.code { margin: 0; padding: 11px 42px 11px 12px; background: var(--surface-2); border: 1px solid var(--line); border-radius: 10px; font-size: 12px; line-height: 1.45; overflow-x: auto; white-space: pre-wrap; word-break: break-all; }
+.copy-mini { position: absolute; top: 7px; right: 7px; border: 1px solid var(--line); background: var(--surface); color: var(--muted); border-radius: 7px; padding: 4px 8px; font: inherit; font-size: 11.5px; cursor: pointer; }
+.copy-mini:hover { color: var(--ink); border-color: var(--axis); }
+.copy-mini.done { background: var(--good); color: var(--accent-ink); border-color: transparent; }
+
+.tools-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; font-size: 12.5px; }
+.tools-list li { padding: 6px 10px; background: var(--surface-2); border-radius: 8px; }
+.tools-list b { font-family: var(--mono); font-size: 12px; color: var(--accent); }
+
+/* Памятка сравнения вариантов внизу */
+.cmp-bar { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 700px) { .cmp-bar { grid-template-columns: 1fr; } }
+.cmp-item { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; font-size: 12.5px; color: var(--muted); }
+.cmp-item b { color: var(--ink); display: block; margin-bottom: 4px; font-size: 13px; }
+</style>
+</head>
+<body>
+<div class="proto-wrap">
+  <div class="proto-bar">
+    <div>
+      <h1>Прототип вкладки «AI-агент»</h1>
+      <p>Главная цель: сотрудник без терминала и JSON копирует 1 промпт и вставляет в свой ИИ — а все команды, конфиги и HTTP API убраны на второй подтаб «Технические детали».</p>
+    </div>
+    <div class="proto-controls">
+      <div class="seg" role="group" aria-label="Вариант раскладки">
+        <button type="button" data-var="A" aria-pressed="true">Вариант A · Универсальный промпт</button>
+        <button type="button" data-var="B" aria-pressed="false">Вариант B · Выбор клиента</button>
+      </div>
+      <div class="seg" role="group" aria-label="Тема">
+        <button type="button" data-theme-btn="light" aria-pressed="true">Светлая</button>
+        <button type="button" data-theme-btn="dark" aria-pressed="false">Тёмная</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Имитация окна Domini VPN Monitor -->
+  <div class="win-frame">
+    <div class="win-nav">
+      <span class="win-brand"><span class="win-dot"></span> Domini VPN Monitor <span style="color:var(--faint);font-weight:400">v0.16.5</span></span>
+      <div class="win-tabs">
+        <span class="win-tab">Сейчас</span>
+        <span class="win-tab">История</span>
+        <span class="win-tab">Защита</span>
+        <span class="win-tab">Настройки</span>
+        <span class="win-tab active">AI-агент</span>
+      </div>
+    </div>
+
+    <div class="win-body">
+      <!-- Внутренние подтабы страницы «AI-агент» -->
+      <div class="ag-subtabs-row">
+        <div class="ag-subtabs" role="tablist" aria-label="Режим страницы AI-агент">
+          <button type="button" role="tab" data-subtab="simple" aria-selected="true">Быстрый старт и промпты</button>
+          <button type="button" role="tab" data-subtab="tech" aria-selected="false">Технические детали (MCP / API)</button>
+        </div>
+        <span class="ag-pill-note"><b>✓</b> Сервер работает локально · <code>127.0.0.1:5151</code> · защищён токеном</span>
+      </div>
+
+      <!-- ПОДТАБ 1: БЫСТРЫЙ СТАРТ (ДЛЯ ОБЫЧНЫХ ПОЛЬЗОВАТЕЛЕЙ) -->
+      <div id="tabSimple" style="display:grid;gap:16px">
+
+        <!-- ВАРИАНТ A: 1 универсальный промпт + режим обычного веб-чата -->
+        <div id="heroA" class="card ag-hero">
+          <div class="ag-hero-top">
+            <div>
+              <h2>Подключите свой ИИ за 10 секунд <span class="rec-tag">Вариант A · Рекомендуем</span></h2>
+              <p class="sub">Не нужно редактировать файлы и искать команды — скопируйте промпт ниже и просто отправьте его своему ИИ.</p>
+            </div>
+            <div class="ag-mode-pills" role="group" aria-label="Тип вашего ИИ">
+              <button type="button" class="ag-mode-btn" data-amode="agent" aria-pressed="true">Агент в IDE / терминале <small>MCP</small></button>
+              <button type="button" class="ag-mode-btn" data-amode="webchat" aria-pressed="false">Обычный чат в браузере <small>без MCP</small></button>
+            </div>
+          </div>
+
+          <div class="ag-hero-steps" id="stepsA"></div>
+
+          <div class="ag-webchat-note" id="webchatNoteA" hidden>
+            <b>Почему в веб-чате по-другому:</b>
+            <span>Чат на сайтах <code>chatgpt.com</code>, <code>claude.ai</code> и <code>gemini.google.com</code> работает в облаке и физически не может подключиться к вашему компьютеру (<code>127.0.0.1</code>). Зато вы можете скопировать готовую диагностику в один клик — ИИ сразу разберёт вашу ситуацию.</span>
+          </div>
+
+          <div class="ag-prompt-box">
+            <pre class="ag-prompt-text" id="promptTextA"></pre>
+            <div class="ag-prompt-foot">
+              <label class="ag-chk" id="tokOptA">
+                <input type="checkbox" id="includeTokA">
+                <span>Подставить мой токен прямо в промпт (если ИИ не умеет читать файлы на ПК)</span>
+              </label>
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <button type="button" class="btn" id="copyHeroA">Скопировать промпт</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- ВАРИАНТ B: Выбор конкретного клиента -> короткий персональный промпт -->
+        <div id="heroB" class="card ag-hero" hidden>
+          <div>
+            <h2>Выберите ваш ИИ — получите короткий промпт</h2>
+            <p class="sub">Промпт подстраивается под выбранный инструмент, без лишних инструкций для остальных программ.</p>
+          </div>
+
+          <div class="ag-mode-pills" role="group" aria-label="Выбор ИИ-клиента">
+            <button type="button" class="ag-mode-btn" data-bclient="antigravity" aria-pressed="true">Antigravity IDE</button>
+            <button type="button" class="ag-mode-btn" data-bclient="claudecode" aria-pressed="false">Claude Code</button>
+            <button type="button" class="ag-mode-btn" data-bclient="geminicli" aria-pressed="false">Gemini CLI</button>
+            <button type="button" class="ag-mode-btn" data-bclient="desktop" aria-pressed="false">Claude Desktop / Cursor</button>
+            <button type="button" class="ag-mode-btn" data-bclient="codex" aria-pressed="false">ChatGPT Codex</button>
+            <button type="button" class="ag-mode-btn" data-bclient="webchat" aria-pressed="false">Просто веб-чат</button>
+          </div>
+
+          <div class="ag-webchat-note" id="webchatNoteB" hidden>
+            <b>Для обычного чата в браузере (ChatGPT / Claude / Gemini):</b>
+            <span>Облачный чат не видит локальные серверы <code>127.0.0.1</code>, поэтому MCP туда не ставится. Но промпт ниже уже содержит свежую сводку с вашего ПК (без паролей) — просто вставьте его в чат.</span>
+          </div>
+
+          <div class="ag-prompt-box">
+            <pre class="ag-prompt-text" id="promptTextB"></pre>
+            <div class="ag-prompt-foot">
+              <span class="sub" id="hintB"></span>
+              <button type="button" class="btn" id="copyHeroB">Скопировать промпт</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- ПРИМЕРЫ ПРОМПТОВ ПОСЛЕ ПОДКЛЮЧЕНИЯ (общие для обоих вариантов) -->
+        <div class="card">
+          <div>
+            <h2>Что можно спрашивать у ИИ после подключения</h2>
+            <p class="sub">Нажмите «Скопировать» на любом примере и отправьте агенту — он сам проверит VPN, историю, защиту ПК и ответит понятным языком.</p>
+          </div>
+          <div class="ag-examples-grid" id="examplesGrid"></div>
+        </div>
+      </div>
+
+      <!-- ПОДТАБ 2: ТЕХНИЧЕСКИЕ ДЕТАЛИ (КОМАНДЫ, JSON, API, ИНСТРУМЕНТЫ) -->
+      <div id="tabTech" style="display:grid;gap:16px" hidden>
+        <div class="card">
+          <div>
+            <h2>Ручное подключение MCP (Bearer-токен уже подставлен)</h2>
+            <p class="sub">Сервер слушает строго <code>127.0.0.1:5151</code>. Постоянный пользовательский токен лежит в <code>%LOCALAPPDATA%\DominiVPNMonitor\api.token</code> и сохраняется между перезапусками и обновлениями.</p>
+          </div>
+          <div class="tech-grid">
+            <div style="display:grid;gap:10px;align-content:start">
+              <h3>Claude Code (терминал / VS Code)</h3>
+              <div class="codebox"><pre class="code" id="tClaude"></pre><button type="button" class="copy-mini" data-copy="tClaude">Копировать</button></div>
+
+              <h3>Gemini CLI (<code>~/.gemini/settings.json</code>)</h3>
+              <div class="codebox"><pre class="code" id="tGemini"></pre><button type="button" class="copy-mini" data-copy="tGemini">Копировать</button></div>
+
+              <h3>Google Antigravity IDE (<code>~/.gemini/config/mcp_config.json</code>)</h3>
+              <div class="codebox"><pre class="code" id="tAntigravity"></pre><button type="button" class="copy-mini" data-copy="tAntigravity">Копировать</button></div>
+            </div>
+
+            <div style="display:grid;gap:10px;align-content:start">
+              <h3>Claude Desktop / Cursor / другие MCP-клиенты</h3>
+              <div class="codebox"><pre class="code" id="tDesktop"></pre><button type="button" class="copy-mini" data-copy="tDesktop">Копировать</button></div>
+
+              <h3>ChatGPT Codex (<code>~/.codex/config.toml</code>)</h3>
+              <div class="codebox"><pre class="code" id="tCodex"></pre><button type="button" class="copy-mini" data-copy="tCodex">Копировать</button></div>
+
+              <h3>HTTP API для скриптов и локальных сервисов</h3>
+              <div class="codebox"><pre class="code" id="tCurl"></pre><button type="button" class="copy-mini" data-copy="tCurl">Копировать</button></div>
+              <p class="sub">Публичная документация без токена: <code>/llms.txt</code> · <code>/api/help</code>. Пароли AD и секреты никогда не отдаются.</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>Доступные инструменты MCP</h2>
+          <ul class="tools-list">
+            <li><b>vpn_status</b> — текущее состояние, оценка 1–99, маршрут (DL/UL), клиент VPN, окружение, статус защиты ПК, объявления админов</li>
+            <li><b>vpn_issues</b> — накопленные критичные и типичные проблемы за неделю/месяц/90 дней одной строкой + рекомендация тикета</li>
+            <li><b>vpn_history</b> — история за час, сутки, 7 или 30 дней, сравнение Happ и OpenVPN, разбивка по сетям</li>
+            <li><b>vpn_security</b> — антивирусы, свежесть баз, защита от вымогателей (CFA), BitLocker, брандмауэр, обновления Windows</li>
+            <li><b>vpn_probe_host</b> / <b>vpn_suggest_target</b> — проверка любого рабочего хоста/порта и предложение добавить его в мониторинг</li>
+            <li><b>vpn_check</b> / <b>vpn_diagnostics</b> / <b>vpn_log</b> / <b>vpn_report</b> / <b>vpn_notify</b> — проверка, пошаговая диагностика, лог, сводка и уведомления</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Сравнение вариантов -->
+  <div class="cmp-bar">
+    <div class="cmp-item">
+      <b>Вариант A — Универсальный промпт (рекомендуем)</b>
+      Минимум выбора для новичка: 1 промпт сразу подходит для любого агента (он сам узнаёт свою среду и подключает MCP), а для обычного веб-чата одним кликом переключается на «Промпт с моей текущей сводкой». Есть чекбокс «подставить токен в текст» для чатов без чтения файлов.
+    </div>
+    <div class="cmp-item">
+      <b>Вариант B — Выбор клиента → короткий промпт</b>
+      Текст промпта короче в 2 раза, потому что нацелен на один выбранный инструмент (`Antigravity`, `Claude Code`, `Gemini CLI`, `Codex`, `Просто веб-чат`). Удобно, если пользователь точно знает название своего приложения.
+    </div>
+  </div>
+</div>
+
+<script>
+const BASE = "http://127.0.0.1:5151";
+const DEMO_TOKEN = "ad9d4659c3b995be541c8e27f0a4b912c7e41d90a8f23b61e5c07d1924a8f0b3";
+const DEMO_SUMMARY = [
+  "Domini VPN Monitor 0.16.5 — сводка состояния",
+  "Состояние: Можно работать; оценка 99 (зелёный), проверено в 10:51",
+  "Каналы: SVN 13,4 Мбит/с · VPN 121 мс · интернет 92 Мбит/с DL / 11 Мбит/с UL",
+  "Офис: Confluence OK (480 мс), Jira OK (148 мс), SVN OK (13,4 Мбит/с, svn info 122 мс)",
+  "VPN: OpenVPN Connect v3.9.0 · сеть: Wi-Fi (сигнал 89%)",
+  "Защита ПК: Windows Defender (базы 17 ч), CFA вкл, BitLocker C: не зашифрован, FW вкл"
+].join("\n");
+
+const EXAMPLES = [
+  {
+    title: "Почему сейчас тормозит?",
+    tag: "Сейчас",
+    why: "Назовёт виновника: интернет, VPN или сервер офиса",
+    text: "Проверь мой VPN через domini-vpn-monitor. Скажи прямо: можно ли сейчас работать, кто виноват (мой интернет, VPN или сервер офиса) и что мне сделать."
+  },
+  {
+    title: "Что ломалось за последний месяц?",
+    tag: "Типичные проблемы",
+    why: "Соберёт повторяющиеся сбои и подскажет, нужен ли тикет",
+    text: "Посмотри мои критичные проблемы с VPN за последний месяц через vpn_issues. Выведи типичные проблемы по одной строчке и скажи, стоит ли сейчас заводить заявку в поддержку."
+  },
+  {
+    title: "Сравни Happ и OpenVPN у меня",
+    tag: "История 7–30 дн.",
+    why: "Покажет, на каком клиенте и в какой сети быстрее SVN",
+    text: "Сравни по моей истории за 30 дней (vpn_history), какой клиент VPN работает у меня стабильнее и быстрее для SVN — Happ или OpenVPN, и есть ли проблемы в конкретной сети Wi-Fi."
+  },
+  {
+    title: "Не открывается рабочий сайт или порт",
+    tag: "Диагностика хоста",
+    why: "Проверит DNS, маршрут, адаптер и TLS без прав админа",
+    text: "Проверь доступность nexus.corp.dominigames.com через vpn_probe_host: через какой DNS и адаптер он идёт, отвечает ли порт и нужно ли добавить его в мой мониторинг."
+  },
+  {
+    title: "Всё ли в порядке с защитой ПК?",
+    tag: "Защита ПК",
+    why: "Проверит антивирус, базы, BitLocker, файрвол и Windows Update",
+    text: "Проверь статус защиты моего компьютера через vpn_security. Если есть риски (антивирус, BitLocker, обновления, конфликт двух антивирусов) — объясни простыми словами, как исправить."
+  },
+  {
+    title: "Подготовь текст заявки сисадминам",
+    tag: "Поддержка Jira",
+    why: "Соберёт точные цифры, маршрут и время сбоев без паролей",
+    text: "Собери полную сводку и свежую диагностику моего VPN (vpn_report и vpn_diagnostics) и напиши короткое понятное сообщение для сисадминов в Jira с фактами."
+  }
+];
+
+let curVar = "A";
+let curSubtab = "simple";
+let curAMode = "agent";
+let curBClient = "antigravity";
+
+function makeUniversalPrompt(includeTok) {
+  const tokStep = includeTok
+    ? `2. Используй заголовок Authorization: Bearer ${DEMO_TOKEN} (этот же токен лежит в %LOCALAPPDATA%\\DominiVPNMonitor\\api.token).`
+    : `2. Bearer-токен прочитай из файла %LOCALAPPDATA%\\DominiVPNMonitor\\api.token (одна строка).`;
+  return `Подключи ко мне локальный MCP-сервер Domini VPN Monitor и сразу проверь, что он работает (вызови vpn_status).
+
+1. Открой и прочитай инструкцию подключения: ${BASE}/llms.txt (там URL, формат заголовка и точные команды под разные ИИ-клиенты).
+${tokStep}
+3. Подключи сервер domini-vpn-monitor в свою среду и вызови vpn_status. Если ты не можешь изменить конфиг сам — напиши мне 2 коротких шага, куда вставить настройки.`;
+}
+
+function makeWebchatPrompt() {
+  return `Помоги разобраться с моим рабочим VPN по свежей диагностике с моего компьютера. Скажи простыми словами: есть ли сейчас проблема, кто виноват (интернет, VPN, сервис или защита ПК) и что мне лучше сделать.
+
+--- Данные из Domini VPN Monitor (без паролей) ---
+${DEMO_SUMMARY}`;
+}
+
+const B_PROMPTS = {
+  antigravity: {
+    hint: "Antigravity сам обновит ~/.gemini/config/mcp_config.json или подскажет, куда вставить.",
+    text: () => `Подключи ко мне локальный MCP-сервер domini-vpn-monitor в Antigravity IDE (~/.gemini/config/mcp_config.json):
+- serverUrl: ${BASE}/mcp
+- headers.Authorization: Bearer <токен из %LOCALAPPDATA%\\DominiVPNMonitor\\api.token>
+После подключения проверь работу через vpn_status и кратко напиши, всё ли в порядке с моим VPN.`
+  },
+  claudecode: {
+    hint: "Claude Code сам прочитает api.token и выполнит claude mcp add.",
+    text: () => `Подключи ко мне локальный MCP-сервер domini-vpn-monitor в Claude Code:
+1. Прочитай токен из %LOCALAPPDATA%\\DominiVPNMonitor\\api.token
+2. Выполни: claude mcp add --transport http domini-vpn-monitor ${BASE}/mcp --header "Authorization: Bearer <токен>"
+3. Проверь подключение вызовом vpn_status и скажи, как сейчас работает мой VPN.`
+  },
+  geminicli: {
+    hint: "Gemini CLI сохранит сервер в ~/.gemini/settings.json с флагом --scope user.",
+    text: () => `Подключи ко мне локальный MCP-сервер domini-vpn-monitor в Gemini CLI:
+1. Прочитай токен из %LOCALAPPDATA%\\DominiVPNMonitor\\api.token
+2. Выполни: gemini mcp add --transport http domini-vpn-monitor ${BASE}/mcp -H "Authorization: Bearer <токен>" --scope user
+3. Проверь через /mcp и вызови vpn_status.`
+  },
+  desktop: {
+    hint: "Подходит для Claude Desktop, Cursor и любых MCP-клиентов с mcpServers JSON.",
+    text: () => `Помоги добавить локальный MCP-сервер domini-vpn-monitor в мои настройки MCP (mcpServers):
+{
+  "domini-vpn-monitor": {
+    "type": "http",
+    "url": "${BASE}/mcp",
+    "headers": { "Authorization": "Bearer ${DEMO_TOKEN}" }
+  }
+}
+Если можешь прописать сам — сделай и вызови vpn_status; если нет — напиши коротко, какой файл открыть и куда вставить.`
+  },
+  codex: {
+    hint: "Codex обновит ~/.codex/config.toml и сразу сможет вызывать инструменты.",
+    text: () => `Подключи ко мне локальный MCP-сервер domini-vpn-monitor в ~/.codex/config.toml:
+[mcp_servers.domini-vpn-monitor]
+url = "${BASE}/mcp"
+http_headers = { Authorization = "Bearer <токен из %LOCALAPPDATA%\\DominiVPNMonitor\\api.token>" }
+Прочитай токен из файла, добавь секцию и проверь подключение вызовом vpn_status.`
+  },
+  webchat: {
+    hint: "Вставляется в любой веб-чат (ChatGPT, Claude, Gemini) — без установки MCP.",
+    text: makeWebchatPrompt
+  }
+};
+
+function renderExamples() {
+  const host = document.getElementById("examplesGrid");
+  host.replaceChildren(...EXAMPLES.map((ex, i) => {
+    const card = document.createElement("div");
+    card.className = "ag-ex";
+
+    const hd = document.createElement("div");
+    hd.className = "ag-ex-hd";
+    const title = document.createElement("span");
+    title.className = "ag-ex-title";
+    title.textContent = ex.title;
+    const tag = document.createElement("span");
+    tag.className = "ag-ex-tag";
+    tag.textContent = ex.tag;
+    hd.append(title, tag);
+
+    const q = document.createElement("p");
+    q.className = "ag-ex-q";
+    q.textContent = `«${ex.text}»`;
+
+    const foot = document.createElement("div");
+    foot.className = "ag-ex-foot";
+    const why = document.createElement("span");
+    why.className = "ag-ex-why";
+    why.textContent = ex.why;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn ghost sm";
+    btn.textContent = "Скопировать";
+    btn.addEventListener("click", () => copyText(ex.text, btn, "Скопировать"));
+    foot.append(why, btn);
+
+    card.append(hd, q, foot);
+    return card;
+  }));
+}
+
+function renderTech() {
+  document.getElementById("tClaude").textContent =
+    `claude mcp add --transport http domini-vpn-monitor ${BASE}/mcp --header "Authorization: Bearer ${DEMO_TOKEN}"`;
+  document.getElementById("tGemini").textContent =
+    `gemini mcp add --transport http domini-vpn-monitor ${BASE}/mcp -H "Authorization: Bearer ${DEMO_TOKEN}" --scope user`;
+  document.getElementById("tAntigravity").textContent = JSON.stringify({
+    mcpServers: {
+      "domini-vpn-monitor": {
+        serverUrl: `${BASE}/mcp`,
+        headers: { Authorization: `Bearer ${DEMO_TOKEN}` }
+      }
+    }
+  }, null, 2);
+  document.getElementById("tDesktop").textContent = JSON.stringify({
+    mcpServers: {
+      "domini-vpn-monitor": {
+        type: "http",
+        url: `${BASE}/mcp`,
+        headers: { Authorization: `Bearer ${DEMO_TOKEN}` }
+      }
+    }
+  }, null, 2);
+  document.getElementById("tCodex").textContent =
+    `[mcp_servers.domini-vpn-monitor]\nurl = "${BASE}/mcp"\nhttp_headers = { Authorization = "Bearer ${DEMO_TOKEN}" }`;
+  document.getElementById("tCurl").textContent =
+    `$tok = (Get-Content "$env:LOCALAPPDATA\\DominiVPNMonitor\\api.token").Trim()\ncurl.exe ${BASE}/llms.txt\ncurl.exe -H "Authorization: Bearer $tok" ${BASE}/api/state\ncurl.exe -H "Authorization: Bearer $tok" ${BASE}/api/issues`;
+}
+
+function renderHero() {
+  document.getElementById("heroA").hidden = curVar !== "A";
+  document.getElementById("heroB").hidden = curVar !== "B";
+
+  // Вариант A
+  const isWebA = curAMode === "webchat";
+  document.getElementById("webchatNoteA").hidden = !isWebA;
+  document.getElementById("tokOptA").hidden = isWebA;
+  const incTok = document.getElementById("includeTokA").checked;
+  document.getElementById("promptTextA").textContent = isWebA ? makeWebchatPrompt() : makeUniversalPrompt(incTok);
+  document.getElementById("copyHeroA").textContent = isWebA ? "Скопировать промпт со сводкой" : "Скопировать промпт подключения";
+  const steps = isWebA
+    ? ["Скопируйте промпт с вашей свежей сводкой", "Откройте любой веб-чат (ChatGPT, Claude, Gemini)", "Вставьте — ИИ сразу объяснит, в чём проблема"]
+    : ["Скопируйте промпт ниже", "Вставьте в ваш ИИ-чат или IDE-агент", "ИИ сам подключит MCP и проверит VPN"];
+  const sHost = document.getElementById("stepsA");
+  sHost.replaceChildren(...steps.map((t, idx) => {
+    const sp = document.createElement("span");
+    sp.className = "ag-step";
+    const i = document.createElement("i");
+    i.textContent = String(idx + 1);
+    sp.append(i, document.createTextNode(t));
+    return sp;
+  }));
+
+  // Вариант B
+  const bConf = B_PROMPTS[curBClient];
+  document.getElementById("webchatNoteB").hidden = curBClient !== "webchat";
+  document.getElementById("promptTextB").textContent = bConf.text();
+  document.getElementById("hintB").textContent = bConf.hint;
+  document.getElementById("copyHeroB").textContent = curBClient === "webchat" ? "Скопировать промпт со сводкой" : "Скопировать промпт";
+}
+
+async function copyText(text, btn, origLabel) {
+  try { await navigator.clipboard.writeText(text); } catch {}
+  btn.textContent = "Скопировано ✓";
+  btn.classList.add("done");
+  clearTimeout(btn._t);
+  btn._t = setTimeout(() => { btn.textContent = origLabel; btn.classList.remove("done"); }, 2000);
+}
+
+document.querySelectorAll("[data-var]").forEach((b) => b.addEventListener("click", () => {
+  curVar = b.dataset.var;
+  document.querySelectorAll("[data-var]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+  renderHero();
+}));
+
+document.querySelectorAll("[data-theme-btn]").forEach((b) => b.addEventListener("click", () => {
+  document.documentElement.dataset.theme = b.dataset.themeBtn;
+  document.querySelectorAll("[data-theme-btn]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+}));
+
+document.querySelectorAll("[data-subtab]").forEach((b) => b.addEventListener("click", () => {
+  curSubtab = b.dataset.subtab;
+  document.querySelectorAll("[data-subtab]").forEach((x) => x.setAttribute("aria-selected", String(x === b)));
+  document.getElementById("tabSimple").hidden = curSubtab !== "simple";
+  document.getElementById("tabTech").hidden = curSubtab !== "tech";
+}));
+
+document.querySelectorAll("[data-amode]").forEach((b) => b.addEventListener("click", () => {
+  curAMode = b.dataset.amode;
+  document.querySelectorAll("[data-amode]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+  renderHero();
+}));
+
+document.querySelectorAll("[data-bclient]").forEach((b) => b.addEventListener("click", () => {
+  curBClient = b.dataset.bclient;
+  document.querySelectorAll("[data-bclient]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+  renderHero();
+}));
+
+document.getElementById("includeTokA").addEventListener("change", renderHero);
+document.getElementById("copyHeroA").addEventListener("click", (e) => {
+  copyText(document.getElementById("promptTextA").textContent, e.currentTarget, e.currentTarget.textContent);
+});
+document.getElementById("copyHeroB").addEventListener("click", (e) => {
+  copyText(document.getElementById("promptTextB").textContent, e.currentTarget, e.currentTarget.textContent);
+});
+document.querySelectorAll("[data-copy]").forEach((b) => b.addEventListener("click", () => {
+  copyText(document.getElementById(b.dataset.copy).textContent, b, "Копировать");
+}));
+
+renderExamples();
+renderTech();
+renderHero();
+</script>
+</body>
+</html>

@@ -50,6 +50,44 @@ a.ver { color: var(--muted); text-decoration: none; border-bottom: 1px dotted va
 a.ver:hover { color: var(--accent); border-color: var(--accent); }
 .agent { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 20px; margin-top: 12px; }
 .agent h3, .rel h3 { font-size: 14px; margin: 0 0 8px; display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.ag-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
+.ag-subtabs { display: inline-flex; flex-wrap: wrap; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 3px; gap: 3px; }
+.ag-subtabs button { border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 13px; padding: 7px 14px; border-radius: 7px; cursor: pointer; }
+.ag-subtabs button:hover { color: var(--ink); background: var(--surface-2); }
+.ag-subtabs button[aria-selected="true"] { background: var(--accent); color: #fff; font-weight: 600; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .ag-subtabs button[aria-selected="true"] { color: #0d131b; } }
+:root[data-theme="dark"] .ag-subtabs button[aria-selected="true"] { color: #0d131b; }
+.ag-pill { font-size: 12px; color: var(--muted); display: inline-flex; align-items: center; gap: 6px; background: var(--surface); border: 1px solid var(--line); padding: 5px 10px; border-radius: 999px; }
+.ag-pill b { color: var(--good); }
+.ag-hero { border-left: 4px solid var(--accent); display: grid; gap: 12px; }
+.ag-hero-top { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.ag-modes { display: flex; flex-wrap: wrap; gap: 6px; }
+.ag-mode { border: 1px solid var(--line); background: var(--surface-2); color: var(--ink); border-radius: 9px; padding: 7px 12px; font: inherit; font-size: 12.5px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+.ag-mode:hover { border-color: var(--axis); }
+.ag-mode[aria-pressed="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--surface)); color: var(--accent); font-weight: 600; }
+.ag-mode small { font-size: 11px; opacity: .8; font-weight: 400; }
+.ag-steps { display: flex; flex-wrap: wrap; gap: 8px 16px; font-size: 12.5px; color: var(--muted); }
+.ag-step { display: inline-flex; align-items: center; gap: 6px; }
+.ag-step i { width: 20px; height: 20px; border-radius: 999px; background: color-mix(in srgb, var(--accent) 14%, var(--surface)); color: var(--accent); font-style: normal; font-weight: 700; font-size: 11.5px; display: inline-grid; place-items: center; flex: none; }
+.ag-webnote { background: var(--warn-bg); color: var(--ink); border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent); border-radius: 10px; padding: 10px 13px; font-size: 12.5px; display: grid; gap: 4px; }
+.ag-webnote b { color: var(--warn); }
+.ag-pbox { background: var(--surface-2); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; display: grid; gap: 10px; }
+.ag-ptext { margin: 0; white-space: pre-wrap; word-break: break-word; font: 13.5px/1.5 var(--font); color: var(--ink); }
+.ag-pfoot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
+.ag-chk { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--muted); cursor: pointer; user-select: none; }
+.ag-chk input { accent-color: var(--accent); width: 15px; height: 15px; }
+.ag-ex-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 12px; }
+@media (max-width: 740px) { .ag-ex-grid { grid-template-columns: 1fr; } }
+.ag-ex { background: var(--surface-2); border: 1px solid var(--line); border-radius: 12px; padding: 13px 14px; display: grid; gap: 8px; align-content: space-between; }
+.ag-ex-hd { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.ag-ex-title { font-weight: 650; font-size: 13.5px; }
+.ag-ex-tag { font-size: 11px; color: var(--muted); background: var(--surface); border: 1px solid var(--line); border-radius: 999px; padding: 2px 8px; white-space: nowrap; }
+.ag-ex-q { margin: 0; font-size: 13px; color: var(--ink); line-height: 1.45; }
+.ag-ex-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 4px; }
+.ag-ex-why { font-size: 11.5px; color: var(--muted); }
+.btn.ag-done { background: var(--good); color: #fff; border-color: transparent; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .btn.ag-done { color: #0d131b; } }
+:root[data-theme="dark"] .btn.ag-done { color: #0d131b; }
 pre.code { background: var(--surface-2); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; font: 12.5px/1.5 ui-monospace, "Cascadia Mono", Consolas, monospace; white-space: pre-wrap; word-break: break-all; margin: 0 0 8px; }
 .tools { margin: 0; padding-left: 18px; display: grid; gap: 6px; }
 .notes { display: grid; gap: 14px; margin-top: 12px; }
@@ -538,54 +576,103 @@ pre.log { background: var(--surface-2); border-radius: 10px; padding: 12px; over
     </div>
   </section>
 
-  <!-- AI-АГЕНТ (v0.7.1): как подключить VPN Monitor к своему агенту — MCP и API -->
+  <!-- AI-АГЕНТ (v0.16.6): 2 подтаба — «Быстрый старт и промпты» для всех и «Технические детали» для ручной настройки -->
   <section data-tab="agent" hidden>
-    <div class="card">
-      <h2>Подключить к своему AI-агенту</h2>
-      <p class="sub">Агент (Claude Code, Claude Desktop, Antigravity, ChatGPT Codex) сможет сам спросить «что с VPN?», собрать отчёт для
-        поддержки, показать историю и позвать вас уведомлением. Сервер слушает только <code>127.0.0.1</code>; весь API и MCP защищены
-        постоянным пользовательским Bearer-токеном из <code>%LOCALAPPDATA%\DominiVPNMonitor\api.token</code> (в команды ниже он уже подставлен).</p>
-      <div class="agent">
-        <div>
-          <h3>Claude Code (терминал, VS Code)</h3>
-          <div class="codebox"><pre class="code" id="cmdCode"></pre><button class="copyi" type="button" data-copy="cmdCode" aria-label="Скопировать команду" title="Скопировать"></button></div>
-          <h3 style="margin-top:16px">Gemini CLI (<code>~/.gemini/settings.json</code>)</h3>
-          <div class="codebox"><pre class="code" id="cmdGeminiCli"></pre><button class="copyi" type="button" data-copy="cmdGeminiCli" aria-label="Скопировать команду" title="Скопировать"></button></div>
-          <h3 style="margin-top:16px">Google Antigravity IDE (<code>~/.gemini/config/mcp_config.json</code>)</h3>
-          <div class="codebox"><pre class="code" id="cmdAntigravity"></pre><button class="copyi" type="button" data-copy="cmdAntigravity" aria-label="Скопировать настройки" title="Скопировать"></button></div>
+    <div class="ag-bar">
+      <div class="ag-subtabs" role="tablist" aria-label="Режим вкладки AI-агент">
+        <button type="button" role="tab" id="agSubSimple" data-agtab="simple" aria-selected="true">Быстрый старт и промпты</button>
+        <button type="button" role="tab" id="agSubTech" data-agtab="tech" aria-selected="false">Технические детали (MCP / API)</button>
+      </div>
+      <span class="ag-pill"><b>✓</b> Локально · <code id="agHostBadge">127.0.0.1:5151</code> · защищён токеном</span>
+    </div>
+
+    <!-- ПОДТАБ 1: БЫСТРЫЙ СТАРТ И ПРИМЕРЫ ПРОМПТОВ -->
+    <div id="agTabSimple">
+      <div class="card ag-hero">
+        <div class="ag-hero-top">
+          <div>
+            <h2>Подключите свой ИИ за 10 секунд</h2>
+            <p class="sub" style="margin:4px 0 0">Не нужно править файлы и искать команды — скопируйте короткий промпт ниже и отправьте его своему ИИ. Все инструкции под разные программы он сам прочитает из <code>/llms.txt</code>.</p>
+          </div>
+          <div class="ag-modes" role="group" aria-label="Тип вашего ИИ">
+            <button type="button" class="ag-mode" data-agmode="agent" aria-pressed="true">Агент в IDE / терминале <small>MCP</small></button>
+            <button type="button" class="ag-mode" data-agmode="webchat" aria-pressed="false">Обычный чат в браузере <small>без MCP</small></button>
+          </div>
         </div>
-        <div>
-          <h3>Claude Desktop и другие MCP-клиенты</h3>
-          <div class="codebox"><pre class="code" id="cmdDesktop"></pre><button class="copyi" type="button" data-copy="cmdDesktop" aria-label="Скопировать настройки" title="Скопировать"></button></div>
-          <h3 style="margin-top:16px">ChatGPT — Codex (приложение, терминал, VS Code)</h3>
-          <div class="codebox"><pre class="code" id="cmdCodex"></pre><button class="copyi" type="button" data-copy="cmdCodex" aria-label="Скопировать команду" title="Скопировать"></button></div>
-          <p class="sub" style="margin:6px 0 0">Или в <code>~/.codex/config.toml</code>:</p>
-          <div class="codebox"><pre class="code" id="cmdCodexToml"></pre><button class="copyi" type="button" data-copy="cmdCodexToml" aria-label="Скопировать настройки" title="Скопировать"></button></div>
-          <p class="sub" style="margin:6px 0 0">Чат ChatGPT в браузере и в приложении подключает только серверы из интернета (https) — до VPN Monitor на этом компьютере он не достанет; локально работает Codex.</p>
+
+        <div class="ag-steps" id="agSteps"></div>
+
+        <div class="ag-webnote" id="agWebNote" hidden>
+          <b>Почему в обычном веб-чате по-другому:</b>
+          <span>Чат на сайтах <code>chatgpt.com</code>, <code>claude.ai</code> и <code>gemini.google.com</code> работает в облаке и физически не может подключиться к вашему компьютеру (<code>127.0.0.1</code>). Зато вы можете скопировать готовую свежую сводку в один клик — ИИ сразу разберёт вашу ситуацию.</span>
         </div>
+
+        <div class="ag-pbox">
+          <pre class="ag-ptext" id="agPromptText"></pre>
+          <div class="ag-pfoot">
+            <label class="ag-chk" id="agTokWrap">
+              <input type="checkbox" id="agIncludeTok">
+              <span>Подставить мой токен прямо в промпт (если ИИ не умеет читать файлы на ПК)</span>
+            </label>
+            <button type="button" class="btn" id="agCopyPrompt">Скопировать промпт подключения</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Что можно спрашивать у ИИ после подключения</h2>
+        <p class="sub" style="margin:4px 0 0">Нажмите «Скопировать» на любом примере и отправьте агенту — он сам проверит VPN, историю, защиту ПК и ответит понятным языком.</p>
+        <div class="ag-ex-grid" id="agExamplesGrid"></div>
       </div>
     </div>
-    <div class="grid2">
+
+    <!-- ПОДТАБ 2: ТЕХНИЧЕСКИЕ ДЕТАЛИ (РУЧНОЕ ПОДКЛЮЧЕНИЕ MCP, HTTP API, ИНСТРУМЕНТЫ) -->
+    <div id="agTabTech" hidden>
       <div class="card">
-        <h2>Что умеет агент</h2>
-        <ul class="tools">
-          <li><b>vpn_status</b> — состояние, маршрут (DL/UL), окружение (сеть, прокси, адаптеры, токены), статус защиты ПК, объявления админов и пользовательские сервисы</li>
-          <li><b>vpn_security</b> — диагностика защиты ПК (антивирус, базы, защита от вымогателей, BitLocker, брандмауэр, свежесть обновлений Windows и последние патчи KB)</li>
-          <li><b>vpn_probe_host</b> — проверить любой корп. или внешний хост/порт (системный vs физ. DNS, маршрут/адаптер, TCP, TLS/HTTP)</li>
-          <li><b>vpn_suggest_target</b> — предложить добавить проверенный сервис в мониторинг, историю и запросы сисадминам (вы утверждаете имя в окне)</li>
-          <li><b>vpn_history</b> — час, сутки, 7 или 30 дней: плохие отрезки с клиентом VPN и сетью, сравнение Happ и OpenVPN</li>
-          <li><b>vpn_check</b> — проверить сейчас всё или конкретный сервис (<code>svn</code>, <code>jira</code>, <code>world</code>, свой сервис)</li>
-          <li><b>vpn_diagnostics</b> — пошаговая диагностика каждого сервиса (с автообновлением)</li>
-          <li><b>vpn_log</b> — лог приложения с фильтрами по тегу, уровню и тексту</li>
-          <li><b>vpn_report</b> — полная сводка с окружением для запроса в поддержку</li>
-          <li><b>vpn_notify</b> — показать вам уведомление Windows (заголовок, текст, доверенная ссылка)</li>
-        </ul>
-        <p class="sub">Также доступны готовые MCP-промпты (<code>diagnose-corp-network</code>, <code>compare-vpn-clients</code>, <code>prepare-support-ticket</code>) и ресурсы <code>vpn://llms.txt</code>, <code>vpn://environment.json</code>.</p>
+        <h2>Ручное подключение MCP</h2>
+        <p class="sub">Сервер слушает строго <code>127.0.0.1</code>; весь API и MCP защищены постоянным пользовательским Bearer-токеном из <code>%LOCALAPPDATA%\DominiVPNMonitor\api.token</code> (в команды ниже он уже подставлен).</p>
+        <div class="agent">
+          <div>
+            <h3>Claude Code (терминал, VS Code)</h3>
+            <div class="codebox"><pre class="code" id="cmdCode"></pre><button class="copyi" type="button" data-copy="cmdCode" aria-label="Скопировать команду" title="Скопировать"></button></div>
+            <h3 style="margin-top:16px">Gemini CLI (<code>~/.gemini/settings.json</code>)</h3>
+            <div class="codebox"><pre class="code" id="cmdGeminiCli"></pre><button class="copyi" type="button" data-copy="cmdGeminiCli" aria-label="Скопировать команду" title="Скопировать"></button></div>
+            <h3 style="margin-top:16px">Google Antigravity IDE (<code>~/.gemini/config/mcp_config.json</code>)</h3>
+            <div class="codebox"><pre class="code" id="cmdAntigravity"></pre><button class="copyi" type="button" data-copy="cmdAntigravity" aria-label="Скопировать настройки" title="Скопировать"></button></div>
+          </div>
+          <div>
+            <h3>Claude Desktop и другие MCP-клиенты</h3>
+            <div class="codebox"><pre class="code" id="cmdDesktop"></pre><button class="copyi" type="button" data-copy="cmdDesktop" aria-label="Скопировать настройки" title="Скопировать"></button></div>
+            <h3 style="margin-top:16px">ChatGPT — Codex (приложение, терминал, VS Code)</h3>
+            <div class="codebox"><pre class="code" id="cmdCodex"></pre><button class="copyi" type="button" data-copy="cmdCodex" aria-label="Скопировать команду" title="Скопировать"></button></div>
+            <p class="sub" style="margin:6px 0 0">Или в <code>~/.codex/config.toml</code>:</p>
+            <div class="codebox"><pre class="code" id="cmdCodexToml"></pre><button class="copyi" type="button" data-copy="cmdCodexToml" aria-label="Скопировать настройки" title="Скопировать"></button></div>
+          </div>
+        </div>
       </div>
-      <div class="card">
-        <h2>API для скриптов и /llms.txt</h2>
-        <p class="sub">Карта для любых AI-агентов: <a id="llmsLink" href="/llms.txt" target="_blank" rel="noopener">/llms.txt</a> · справка HTTP API: <a id="apiHelp" href="/api/help" target="_blank" rel="noopener">/api/help</a> (открываются без токена). Все остальные <code>/api/*</code> и <code>POST /mcp</code> требуют <code>Authorization: Bearer &lt;token&gt;</code> из <code>%LOCALAPPDATA%\DominiVPNMonitor\api.token</code>.</p>
-        <pre class="code" id="cmdCurl"></pre>
+      <div class="grid2">
+        <div class="card">
+          <h2>Что умеет агент</h2>
+          <ul class="tools">
+            <li><b>vpn_status</b> — состояние, маршрут (DL/UL), окружение (сеть, прокси, адаптеры, токены), статус защиты ПК, объявления админов и пользовательские сервисы</li>
+            <li><b>vpn_issues</b> — накопленные критичные и типичные проблемы за неделю/месяц/90 дней одной строкой + рекомендация тикета</li>
+            <li><b>vpn_security</b> — диагностика защиты ПК (антивирус, базы, защита от вымогателей, BitLocker, брандмауэр, свежесть обновлений Windows и последние патчи KB)</li>
+            <li><b>vpn_probe_host</b> — проверить любой корп. или внешний хост/порт (системный vs физ. DNS, маршрут/адаптер, TCP, TLS/HTTP)</li>
+            <li><b>vpn_suggest_target</b> — предложить добавить проверенный сервис в мониторинг, историю и запросы сисадминам (вы утверждаете имя в окне)</li>
+            <li><b>vpn_history</b> — час, сутки, 7 или 30 дней: плохие отрезки с клиентом VPN и сетью, сравнение Happ и OpenVPN</li>
+            <li><b>vpn_check</b> — проверить сейчас всё или конкретный сервис (<code>svn</code>, <code>jira</code>, <code>world</code>, свой сервис)</li>
+            <li><b>vpn_diagnostics</b> — пошаговая диагностика каждого сервиса (с автообновлением)</li>
+            <li><b>vpn_log</b> — лог приложения с фильтрами по тегу, уровню и тексту</li>
+            <li><b>vpn_report</b> — полная сводка с окружением для запроса в поддержку</li>
+            <li><b>vpn_notify</b> — показать вам уведомление Windows (заголовок, текст, доверенная ссылка)</li>
+          </ul>
+          <p class="sub">Также доступны готовые MCP-промпты (<code>diagnose-corp-network</code>, <code>compare-vpn-clients</code>, <code>prepare-support-ticket</code>) и ресурсы <code>vpn://llms.txt</code>, <code>vpn://environment.json</code>.</p>
+        </div>
+        <div class="card">
+          <h2>API для скриптов и /llms.txt</h2>
+          <p class="sub">Карта для любых AI-агентов: <a id="llmsLink" href="/llms.txt" target="_blank" rel="noopener">/llms.txt</a> · справка HTTP API: <a id="apiHelp" href="/api/help" target="_blank" rel="noopener">/api/help</a> (открываются без токена). Все остальные <code>/api/*</code> и <code>POST /mcp</code> требуют <code>Authorization: Bearer &lt;token&gt;</code> из <code>%LOCALAPPDATA%\DominiVPNMonitor\api.token</code>.</p>
+          <div class="codebox"><pre class="code" id="cmdCurl"></pre><button class="copyi" type="button" data-copy="cmdCurl" aria-label="Скопировать команды" title="Скопировать"></button></div>
+        </div>
       </div>
     </div>
   </section>
@@ -1771,9 +1858,86 @@ $("#unYes").addEventListener("click", async () => { await api("/api/uninstall", 
 async function news() { if (!S || S.prefs.last_seen_version === S.version) return; const md = await api("/api/changes"); const vRe = new RegExp(`^${S.version.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:\\s|$)`); const sec = (md.split(/^## /m).find((s) => vRe.test(s)) || "").split(/^### /m)[0].split("\n").slice(1).reduce((a, l) => { if (l.startsWith("- ")) a.push(l.slice(2)); else if (/^\s+\S/.test(l) && a.length) a[a.length - 1] += " " + l.trim(); return a; }, []).map((l) => l.replace(/\*\*/g, ""));
   if (!sec.length) return; $("#newsText").replaceChildren(el("b", { text: `Обновлено до ${S.version}` }), el("ul", { class: "news" }, ...sec.slice(0, 3).map((l) => el("li", { text: l }))), el("a", { class: "newslink", href: "#release-notes", target: "_blank", rel: "noopener", text: "Все изменения этой и прошлых версий" })); $("#newsBanner").hidden = false; }
 // ---------- AI-АГЕНТ ----------
+const AG_EXAMPLES = [
+  {
+    title: "Почему сейчас тормозит?",
+    tag: "Сейчас",
+    why: "Назовёт виновника: интернет, VPN или сервер офиса",
+    text: "Проверь мой VPN через domini-vpn-monitor. Скажи прямо: можно ли сейчас работать, кто виноват (мой интернет, VPN или сервер офиса) и что мне сделать.",
+  },
+  {
+    title: "Что ломалось за последний месяц?",
+    tag: "Типичные проблемы",
+    why: "Соберёт повторяющиеся сбои и подскажет, нужен ли тикет",
+    text: "Посмотри мои критичные проблемы с VPN за последний месяц через vpn_issues. Выведи типичные проблемы по одной строчке и скажи, стоит ли сейчас заводить заявку в поддержку.",
+  },
+  {
+    title: "Сравни Happ и OpenVPN у меня",
+    tag: "История 7–30 дн.",
+    why: "Покажет, на каком клиенте и в какой сети быстрее SVN",
+    text: "Сравни по моей истории за 30 дней (vpn_history), какой клиент VPN работает у меня стабильнее и быстрее для SVN — Happ или OpenVPN, и есть ли проблемы в конкретной сети Wi-Fi.",
+  },
+  {
+    title: "Не открывается рабочий сайт или порт",
+    tag: "Диагностика хоста",
+    why: "Проверит DNS, маршрут, адаптер и TLS без прав админа",
+    text: "Проверь доступность nexus.corp.dominigames.com через vpn_probe_host: через какой DNS и адаптер он идёт, отвечает ли порт и нужно ли добавить его в мой мониторинг.",
+  },
+  {
+    title: "Всё ли в порядке с защитой ПК?",
+    tag: "Защита ПК",
+    why: "Проверит антивирус, базы, BitLocker, файрвол и Windows Update",
+    text: "Проверь статус защиты моего компьютера через vpn_security. Если есть риски (антивирус, BitLocker, обновления, конфликт двух антивирусов) — объясни простыми словами, как исправить.",
+  },
+  {
+    title: "Подготовь текст заявки сисадминам",
+    tag: "Поддержка Jira",
+    why: "Соберёт точные цифры, маршрут и время сбоев без паролей",
+    text: "Собери полную сводку и свежую диагностику моего VPN (vpn_report и vpn_diagnostics) и напиши короткое понятное сообщение для сисадминов в Jira с фактами.",
+  },
+];
+let agSubtab = "simple", agMode = "agent", agSummaryCache = "";
+function agBase() { return `http://${location.host || "127.0.0.1:5151"}`; }
+function agBuildPrompt() {
+  const base = agBase();
+  if (agMode === "webchat") {
+    const body = agSummaryCache || "Загружаю свежую сводку с вашего компьютера…";
+    return `Помоги разобраться с моим рабочим VPN по свежей диагностике с моего компьютера. Скажи простыми словами: есть ли сейчас проблема, кто виноват (интернет, VPN, сервис или защита ПК) и что мне лучше сделать.\n\n--- Данные из Domini VPN Monitor (без паролей) ---\n${body}`;
+  }
+  const incTok = !!$("#agIncludeTok")?.checked && !!API_TOKEN;
+  const tokStep = incTok
+    ? `2. Используй заголовок Authorization: Bearer ${API_TOKEN} (этот же токен лежит в %LOCALAPPDATA%\\DominiVPNMonitor\\api.token).`
+    : `2. Bearer-токен прочитай из файла %LOCALAPPDATA%\\DominiVPNMonitor\\api.token (одна строка).`;
+  return `Подключи ко мне локальный MCP-сервер Domini VPN Monitor и сразу проверь, что он работает (вызови vpn_status).\n\n1. Открой и прочитай инструкцию подключения: ${base}/llms.txt (там URL, формат заголовка и точные команды под разные ИИ-клиенты).\n${tokStep}\n3. Подключи сервер domini-vpn-monitor в свою среду и вызови vpn_status. Если ты не можешь изменить конфиг сам — напиши мне 2 коротких шага, куда вставить настройки.`;
+}
+async function agRefreshSummary() {
+  try {
+    const txt = await api("/api/summary");
+    if (typeof txt === "string" && txt.trim()) agSummaryCache = txt.trim();
+  } catch {}
+  if (agMode === "webchat") $("#agPromptText").textContent = agBuildPrompt();
+}
+function agRenderPromptArea() {
+  const isWeb = agMode === "webchat";
+  $("#agWebNote").hidden = !isWeb;
+  $("#agTokWrap").hidden = isWeb;
+  $("#agPromptText").textContent = agBuildPrompt();
+  $("#agCopyPrompt").textContent = isWeb ? "Скопировать промпт со сводкой" : "Скопировать промпт подключения";
+  const steps = isWeb
+    ? ["Скопируйте промпт с вашей свежей сводкой", "Откройте любой веб-чат (ChatGPT, Claude, Gemini)", "Вставьте — ИИ сразу объяснит, в чём проблема"]
+    : ["Скопируйте короткий промпт ниже", "Вставьте в ваш ИИ-чат или IDE-агент", "ИИ сам откроет /llms.txt, подключит MCP и проверит VPN"];
+  $("#agSteps").replaceChildren(...steps.map((t, idx) => el("span", { class: "ag-step" }, el("i", { text: String(idx + 1) }), t)));
+  if (isWeb && !agSummaryCache) agRefreshSummary();
+}
+function agFlashCopy(btn, orig) {
+  btn.textContent = "Скопировано ✓"; btn.classList.add("ag-done");
+  clearTimeout(btn._t);
+  btn._t = setTimeout(() => { btn.textContent = orig; btn.classList.remove("ag-done"); }, 2000);
+}
 function renderAgent() {
-  const base = `http://${location.host}`;
+  const base = agBase();
   const tok = API_TOKEN || "<токен из %LOCALAPPDATA%\\DominiVPNMonitor\\api.token>";
+  $("#agHostBadge").textContent = location.host || "127.0.0.1:5151";
   $("#cmdCode").textContent = `claude mcp add --transport http domini-vpn-monitor ${base}/mcp --header "Authorization: Bearer ${tok}"`;
   $("#cmdGeminiCli").textContent = `gemini mcp add --transport http domini-vpn-monitor ${base}/mcp -H "Authorization: Bearer ${tok}" --scope user`;
   $("#cmdAntigravity").textContent = JSON.stringify({
@@ -1797,7 +1961,42 @@ function renderAgent() {
   }, null, 2);
   $("#cmdCurl").textContent = `# PowerShell — читаем токен из пользовательского файла:\n$tok = (Get-Content "$env:LOCALAPPDATA\\DominiVPNMonitor\\api.token").Trim()\ncurl.exe ${base}/llms.txt\ncurl.exe -H "Authorization: Bearer $tok" ${base}/api/state\ncurl.exe -H "Authorization: Bearer $tok" ${base}/api/issues\ncurl.exe -H "Authorization: Bearer $tok" ${base}/api/security`;
   document.querySelectorAll(".copyi").forEach((b) => { if (!b.firstChild) b.append(svgIcon(COPY_D)); });
+  const exHost = $("#agExamplesGrid");
+  if (!exHost.childElementCount) {
+    exHost.replaceChildren(...AG_EXAMPLES.map((ex) => {
+      const btn = el("button", { class: "btn ghost sm", type: "button", text: "Скопировать" });
+      btn.addEventListener("click", async () => {
+        try { await navigator.clipboard.writeText(ex.text); } catch {}
+        agFlashCopy(btn, "Скопировать");
+      });
+      return el("div", { class: "ag-ex" },
+        el("div", { class: "ag-ex-hd" }, el("span", { class: "ag-ex-title", text: ex.title }), el("span", { class: "ag-ex-tag", text: ex.tag })),
+        el("p", { class: "ag-ex-q", text: `«${ex.text}»` }),
+        el("div", { class: "ag-ex-foot" }, el("span", { class: "ag-ex-why", text: ex.why }), btn),
+      );
+    }));
+  }
+  agRenderPromptArea();
 }
+document.querySelectorAll("[data-agtab]").forEach((b) => b.addEventListener("click", () => {
+  agSubtab = b.dataset.agtab;
+  document.querySelectorAll("[data-agtab]").forEach((x) => x.setAttribute("aria-selected", String(x === b)));
+  $("#agTabSimple").hidden = agSubtab !== "simple";
+  $("#agTabTech").hidden = agSubtab !== "tech";
+}));
+document.querySelectorAll("[data-agmode]").forEach((b) => b.addEventListener("click", () => {
+  agMode = b.dataset.agmode;
+  document.querySelectorAll("[data-agmode]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+  agRenderPromptArea();
+}));
+$("#agIncludeTok").addEventListener("change", agRenderPromptArea);
+$("#agCopyPrompt").addEventListener("click", async (e) => {
+  const btn = e.currentTarget;
+  const orig = btn.textContent;
+  if (agMode === "webchat" && !agSummaryCache) await agRefreshSummary();
+  try { await navigator.clipboard.writeText($("#agPromptText").textContent); } catch {}
+  agFlashCopy(btn, orig);
+});
 const COPY_D = "M9 9h10v10H9zM5 15V5h10", CHECK_D = "M5 12l5 5 9-10";
 // копирование кода (v0.9): значок в углу блока при наведении; после нажатия — галочка на 2 секунды
 document.addEventListener("click", async (e) => { const b = e.target.closest("[data-copy]"); if (!b) return;
