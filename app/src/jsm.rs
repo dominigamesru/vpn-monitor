@@ -168,8 +168,11 @@ pub fn explain(status: u16, body: &str) -> String {
     }
 }
 
+/// Лейбл, которым VPN Monitor помечает созданные тикеты в Jira (best-effort через REST API v2).
+pub const TICKET_LABEL: &str = "vpn-monitor";
+
 /// Проверка формата ключа заявки Jira (`IT-1234`, защита от path traversal).
-fn valid_issue_key(key: &str) -> bool {
+pub fn valid_issue_key(key: &str) -> bool {
     let Some((proj, num)) = key.split_once('-') else {
         return false;
     };
@@ -181,6 +184,60 @@ fn valid_issue_key(key: &str) -> bool {
         && !num.is_empty()
         && num.len() <= 12
         && num.chars().all(|c| c.is_ascii_digit())
+}
+
+/// Извлекает ключ заявки (`ITS-423`) из строки ключа или полной ссылки Jira / Service Desk.
+pub fn parse_issue_key(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let clean = trimmed
+        .split(['?', '#'])
+        .next()
+        .unwrap_or(trimmed)
+        .trim_end_matches('/');
+    let cand = clean
+        .rsplit('/')
+        .next()
+        .unwrap_or(clean)
+        .trim()
+        .to_ascii_uppercase();
+    valid_issue_key(&cand).then_some(cand)
+}
+
+/// Попытка добавить label в тикет Jira (best-effort: если у сотрудника нет прав Edit Issue, тихо пропускаем).
+fn try_add_label(agent: &ureq::Agent, base: &str, auth: &str, key: &str, label: &str) {
+    let url = format!("{}/rest/api/2/issue/{key}", base.trim_end_matches('/'));
+    let body = json!({"update": {"labels": [{"add": label}]}})
+        .to_string()
+        .into_bytes();
+    let Ok(req) = ureq::http::Request::builder()
+        .method("PUT")
+        .uri(&url)
+        .header("Authorization", auth)
+        .header("Accept", "application/json")
+        .header("Content-Type", "application/json")
+        .body(body)
+    else {
+        return;
+    };
+    match agent.run(req) {
+        Ok(resp) => {
+            let st = resp.status().as_u16();
+            if st == 200 || st == 204 {
+                crate::info!("support", "добавлен label {label} к заявке {key}");
+            } else {
+                crate::info!(
+                    "support",
+                    "label {label} не добавлен к заявке {key} (HTTP {st} — возможно, нет прав на редактирование)"
+                );
+            }
+        }
+        Err(e) => {
+            crate::info!("support", "не удалось добавить label {label} к {key}: {e}");
+        }
+    }
 }
 
 fn jsm_auth(login: &str, password: &str) -> String {
@@ -277,6 +334,7 @@ pub fn create(
             failed.extend(rest);
         }
     }
+    try_add_label(&agent, &p.base, &auth, &key, TICKET_LABEL);
     Ok(Created {
         key,
         url: web,
@@ -478,6 +536,369 @@ pub fn save_ticket(dir: &std::path::Path, t: Ticket) -> Result<(), String> {
     save_tickets(dir, &with_ticket(load_tickets(dir), t))
 }
 
+/// Структурированная ошибка доступа к Jira для админских запросов (`no_permission: true` — нет прав/доступа).
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct JiraError {
+    pub no_permission: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<u16>,
+    pub message: String,
+}
+
+impl JiraError {
+    pub fn transport(msg: String) -> Self {
+        Self {
+            no_permission: false,
+            status: None,
+            message: msg,
+        }
+    }
+    pub fn permission(status: Option<u16>, msg: impl Into<String>) -> Self {
+        Self {
+            no_permission: true,
+            status,
+            message: msg.into(),
+        }
+    }
+}
+
+/// Классифицирует HTTP-ответ Jira (401/403/404 и 400 при скрытом проекте в Jira Data Center) как ошибку прав или прочее.
+pub fn classify_jira_error(status: u16, body: &str) -> JiraError {
+    let low = body.to_lowercase();
+    match status {
+        401 => JiraError::permission(
+            Some(401),
+            "Jira не приняла учётные данные — проверьте вход AD (или Jira PAT) в «Настройках».",
+        ),
+        403 => JiraError::permission(
+            Some(403),
+            "Нет прав на чтение тикетов в Jira. Обратитесь к администраторам Jira за доступом «Browse Projects» в проекте поддержки.",
+        ),
+        404 => JiraError::permission(
+            Some(404),
+            "Тикет не найден или у вашей учётной записи нет прав на его просмотр в Jira.",
+        ),
+        400 if low.contains("does not exist")
+            || low.contains("permission")
+            || low.contains("not authorized")
+            || low.contains("нет прав")
+            || low.contains("не существует") =>
+        {
+            JiraError::permission(
+                Some(400),
+                "Нет прав на просмотр тикетов проекта поддержки в Jira (проект скрыт или недоступен для вашей учётной записи). Попросите права «Browse Projects».",
+            )
+        }
+        _ => JiraError {
+            no_permission: false,
+            status: Some(status),
+            message: explain(status, body),
+        },
+    }
+}
+
+/// Тикет Jira VPN Monitor для списка в админке (`#admin` → «Тикеты») и MCP `vpn_admin_tickets`.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct JiraTicketItem {
+    pub key: String,
+    pub url: String,
+    pub summary: String,
+    pub status: String,
+    pub status_category: String,
+    pub closed: bool,
+    pub priority: String,
+    pub reporter: String,
+    pub reporter_login: String,
+    pub assignee: String,
+    pub created: String,
+    pub updated: String,
+    pub labels: Vec<String>,
+    pub has_bundle: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bundle_filename: Option<String>,
+    pub attachments_count: usize,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct JiraTicketList {
+    pub total: usize,
+    pub include_closed: bool,
+    pub jql: String,
+    pub tickets: Vec<JiraTicketItem>,
+}
+
+/// Собирает итоговый JQL-запрос из базового фильтра (`settings.admin_jira_jql`), добавляя фильтр открытых и сортировку.
+pub fn build_tickets_jql(base_jql: &str, include_closed: bool) -> String {
+    let trimmed = base_jql.trim();
+    // Срезаем хвостовой `ORDER BY ...` из базового фильтра, если он там был
+    let low = trimmed.to_ascii_lowercase();
+    let core = match low.rfind(" order by ") {
+        Some(idx) => trimmed[..idx].trim(),
+        None => trimmed,
+    };
+    if include_closed {
+        format!("({core}) ORDER BY updated DESC")
+    } else {
+        format!("({core}) AND statusCategory != Done ORDER BY updated DESC")
+    }
+}
+
+fn percent_encode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() * 2);
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+fn is_loose_diag_attachment(name: &str) -> bool {
+    let low = name
+        .rsplit(['\\', '/'])
+        .next()
+        .unwrap_or(name)
+        .to_ascii_lowercase();
+    low == "diagnostics.json"
+        || low.ends_with(".log")
+        || low == "metrics.zip"
+        || low == "svodka.txt"
+        || low == "summary.txt"
+        || low == "manifest.json"
+}
+
+/// Разбирает JSON-ответ `GET /rest/api/2/search` в список `JiraTicketItem`.
+pub fn parse_search_response(
+    base: &str,
+    body: &str,
+) -> Result<(usize, Vec<JiraTicketItem>), String> {
+    let v: Value = serde_json::from_str(body).map_err(|e| format!("ответ Jira не JSON: {e}"))?;
+    let total = v["total"].as_u64().unwrap_or(0) as usize;
+    let base_clean = base.trim_end_matches('/');
+    let mut out = Vec::new();
+    for iss in v["issues"].as_array().into_iter().flatten() {
+        let key = iss["key"].as_str().unwrap_or_default().to_string();
+        if !valid_issue_key(&key) {
+            continue;
+        }
+        let f = &iss["fields"];
+        let summary = f["summary"].as_str().unwrap_or("").to_string();
+        let status = f["status"]["name"].as_str().unwrap_or("").to_string();
+        let status_category = f["status"]["statusCategory"]["key"]
+            .as_str()
+            .or_else(|| f["status"]["statusCategory"]["name"].as_str())
+            .unwrap_or("")
+            .to_string();
+        let closed = is_ticket_closed(&Ticket {
+            key: key.clone(),
+            status: status.clone(),
+            status_category: status_category.clone(),
+            ..Default::default()
+        });
+        let priority = f["priority"]["name"].as_str().unwrap_or("").to_string();
+        let reporter = f["reporter"]["displayName"]
+            .as_str()
+            .or_else(|| f["reporter"]["name"].as_str())
+            .unwrap_or("")
+            .to_string();
+        let reporter_login = f["reporter"]["name"].as_str().unwrap_or("").to_string();
+        let assignee = f["assignee"]["displayName"]
+            .as_str()
+            .or_else(|| f["assignee"]["name"].as_str())
+            .unwrap_or("")
+            .to_string();
+        let created = f["created"].as_str().unwrap_or("").to_string();
+        let updated = f["updated"].as_str().unwrap_or("").to_string();
+        let labels: Vec<String> = f["labels"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| x.as_str().map(String::from))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let atts = f["attachment"].as_array();
+        let attachments_count = atts.map(|a| a.len()).unwrap_or(0);
+        let mut bundle_zip: Option<String> = None;
+        let mut loose_diag: Option<String> = None;
+        for a in atts.into_iter().flatten() {
+            let fname = a["filename"].as_str().unwrap_or("");
+            if crate::bundle::is_bundle_zip_name(fname) {
+                bundle_zip = Some(fname.to_string());
+            } else if loose_diag.is_none() && is_loose_diag_attachment(fname) {
+                loose_diag = Some(fname.to_string());
+            }
+        }
+        let bundle_filename = bundle_zip.or(loose_diag);
+        let has_bundle = bundle_filename.is_some();
+        out.push(JiraTicketItem {
+            url: format!("{base_clean}/browse/{key}"),
+            key,
+            summary,
+            status,
+            status_category,
+            closed,
+            priority,
+            reporter,
+            reporter_login,
+            assignee,
+            created,
+            updated,
+            labels,
+            has_bundle,
+            bundle_filename,
+            attachments_count,
+        });
+    }
+    Ok((total, out))
+}
+
+fn jira_get(agent: &ureq::Agent, url: &str, auth: &str) -> Result<(u16, Vec<u8>), JiraError> {
+    let req = ureq::http::Request::builder()
+        .method("GET")
+        .uri(url)
+        .header("Authorization", auth)
+        .header("Accept", "application/json")
+        .body(())
+        .map_err(|e| JiraError::transport(e.to_string()))?;
+    let mut resp = agent
+        .run(req)
+        .map_err(|e| JiraError::transport(explain_transport(&e)))?;
+    let st = resp.status().as_u16();
+    let bytes = resp
+        .body_mut()
+        .with_config()
+        .limit(25 * 1024 * 1024)
+        .read_to_vec()
+        .unwrap_or_default();
+    Ok((st, bytes))
+}
+
+/// Загружает список тикетов VPN Monitor из Jira (для вкладки «Тикеты» в `#admin` и MCP `vpn_admin_tickets`).
+pub fn search_vpn_tickets(
+    base: &str,
+    login: &str,
+    password: &str,
+    base_jql: &str,
+    include_closed: bool,
+    limit: usize,
+) -> Result<JiraTicketList, JiraError> {
+    let jql = build_tickets_jql(base_jql, include_closed);
+    let max_res = limit.clamp(1, 100);
+    let url = format!(
+        "{}/rest/api/2/search?jql={}&maxResults={max_res}&fields=summary,status,priority,created,updated,reporter,assignee,labels,attachment",
+        base.trim_end_matches('/'),
+        percent_encode(&jql)
+    );
+    let agent = crate::net::agent_no_redirect(Duration::from_secs(25));
+    let auth = jsm_auth(login, password);
+    let (st, raw) = jira_get(&agent, &url, &auth)?;
+    let text = String::from_utf8_lossy(&raw).to_string();
+    if st != 200 {
+        return Err(classify_jira_error(st, &text));
+    }
+    let (total, tickets) = parse_search_response(base, &text).map_err(JiraError::transport)?;
+    Ok(JiraTicketList {
+        total,
+        include_closed,
+        jql,
+        tickets,
+    })
+}
+
+const MAX_ATTACH_BYTES: u64 = 25 * 1024 * 1024;
+
+/// Скачивает тикет Jira и его пакет диагностики (единый ZIP или россыпь файлов v0.13) и разбирает в `ParsedBundle`.
+pub fn fetch_ticket_bundle(
+    base: &str,
+    login: &str,
+    password: &str,
+    raw_key: &str,
+    id: String,
+) -> Result<crate::bundle::ParsedBundle, JiraError> {
+    let Some(key) = parse_issue_key(raw_key) else {
+        return Err(JiraError::transport(format!(
+            "Некорректный ключ тикета Jira: «{raw_key}» (ожидается например ITS-423)."
+        )));
+    };
+    let base_clean = base.trim_end_matches('/');
+    let issue_url = format!(
+        "{base_clean}/rest/api/2/issue/{key}?fields=summary,description,status,priority,created,updated,reporter,assignee,comment,attachment,issuetype,labels"
+    );
+    let agent = crate::net::agent_no_redirect(Duration::from_secs(60));
+    let auth = jsm_auth(login, password);
+    let (st, issue_raw) = jira_get(&agent, &issue_url, &auth)?;
+    let issue_text = String::from_utf8_lossy(&issue_raw).to_string();
+    if st != 200 {
+        return Err(classify_jira_error(st, &issue_text));
+    }
+    let issue: Value = serde_json::from_str(&issue_text)
+        .map_err(|e| JiraError::transport(format!("ответ Jira не JSON: {e}")))?;
+    let summary = issue["fields"]["summary"].as_str().unwrap_or("").trim();
+    let title = if summary.is_empty() {
+        key.clone()
+    } else {
+        format!("{key}: {summary}")
+    };
+    let browse_url = format!("{base_clean}/browse/{key}");
+
+    let atts = issue["fields"]["attachment"].as_array();
+    // Сначала ищем единый ZIP-пакет (берём последний по порядку, если их несколько)
+    let mut bundle_att: Option<(String, String)> = None;
+    let mut loose_atts: Vec<(String, String)> = Vec::new();
+    for a in atts.into_iter().flatten() {
+        let fname = a["filename"].as_str().unwrap_or("").trim();
+        let content = a["content"].as_str().unwrap_or("").trim();
+        let size = a["size"].as_u64().unwrap_or(0);
+        if fname.is_empty() || content.is_empty() || size > MAX_ATTACH_BYTES {
+            continue;
+        }
+        // Защита от SSRF/утечки Authorization: качаем вложения строго с того же Jira-сервера
+        if !content.starts_with(base_clean) {
+            continue;
+        }
+        if crate::bundle::is_bundle_zip_name(fname) {
+            bundle_att = Some((fname.to_string(), content.to_string()));
+        } else if is_loose_diag_attachment(fname) {
+            loose_atts.push((fname.to_string(), content.to_string()));
+        }
+    }
+
+    let mut entries: Vec<(String, Vec<u8>)> = vec![("issue.json".into(), issue_raw)];
+    let mut primary_filename = key.clone();
+
+    if let Some((fname, content_url)) = bundle_att {
+        let (ast, bytes) = jira_get(&agent, &content_url, &auth)?;
+        if ast == 200 && !bytes.is_empty() {
+            primary_filename = fname.clone();
+            entries.push((fname, bytes));
+        } else if ast != 200 {
+            return Err(classify_jira_error(ast, &String::from_utf8_lossy(&bytes)));
+        }
+    } else {
+        for (fname, content_url) in loose_atts {
+            if let Ok((200, bytes)) = jira_get(&agent, &content_url, &auth)
+                && !bytes.is_empty()
+            {
+                entries.push((fname, bytes));
+            }
+        }
+    }
+
+    crate::bundle::parse_files(
+        entries,
+        id,
+        "jira",
+        &primary_filename,
+        Some(key),
+        Some(browse_url),
+        Some(title),
+    )
+    .map_err(JiraError::transport)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -592,5 +1013,101 @@ mod tests {
         assert!(tm.contains("таймаут"));
         let dns = explain_transport(&ureq::Error::HostNotFound);
         assert!(dns.contains("DNS"));
+    }
+
+    #[test]
+    fn parse_issue_key_and_jql_builder() {
+        assert_eq!(parse_issue_key("ITS-423").as_deref(), Some("ITS-423"));
+        assert_eq!(parse_issue_key(" its-423 ").as_deref(), Some("ITS-423"));
+        assert_eq!(
+            parse_issue_key("https://jira.corp.dominigames.com/browse/ITS-429?focused=1")
+                .as_deref(),
+            Some("ITS-429")
+        );
+        assert_eq!(
+            parse_issue_key(
+                "https://jira.corp.dominigames.com/servicedesk/customer/portal/1/ITS-424/"
+            )
+            .as_deref(),
+            Some("ITS-424")
+        );
+        assert!(parse_issue_key("../../etc/passwd").is_none());
+        assert!(parse_issue_key("").is_none());
+
+        let base = r#"project = ITS AND labels = "vpn-monitor" ORDER BY created ASC"#;
+        assert_eq!(
+            build_tickets_jql(base, false),
+            r#"(project = ITS AND labels = "vpn-monitor") AND statusCategory != Done ORDER BY updated DESC"#
+        );
+        assert_eq!(
+            build_tickets_jql(base, true),
+            r#"(project = ITS AND labels = "vpn-monitor") ORDER BY updated DESC"#
+        );
+    }
+
+    #[test]
+    fn search_response_and_permission_errors() {
+        let body = r#"{
+            "total": 2,
+            "issues": [
+                {
+                    "key": "ITS-430",
+                    "fields": {
+                        "summary": "VPN Monitor: SVN медленно",
+                        "status": {"name": "Open", "statusCategory": {"key": "new"}},
+                        "priority": {"name": "Low"},
+                        "reporter": {"displayName": "Иван Иванов", "name": "ivanov_ivan"},
+                        "assignee": null,
+                        "created": "2026-12-04T10:00:00.000+0300",
+                        "updated": "2026-12-04T11:00:00.000+0300",
+                        "labels": ["vpn-monitor"],
+                        "attachment": [{"filename": "domini_vpn_ivanov_ivan_20261204_1000.zip"}]
+                    }
+                },
+                {
+                    "key": "ITS-423",
+                    "fields": {
+                        "summary": "VPN тормозит",
+                        "status": {"name": "Done", "statusCategory": {"key": "done"}},
+                        "priority": {"name": "Medium"},
+                        "reporter": {"displayName": "Пётр Петров", "name": "petrov"},
+                        "assignee": {"displayName": "Админ"},
+                        "created": "2026-12-01T10:00:00.000+0300",
+                        "updated": "2026-12-02T11:00:00.000+0300",
+                        "labels": [],
+                        "attachment": [{"filename": "diagnostics.json"}, {"filename": "vpn-monitor.log"}]
+                    }
+                }
+            ]
+        }"#;
+        let (total, items) =
+            parse_search_response("https://jira.corp.dominigames.com", body).unwrap();
+        assert_eq!(total, 2);
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].key, "ITS-430");
+        assert!(!items[0].closed);
+        assert!(items[0].has_bundle);
+        assert_eq!(
+            items[0].bundle_filename.as_deref(),
+            Some("domini_vpn_ivanov_ivan_20261204_1000.zip")
+        );
+        assert_eq!(items[1].key, "ITS-423");
+        assert!(items[1].closed);
+        assert!(items[1].has_bundle);
+        assert_eq!(
+            items[1].bundle_filename.as_deref(),
+            Some("diagnostics.json")
+        );
+
+        assert!(classify_jira_error(401, "").no_permission);
+        assert!(classify_jira_error(403, "").no_permission);
+        assert!(classify_jira_error(404, "").no_permission);
+        let hidden_proj = classify_jira_error(
+            400,
+            r#"{"errorMessages":["The value 'ITS' does not exist for the field 'project'."]}"#,
+        );
+        assert!(hidden_proj.no_permission);
+        assert!(hidden_proj.message.contains("Нет прав"));
+        assert!(!classify_jira_error(500, "internal error").no_permission);
     }
 }

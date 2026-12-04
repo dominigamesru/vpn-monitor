@@ -19,6 +19,55 @@ use std::path::Path;
 pub const BUNDLE_FILENAME: &str = "vpn-monitor-bundle.zip";
 pub const FORMAT_VERSION: u32 = 2;
 
+/// Генерирует имя файла пакета диагностики: `domini_vpn_<login>_<YYYYMMDD>_<HHMM>.zip`
+/// (например, `domini_vpn_rykov_sergey_20261204_1345.zip`) по местному времени.
+pub fn make_bundle_filename(login: &str, now_ms: i64) -> String {
+    make_bundle_filename_with_offset(login, now_ms, crate::log::local_offset_secs())
+}
+
+/// Детерминированный вариант с явным смещением часового пояса (для тестов).
+pub fn make_bundle_filename_with_offset(login: &str, now_ms: i64, offset_secs: i64) -> String {
+    let trimmed = login.trim();
+    // Срезаем домен (`CORP\user` или `user@corp.dominigames.com`)
+    let bare = trimmed
+        .rsplit(['\\', '/'])
+        .next()
+        .unwrap_or(trimmed)
+        .split('@')
+        .next()
+        .unwrap_or(trimmed);
+    let mut safe = String::with_capacity(bare.len());
+    for ch in bare.chars() {
+        let low = ch.to_ascii_lowercase();
+        if low.is_ascii_alphanumeric() || matches!(low, '_' | '-' | '.') {
+            safe.push(low);
+        } else if ch.is_whitespace() && !safe.ends_with('_') {
+            safe.push('_');
+        }
+        if safe.len() >= 48 {
+            break;
+        }
+    }
+    let safe = safe.trim_matches(['_', '.', '-']);
+    let user_part = if safe.is_empty() { "user" } else { safe };
+    let secs = (now_ms / 1000) + offset_secs;
+    let (y, mo, d, h, mi, _) = crate::log::civil(secs);
+    format!("domini_vpn_{user_part}_{y:04}{mo:02}{d:02}_{h:02}{mi:02}.zip")
+}
+
+/// Возвращает `true`, если имя файла похоже на ZIP-пакет диагностики VPN Monitor (новый или legacy).
+pub fn is_bundle_zip_name(name: &str) -> bool {
+    let base = name
+        .rsplit(['\\', '/'])
+        .next()
+        .unwrap_or(name)
+        .to_ascii_lowercase();
+    base.ends_with(".zip")
+        && (base.starts_with("domini_vpn_")
+            || base.starts_with("vpn-monitor-bundle")
+            || base.starts_with("vpn-monitor-support"))
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Manifest {
     #[serde(default)]
@@ -263,6 +312,30 @@ fn file_kind(path: &str) -> String {
     }
 }
 
+/// Разбирает произвольный набор файлов в памяти (например, скачанные вложения тикета Jira + `issue.json`).
+pub fn parse_files(
+    raw_entries: Vec<(String, Vec<u8>)>,
+    id: String,
+    source: &str,
+    filename: &str,
+    ticket_key: Option<String>,
+    ticket_url: Option<String>,
+    title_override: Option<String>,
+) -> Result<ParsedBundle, String> {
+    if raw_entries.is_empty() {
+        return Err("пакет диагностики пуст".into());
+    }
+    parse_entries(
+        raw_entries,
+        id,
+        source,
+        filename,
+        ticket_key,
+        ticket_url,
+        title_override,
+    )
+}
+
 fn parse_entries(
     raw_entries: Vec<(String, Vec<u8>)>,
     id: String,
@@ -272,14 +345,11 @@ fn parse_entries(
     mut ticket_url: Option<String>,
     title_override: Option<String>,
 ) -> Result<ParsedBundle, String> {
-    // Разворачиваем вложенные zip (`vpn-monitor-bundle.zip`, `metrics.zip`, `vpn-monitor-support.zip`)
+    // Разворачиваем вложенные zip (`domini_vpn_*.zip`, `vpn-monitor-bundle.zip`, `metrics.zip`, `vpn-monitor-support.zip`)
     let mut flat: Vec<(String, Vec<u8>)> = Vec::new();
     for (p, data) in raw_entries {
-        let base = p.rsplit('/').next().unwrap_or(&p).to_lowercase();
-        if (base == BUNDLE_FILENAME
-            || base == "vpn-monitor-support.zip"
-            || base == "metrics.zip"
-            || base.starts_with("vpn-monitor-bundle"))
+        let base = p.rsplit(['\\', '/']).next().unwrap_or(&p).to_lowercase();
+        if (is_bundle_zip_name(&base) || base == "metrics.zip")
             && let Ok(inner) = crate::zipfile::read_many(&data)
         {
             for (ip, idata) in inner {
@@ -301,7 +371,7 @@ fn parse_entries(
 
     for (path, data) in &flat {
         let low = path.to_lowercase();
-        let base = low.rsplit('/').next().unwrap_or(&low);
+        let base = low.rsplit(['\\', '/']).next().unwrap_or(&low);
         let kind = file_kind(path);
         let preview_text = if matches!(kind.as_str(), "json" | "log" | "text") {
             let s = String::from_utf8_lossy(data);
@@ -423,7 +493,14 @@ fn parse_entries(
             }
         });
 
-    let red_flags = analyze_red_flags(&diagnostics, &log_text);
+    let mut red_flags = analyze_red_flags(&diagnostics, &log_text);
+    if diagnostics.is_null() && log_text.is_empty() && metrics.is_empty() {
+        red_flags.push(RedFlag {
+            level: "info".into(),
+            title: "В пакете нет diagnostics.json, лога и метрик".into(),
+            detail: "Показаны доступные файлы и описание обращения из Jira.".into(),
+        });
+    }
 
     Ok(ParsedBundle {
         id,
@@ -660,5 +737,35 @@ mod tests {
         assert_eq!(parsed.manifest.login, "u1");
         assert_eq!(parsed.ticket_key.as_deref(), Some("ITS-423"));
         assert!(parsed.metrics.contains_key("metrics_7d.json"));
+    }
+
+    #[test]
+    fn bundle_filename_format_and_matching() {
+        // 2026-12-04 10:45:00 UTC + 03:00 = 2026-12-04 13:45
+        let ts_ms = 1_796_381_100_000_i64;
+        assert_eq!(
+            make_bundle_filename_with_offset("rykov_sergey", ts_ms, 3 * 3600),
+            "domini_vpn_rykov_sergey_20261204_1345.zip"
+        );
+        assert_eq!(
+            make_bundle_filename_with_offset(r"CORP\Rykov_Sergey", ts_ms, 3 * 3600),
+            "domini_vpn_rykov_sergey_20261204_1345.zip"
+        );
+        assert_eq!(
+            make_bundle_filename_with_offset("ivan.petrov@corp.dominigames.com", ts_ms, 3 * 3600),
+            "domini_vpn_ivan.petrov_20261204_1345.zip"
+        );
+        assert_eq!(
+            make_bundle_filename_with_offset("   ", ts_ms, 3 * 3600),
+            "domini_vpn_user_20261204_1345.zip"
+        );
+        assert!(is_bundle_zip_name(
+            "domini_vpn_rykov_sergey_20261204_1345.zip"
+        ));
+        assert!(is_bundle_zip_name(r"C:\tmp\DOMINI_VPN_TEST.ZIP"));
+        assert!(is_bundle_zip_name("vpn-monitor-bundle.zip"));
+        assert!(is_bundle_zip_name("vpn-monitor-support.zip"));
+        assert!(!is_bundle_zip_name("metrics.zip"));
+        assert!(!is_bundle_zip_name("screenshot.png"));
     }
 }

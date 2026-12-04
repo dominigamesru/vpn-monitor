@@ -306,9 +306,59 @@ fn handle(
         });
         return Ok(());
     }
+    if method == Method::Get && path == "/api/admin/tickets" {
+        if !lock(shared).admin.is_admin {
+            return req
+                .respond(json_resp(
+                    &json!({"ok": false, "no_permission": true, "error": "требуются права администратора"}),
+                    403,
+                ))
+                .map_err(|e| e.to_string());
+        }
+        let include_closed = query
+            .split('&')
+            .find_map(|kv| kv.strip_prefix("include_closed="))
+            .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+        let limit = query
+            .split('&')
+            .find_map(|kv| kv.strip_prefix("limit="))
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or(30)
+            .clamp(1, 100);
+        let shared = shared.clone();
+        std::thread::spawn(move || {
+            let out = admin_jira_tickets(&shared, include_closed, limit);
+            let _ = req.respond(json_resp(&out, 200));
+        });
+        return Ok(());
+    }
     let mut body = String::new();
     if method == Method::Post {
         let _ = req.as_reader().take(64 * 1024).read_to_string(&mut body);
+    }
+    if method == Method::Post && path == "/api/admin/tickets/inspect" {
+        if !lock(shared).admin.is_admin {
+            return req
+                .respond(json_resp(
+                    &json!({"ok": false, "no_permission": true, "error": "требуются права администратора"}),
+                    403,
+                ))
+                .map_err(|e| e.to_string());
+        }
+        let shared = shared.clone();
+        std::thread::spawn(move || {
+            let v: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+            let key = v["key"]
+                .as_str()
+                .or_else(|| v["ticket_key"].as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let open = v["open_browser"].as_bool().unwrap_or(false);
+            let out = admin_inspect_jira_ticket(&shared, port, &key, open, true);
+            let _ = req.respond(json_resp(&out, 200));
+        });
+        return Ok(());
     }
     if method == Method::Post && path == "/api/tickets" {
         // обновить статусы заявок сейчас (сеть, до 20 с на заявку) — из своего потока
@@ -447,11 +497,12 @@ fn handle(
                 let zip =
                     support_bundle_zip(shared, None, None, &["diagnostics", "log", "metrics"]);
                 let id = format!("self{:x}", vpn_monitor::metrics::now_ms());
+                let fname = current_bundle_filename();
                 match vpn_monitor::bundle::parse_zip(
                     &zip,
                     id,
                     "self",
-                    vpn_monitor::bundle::BUNDLE_FILENAME,
+                    &fname,
                     None,
                     None,
                     Some("Снимок этого компьютера".into()),
@@ -827,7 +878,7 @@ fn handle(
         (Method::Get, "/api/support") => json_resp(&support_draft(shared), 200),
         (Method::Get, "/api/support/bundle.zip") => {
             let data = support_bundle_zip(shared, None, None, &["diagnostics", "log", "metrics"]);
-            zip_download_resp(data)
+            zip_download_resp(data, &current_bundle_filename())
         }
         (Method::Post, "/api/support/bundle.zip") => {
             let v: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
@@ -839,7 +890,7 @@ fn handle(
                 .filter(|v: &Vec<&str>| !v.is_empty())
                 .unwrap_or_else(|| vec!["diagnostics", "log", "metrics"]);
             let data = support_bundle_zip(shared, title, desc, &inc);
-            zip_download_resp(data)
+            zip_download_resp(data, &current_bundle_filename())
         }
         (Method::Post, "/api/taskbar-anim/test") => {
             let v: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
@@ -2696,19 +2747,183 @@ impl vpn_monitor::mcp::Data for McpData {
             open_browser,
         )
     }
+    fn admin_tickets(&self, include_closed: bool, limit: usize) -> Value {
+        if !lock(&self.shared).admin.is_admin {
+            return json!({
+                "ok": false,
+                "no_permission": true,
+                "error": "Нет прав администратора для просмотра тикетов — сначала подтвердите членство в группе AD через vpn_admin_check."
+            });
+        }
+        admin_jira_tickets(&self.shared, include_closed, limit)
+    }
+    fn admin_inspect_ticket(&self, ticket_key: &str, open_browser: bool) -> Value {
+        if !lock(&self.shared).admin.is_admin {
+            return json!({
+                "ok": false,
+                "no_permission": true,
+                "error": "Нет прав администратора для разбора тикета — сначала подтвердите членство в группе AD через vpn_admin_check."
+            });
+        }
+        admin_inspect_jira_ticket(&self.shared, self.port, ticket_key, open_browser, false)
+    }
 }
 
-fn zip_download_resp(data: Vec<u8>) -> Response<std::io::Cursor<Vec<u8>>> {
+fn current_bundle_filename() -> String {
+    let login = vpn_monitor::creds::load_ad_login()
+        .or_else(|| std::env::var("USERNAME").ok())
+        .unwrap_or_default();
+    vpn_monitor::bundle::make_bundle_filename(&login, vpn_monitor::metrics::now_ms())
+}
+
+fn jira_base_and_creds(
+    shared: &SharedRef,
+) -> Result<(String, String, Option<vpn_monitor::creds::AdCreds>), Value> {
+    let (support_url, jql) = {
+        let sh = lock(shared);
+        (
+            sh.settings.support_url.clone(),
+            sh.settings.admin_jira_jql.clone(),
+        )
+    };
+    let base = if let Some(p) = vpn_monitor::jsm::parse_portal(&support_url) {
+        p.base
+    } else if let Some(rest) = support_url.strip_prefix("https://") {
+        let host = rest.split('/').next().unwrap_or("");
+        if host.is_empty() {
+            return Err(json!({
+                "ok": false,
+                "no_permission": false,
+                "error": "В настройках не задан адрес корпоративной Jira."
+            }));
+        }
+        format!("https://{host}")
+    } else {
+        return Err(json!({
+            "ok": false,
+            "no_permission": false,
+            "error": "В настройках не задан HTTPS-адрес корпоративной Jira."
+        }));
+    };
+    let ad = vpn_monitor::creds::load_ad();
+    if ad.is_none() && vpn_monitor::creds::load_jira_pat().is_none() {
+        return Err(json!({
+            "ok": false,
+            "no_permission": true,
+            "error": "Нет сохранённого входа AD (или Jira PAT) — войдите в «Настройках», чтобы читать тикеты Jira."
+        }));
+    }
+    Ok((base, jql, ad))
+}
+
+fn admin_jira_tickets(shared: &SharedRef, include_closed: bool, limit: usize) -> Value {
+    let (base, base_jql, ad) = match jira_base_and_creds(shared) {
+        Ok(x) => x,
+        Err(v) => return v,
+    };
+    let (login, password) = ad
+        .as_ref()
+        .map(|a| (a.login.as_str(), a.password.as_str()))
+        .unwrap_or(("", ""));
+    match vpn_monitor::jsm::search_vpn_tickets(
+        &base,
+        login,
+        password,
+        &base_jql,
+        include_closed,
+        limit,
+    ) {
+        Ok(list) => json!({
+            "ok": true,
+            "total": list.total,
+            "include_closed": list.include_closed,
+            "jql": list.jql,
+            "tickets": list.tickets,
+        }),
+        Err(e) => {
+            warn!("admin", "чтение тикетов Jira: {}", e.message);
+            json!({
+                "ok": false,
+                "no_permission": e.no_permission,
+                "status": e.status,
+                "error": e.message,
+            })
+        }
+    }
+}
+
+fn admin_inspect_jira_ticket(
+    shared: &SharedRef,
+    port: u16,
+    raw_key: &str,
+    open_browser: bool,
+    include_parsed: bool,
+) -> Value {
+    let (base, _jql, ad) = match jira_base_and_creds(shared) {
+        Ok(x) => x,
+        Err(v) => return v,
+    };
+    let (login, password) = ad
+        .as_ref()
+        .map(|a| (a.login.as_str(), a.password.as_str()))
+        .unwrap_or(("", ""));
+    let id = format!("jira{:x}", vpn_monitor::metrics::now_ms());
+    match vpn_monitor::jsm::fetch_ticket_bundle(&base, login, password, raw_key, id.clone()) {
+        Ok(parsed) => {
+            let summary_val = vpn_monitor::bundle::summary_item(&parsed);
+            let ticket_key = parsed.ticket_key.clone();
+            let ticket_url = parsed.ticket_url.clone();
+            let sentry_url = parsed.sentry_url.clone();
+            let red_flags = parsed.red_flags.clone();
+            let summary_excerpt: String = parsed.summary_text.chars().take(4000).collect();
+            let parsed_val =
+                include_parsed.then(|| serde_json::to_value(&parsed).unwrap_or(Value::Null));
+            let url = format!("http://domini-vpn.localhost:{port}/#admin?bundle={id}");
+            crate::app::store_admin_bundle(shared, parsed);
+            if open_browser {
+                win::open_url(&url);
+            }
+            info!(
+                "admin",
+                "загружен тикет Jira {} в диагностику пакетов ({id})",
+                ticket_key.as_deref().unwrap_or(raw_key)
+            );
+            let mut out = json!({
+                "ok": true,
+                "id": id,
+                "ticket_key": ticket_key,
+                "ticket_url": ticket_url,
+                "sentry_url": sentry_url,
+                "url": url,
+                "opened": open_browser,
+                "bundle": summary_val,
+                "red_flags": red_flags,
+                "summary_text": summary_excerpt,
+            });
+            if let Some(p) = parsed_val {
+                out["parsed"] = p;
+            }
+            out
+        }
+        Err(e) => {
+            warn!("admin", "загрузка тикета Jira {raw_key}: {}", e.message);
+            json!({
+                "ok": false,
+                "no_permission": e.no_permission,
+                "status": e.status,
+                "error": e.message,
+            })
+        }
+    }
+}
+
+fn zip_download_resp(data: Vec<u8>, filename: &str) -> Response<std::io::Cursor<Vec<u8>>> {
     let mut r = Response::from_data(data)
         .with_header(ctype("application/zip"))
         .with_header(no_store());
     if let Ok(cd) = Header::from_bytes(
         &b"Content-Disposition"[..],
-        format!(
-            "attachment; filename=\"{}\"",
-            vpn_monitor::bundle::BUNDLE_FILENAME
-        )
-        .as_bytes(),
+        format!("attachment; filename=\"{filename}\"").as_bytes(),
     ) {
         r = r.with_header(cd);
     }
@@ -2964,6 +3179,7 @@ fn support_draft(shared: &SharedRef) -> Value {
         "summary": format!("VPN Monitor: {state}"),
         "description": description,
         "priority": "Low",
+        "bundle_filename": current_bundle_filename(),
         "files": files.iter().map(|(n, c)| json!({"name": n, "bytes": c.len(), "preview": preview(n, c)})).collect::<Vec<_>>(),
     })
 }
@@ -2996,13 +3212,15 @@ fn support_create(shared: &SharedRef, v: &Value) -> Result<vpn_monitor::jsm::Cre
         .as_array()
         .map(|a| a.iter().filter_map(|x| x.as_str()).collect())
         .unwrap_or_default();
-    // 0.14.0 (ADR 0022): в тикет Jira всегда уходит один единый пакет `vpn-monitor-bundle.zip`
+    // 0.14.0 (ADR 0022), 0.17.0: в тикет Jira всегда уходит один единый пакет `domini_vpn_<login>_<YYYYMMDD>_<HHMM>.zip`
     // с выбранными секциями в подпапках и корневыми `summary.txt` (тема + описание из формы) + `manifest.json`.
+    let bundle_name =
+        vpn_monitor::bundle::make_bundle_filename(&ad.login, vpn_monitor::metrics::now_ms());
     let files: Vec<(String, Vec<u8>)> = if want.is_empty() {
         vec![]
     } else {
         vec![(
-            vpn_monitor::bundle::BUNDLE_FILENAME.to_string(),
+            bundle_name,
             support_bundle_zip(shared, Some(&title), Some(&description), &want),
         )]
     };

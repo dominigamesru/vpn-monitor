@@ -49,6 +49,9 @@ pub struct Settings {
     /// 0.14.0 (ADR 0022): DN группы AD, дающей доступ к `#admin` и разбору тикетов.
     #[serde(default = "d_admin_group_dn")]
     pub admin_group_dn: String,
+    /// 0.17.0: базовый JQL-фильтр для вкладки «Тикеты» в `#admin` и MCP-инструмента `vpn_admin_tickets`.
+    #[serde(default = "d_admin_jira_jql")]
+    pub admin_jira_jql: String,
     /// 0.14.0: контрольный файл внутри VPN (например, вложение 1–2 МБ в Confluence) для различения
     /// «тупит сервер SVN» vs «VPN режет скорость». Если не задан — используется статика Confluence/Jira.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -135,6 +138,9 @@ fn d_admin_ldap_url() -> String {
 }
 fn d_admin_group_dn() -> String {
     "CN=AG_vpn-monitor-admins,OU=Groups,DC=corp,DC=dominigames,DC=com".into()
+}
+fn d_admin_jira_jql() -> String {
+    r#"project = ITS AND (labels = "vpn-monitor" OR text ~ "Domini VPN Monitor" OR text ~ "vpn-monitor-bundle" OR text ~ "domini_vpn_" OR summary ~ "VPN Monitor")"#.into()
 }
 fn d_passport_url() -> String {
     "https://confluence.corp.dominigames.com/spaces/IT/pages/46499140/IT+%D0%A2%D1%80%D0%B5%D0%B9+%D0%BF%D1%80%D0%B8%D0%BB%D0%BE%D0%B6%D0%B5%D0%BD%D0%B8%D0%B5+Domini+VPN+Monitor".into()

@@ -1,6 +1,6 @@
 [package]
 name = "vpn-monitor"
-version = "0.16.6"
+version = "0.17.0"
 edition = "2024"
 description = "Domini VPN Monitor — приложение в трее"
 publish = false

@@ -14,6 +14,7 @@
   "vpn_speed_url": "https://confluence.corp.dominigames.com/download/attachments/46499140/vpn-speed-2mb.bin?version=1&modificationDate=1796137493564&api=v2",
   "admin_ldap_url": "ldap://172.20.8.19:389",
   "admin_group_dn": "CN=AG_vpn-monitor-admins,OU=Groups,DC=corp,DC=dominigames,DC=com",
+  "admin_jira_jql": "project = ITS AND (labels = \"vpn-monitor\" OR text ~ \"Domini VPN Monitor\" OR text ~ \"vpn-monitor-bundle\" OR text ~ \"domini_vpn_\" OR summary ~ \"VPN Monitor\")",
   "thresholds": {
     "latency_good_ms": 150,
     "latency_bad_ms": 500,
