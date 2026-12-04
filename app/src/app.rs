@@ -1502,7 +1502,10 @@ pub fn run_admin_ldap_check(shared: &SharedRef) -> AdminStatus {
 /// Сохраняет разобранный пакет диагностики в память `#admin` (до 20 последних, самый свежий сверху).
 pub fn store_admin_bundle(shared: &SharedRef, b: vpn_monitor::bundle::ParsedBundle) {
     let mut sh = lock(shared);
-    sh.admin_bundles.retain(|x| x.id != b.id);
+    sh.admin_bundles.retain(|x| {
+        x.id != b.id
+            && !(b.source == "jira" && b.ticket_key.is_some() && x.ticket_key == b.ticket_key)
+    });
     sh.admin_bundles.insert(0, b);
     sh.admin_bundles.truncate(20);
 }

@@ -332,26 +332,47 @@ input[type=password]::-ms-reveal, input[type=password]::-ms-clear { display: non
 .adm-item:hover { border-color: var(--accent); }
 .adm-item b { font-size: 14px; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .adm-item small { color: var(--muted); font-size: 12px; display: block; }
-dialog#admDlg { border: 0; border-radius: 16px; padding: 0; background: var(--surface); color: var(--ink); width: min(1060px, calc(100vw - 32px)); max-height: calc(100vh - 36px); box-shadow: 0 24px 70px rgba(0,0,0,.38); }
+.adm-subtabs { display: flex; gap: 6px; flex-wrap: wrap; margin: 14px 0 0; }
+.adm-subtabs button { border: 1px solid var(--line); background: var(--surface); color: var(--muted); font: inherit; font-size: 13.5px; font-weight: 500; padding: 8px 14px; border-radius: 10px; cursor: pointer; display: inline-flex; align-items: center; gap: 7px; }
+.adm-subtabs button[aria-selected="true"] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
+.adm-subtabs .adm-cnt { font-size: 11.5px; padding: 1px 7px; border-radius: 999px; background: var(--surface-2); color: var(--ink); font-weight: 600; }
+.adm-subtabs button[aria-selected="true"] .adm-cnt { background: rgba(255,255,255,.22); color: var(--accent-ink); }
+.adm-chk { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); cursor: pointer; user-select: none; }
+.adm-alert { border-radius: 12px; padding: 12px 14px; border: 1px solid var(--line); border-left: 4px solid var(--warn); background: var(--warn-bg); font-size: 13.5px; margin-bottom: 12px; display: grid; gap: 4px; }
+.adm-alert.bad { border-left-color: var(--bad); background: var(--bad-bg); }
+.adm-alert b { font-size: 14px; }
+.adm-alert small { color: var(--muted); font-size: 12.5px; }
+.adm-tlist { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+.adm-trow { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px 14px; align-items: center; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface-2); }
+.adm-trow:hover { border-color: var(--accent); }
+.adm-ttop { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 4px; }
+.adm-tkey { font-family: ui-monospace, Consolas, monospace; font-size: 13px; font-weight: 700; color: var(--accent); text-decoration: none; }
+.adm-tkey:hover { text-decoration: underline; }
+.adm-trow b { display: block; font-size: 14px; overflow-wrap: anywhere; }
+.adm-trow small { display: block; color: var(--muted); font-size: 12px; margin-top: 3px; }
+@media (max-width: 640px) { .adm-trow { grid-template-columns: 1fr; } }
+dialog#admDlg { border: 0; border-radius: 16px; padding: 0; background: var(--surface); color: var(--ink); width: min(1060px, calc(100vw - 32px)); height: calc(100vh - 36px); max-height: calc(100vh - 36px); overflow: hidden; box-shadow: 0 24px 70px rgba(0,0,0,.38); }
+dialog#admDlg[open] { display: flex; flex-direction: column; }
 dialog#admDlg::backdrop { background: rgba(13,19,27,.55); }
-.adm-mhd { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; padding: 16px 20px 12px; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--surface); z-index: 2; }
+.adm-mhd { flex: none; display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; padding: 16px 20px 12px; border-bottom: 1px solid var(--line); background: var(--surface); z-index: 2; }
 .adm-mhd h2 { margin: 0; font-size: 17px; }
 .adm-mmeta { color: var(--muted); font-size: 12.5px; margin-top: 3px; display: flex; flex-wrap: wrap; gap: 6px 12px; }
-.adm-mbody { padding: 14px 20px 22px; overflow: auto; max-height: calc(100vh - 135px); display: grid; gap: 14px; }
-.adm-flags { display: grid; gap: 6px; }
+.adm-mbody { flex: 1 1 auto; min-height: 0; padding: 14px 20px 22px; overflow: auto; display: flex; flex-direction: column; gap: 14px; }
+#admDlgPane { flex: 1 1 auto; min-height: 0; display: grid; gap: 12px; align-content: start; }
+.adm-flags { flex: none; display: grid; gap: 6px; }
 .adm-flag { padding: 8px 12px; border-radius: 10px; border-left: 4px solid var(--accent); background: var(--surface-2); font-size: 13px; }
 .adm-flag.bad { border-left-color: var(--bad); background: var(--bad-bg); }
 .adm-flag.warn { border-left-color: var(--warn); background: var(--warn-bg); }
 .adm-flag b { display: block; font-size: 13px; }
 .adm-flag span { color: var(--muted); font-size: 12.5px; }
-.adm-tabs { display: flex; gap: 4px; flex-wrap: wrap; border-bottom: 1px solid var(--line); padding-bottom: 8px; }
+.adm-tabs { flex: none; display: flex; gap: 4px; flex-wrap: wrap; border-bottom: 1px solid var(--line); padding-bottom: 8px; }
 .adm-tabs button { border: 1px solid var(--line); background: var(--surface-2); color: var(--muted); font: inherit; font-size: 13px; font-weight: 500; padding: 6px 12px; border-radius: 8px; cursor: pointer; }
 .adm-tabs button[aria-selected="true"] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
 .adm-kv { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px; }
 .adm-kv > div { background: var(--surface-2); border: 1px solid var(--line); border-radius: 10px; padding: 9px 11px; font-size: 12.5px; }
 .adm-kv small { display: block; color: var(--muted); font-size: 11.5px; }
 .adm-kv b { display: block; font-size: 13.5px; margin-top: 2px; overflow-wrap: anywhere; }
-.adm-pre { background: var(--surface-2); border: 1px solid var(--line); border-radius: 10px; padding: 11px 12px; font: 12px/1.5 ui-monospace, Consolas, monospace; white-space: pre-wrap; word-break: break-word; max-height: 46vh; overflow: auto; margin: 0; }
+.adm-pre { background: var(--surface-2); border: 1px solid var(--line); border-radius: 10px; padding: 11px 12px; font: 12px/1.5 ui-monospace, Consolas, monospace; white-space: pre-wrap; word-break: break-word; max-height: 54vh; overflow: auto; margin: 0; }
 .adm-log-bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .adm-log-bar input { flex: 1; min-width: 180px; padding: 6px 10px; font-size: 13px; }
 .adm-chart { background: var(--surface-2); border: 1px solid var(--line); border-radius: 10px; padding: 10px; overflow-x: auto; }
@@ -554,7 +575,7 @@ pre.log { background: var(--surface-2); border-radius: 10px; padding: 12px; over
     </div>
     <div class="card" id="support">
       <div class="row" style="justify-content:space-between">
-        <div><h2>Запрос в поддержку</h2><p class="sub" style="margin:0" id="supInfo">Запрос уходит в Jira Service Desk от вашего имени одним пакетом <code>vpn-monitor-bundle.zip</code> (сводка, диагностика, лог, история).</p></div>
+        <div><h2>Запрос в поддержку</h2><p class="sub" style="margin:0" id="supInfo">Запрос уходит в Jira Service Desk от вашего имени одним пакетом <code>domini_vpn_&lt;логин&gt;_&lt;дата&gt;.zip</code> (сводка, диагностика, лог, история).</p></div>
         <div class="row"><a class="btn ghost" id="passportLinkSettings" href="#" target="_blank" rel="noopener" hidden>Паспорт в Confluence ↗</a><button class="btn" id="supportBtn" type="button">Отправить запрос в Jira</button></div>
       </div>
       <p class="st" id="supResult" role="status" style="margin:10px 0 0"></p>
@@ -722,17 +743,37 @@ pre.log { background: var(--surface-2); border-radius: 10px; padding: 12px; over
         </div>
       </div>
 
-      <div class="card">
+      <div class="adm-subtabs" id="admSubTabs" role="tablist" aria-label="Разделы администрирования">
+        <button type="button" role="tab" data-admtab="tickets" aria-selected="true">Тикеты <span class="adm-cnt" id="admTicketsBadge" hidden>0</span></button>
+        <button type="button" role="tab" data-admtab="bundles" aria-selected="false">Пакеты диагностики <span class="adm-cnt" id="admBundlesBadge" hidden>0</span></button>
+      </div>
+
+      <div class="card" id="admPaneTickets">
+        <div class="row" style="justify-content:space-between;margin-bottom:12px">
+          <div>
+            <h2>Тикеты VPN Monitor</h2>
+            <p class="sub" style="margin:0" id="admTicketsSub">Открытые тикеты из корпоративной Jira — нажмите «Открыть диагностику», чтобы сразу загрузить пакет и открыть окно разбора.</p>
+          </div>
+          <div class="row" style="gap:10px">
+            <label class="adm-chk"><input type="checkbox" id="admShowClosed"> Показать закрытые</label>
+            <button class="btn ghost sm" id="admTicketsRefresh" type="button">Обновить</button>
+          </div>
+        </div>
+        <div class="adm-alert" id="admTicketsAlert" hidden></div>
+        <ul class="adm-tlist" id="admTicketList"></ul>
+      </div>
+
+      <div class="card" id="admPaneBundles" hidden>
         <div class="row" style="justify-content:space-between;margin-bottom:12px">
           <div>
             <h2>Диагностика пакетов</h2>
-            <p class="sub" style="margin:0">Загрузите <code>vpn-monitor-bundle.zip</code> из заявки Jira или лички — либо пакет откроется автоматически при разборе тикета через MCP.</p>
+            <p class="sub" style="margin:0">Загрузите <code>domini_vpn_&lt;логин&gt;_&lt;дата&gt;.zip</code> (или старый <code>vpn-monitor-bundle.zip</code>) из заявки Jira или лички — либо пакет откроется автоматически при разборе тикета.</p>
           </div>
           <button class="btn ghost sm" id="admSelfBtn" type="button">Открыть мой снимок</button>
         </div>
         <div class="adm-drop" id="admDrop" tabindex="0" role="button" aria-label="Загрузить ZIP-пакет диагностики">
           <b>Перетащите ZIP-пакет сюда или нажмите для выбора</b>
-          <small>Поддерживаются <code>vpn-monitor-bundle.zip</code> (v0.14+) и <code>vpn-monitor-support.zip</code> (v0.13), STORE и Deflate, до 20 МБ</small>
+          <small>Поддерживаются <code>domini_vpn_*.zip</code> (v0.17+), <code>vpn-monitor-bundle.zip</code> (v0.14+) и <code>vpn-monitor-support.zip</code> (v0.13), STORE и Deflate, до 20 МБ</small>
           <input type="file" id="admFileInput" accept=".zip,application/zip" hidden>
         </div>
         <p class="st" id="admUploadErr" style="color:var(--bad);margin:8px 0 0" hidden></p>
@@ -1742,6 +1783,11 @@ async function loadTickets() { try { const r = await api("/api/tickets"); render
 async function refreshTickets() { const b = $("#ticketsRefresh"); b.disabled = true; b.classList.add("busy");
   try { const r = await api("/api/tickets", { method: "POST", body: "{}" }); renderTickets(r.tickets, r.error); } catch { $("#ticketsErr").textContent = "Приложение не ответило."; $("#ticketsErr").hidden = false; }
   b.disabled = false; b.classList.remove("busy"); }
+function bundleDownloadName(resp) {
+  const cd = resp?.headers?.get?.("Content-Disposition") || "";
+  const m = cd.match(/filename="([^"]+)"/i);
+  return (m && m[1]) || supDraft?.bundle_filename || "domini_vpn_bundle.zip";
+}
 $("#supportBtn").addEventListener("click", () => openSupport());
 // pre — из «Истории» (v0.8.1): {summary, intro} — тема про конкретный отрезок «было плохо», а в начале описания — когда и что
 async function openSupport(pre) {
@@ -1760,7 +1806,7 @@ async function openSupport(pre) {
         if (!resp.ok) throw new Error(String(resp.status));
         const blob = await resp.blob();
         const url = URL.createObjectURL(blob);
-        const a = document.createElement("a"); a.href = url; a.download = "vpn-monitor-bundle.zip"; a.click();
+        const a = document.createElement("a"); a.href = url; a.download = bundleDownloadName(resp); a.click();
         setTimeout(() => URL.revokeObjectURL(url), 5000);
       } catch {}
       zipLink.disabled = false;
@@ -1820,7 +1866,7 @@ $("#supForm").addEventListener("submit", async (e) => { e.preventDefault(); cons
         const resp = await fetch("/api/support/bundle.zip", { method: "POST", headers, body: JSON.stringify({ summary: $("#supSummary").value, description: $("#supDesc").value, attach }) });
         const blob = await resp.blob();
         const url = URL.createObjectURL(blob);
-        const a = document.createElement("a"); a.href = url; a.download = "vpn-monitor-bundle.zip"; a.click();
+        const a = document.createElement("a"); a.href = url; a.download = bundleDownloadName(resp); a.click();
         setTimeout(() => URL.revokeObjectURL(url), 5000);
         zipBtn.textContent = "2. Пакет скачан ✓";
       } catch { zipBtn.textContent = "2. Не удалось скачать"; }
@@ -1829,7 +1875,7 @@ $("#supForm").addEventListener("submit", async (e) => { e.preventDefault(); cons
     });
     const link = supDraft?.portal_url && /^https:\/\//.test(supDraft.portal_url) ? el("a", { class: "btn ghost sm", href: supDraft.portal_url, target: "_blank", rel: "noopener", text: "3. Открыть портал Jira ↗" }) : null;
     fb.replaceChildren(
-      el("div", {}, el("b", { text: "Заявка не ушла — можно отправить вручную:" }), " скопируйте текст, скачайте единый пакет ", el("code", { text: "vpn-monitor-bundle.zip" }), " (сводка, диагностика, лог, метрики) и приложите его в портале Jira."),
+      el("div", {}, el("b", { text: "Заявка не ушла — можно отправить вручную:" }), " скопируйте текст, скачайте единый пакет ", el("code", { text: supDraft?.bundle_filename || "domini_vpn_bundle.zip" }), " (сводка, диагностика, лог, метрики) и приложите его в портале Jira."),
       el("div", { class: "sup-fb-acts" }, copyBtn, zipBtn, ...[link].filter(Boolean)),
     );
     fb.hidden = false;
@@ -2160,7 +2206,7 @@ async function loadAdmin(autoBundleId) {
   }
   gate.hidden = true; body.hidden = false;
   $("#admStatusLine").textContent = `Вход: ${st.login || "—"} · группа подтверждена через LDAP${st.checked_at_ms ? " в " + hhmm(st.checked_at_ms) : ""}.`;
-  await loadAdminBundles();
+  await Promise.all([loadAdminBundles(), loadAdminTickets()]);
   if (autoBundleId) {
     try {
       const full = await api(`/api/admin/bundles/${encodeURIComponent(autoBundleId)}`);
@@ -2168,6 +2214,127 @@ async function loadAdmin(autoBundleId) {
     } catch {}
   }
 }
+
+let ADM_SECTION = "tickets";
+function setAdminSection(sec) {
+  ADM_SECTION = sec === "bundles" ? "bundles" : "tickets";
+  $("#admSubTabs")?.querySelectorAll("button[data-admtab]").forEach((b) => {
+    b.setAttribute("aria-selected", String(b.dataset.admtab === ADM_SECTION));
+  });
+  const pt = $("#admPaneTickets"), pb = $("#admPaneBundles");
+  if (pt) pt.hidden = ADM_SECTION !== "tickets";
+  if (pb) pb.hidden = ADM_SECTION !== "bundles";
+}
+$("#admSubTabs")?.addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-admtab]"); if (!b) return;
+  setAdminSection(b.dataset.admtab);
+});
+
+function fmtJiraDate(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso.slice(0, 16).replace("T", " ");
+  return d.toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
+}
+
+function showAdminTicketsAlert(title, detail, isBad) {
+  const box = $("#admTicketsAlert"); if (!box) return;
+  box.className = `adm-alert${isBad ? " bad" : ""}`;
+  box.replaceChildren(
+    el("b", { text: title }),
+    el("div", { text: detail }),
+    el("small", { text: "Вкладка «Пакеты диагностики» и ручная загрузка ZIP работают независимо от прав в Jira." }),
+  );
+  box.hidden = false;
+}
+
+async function openJiraTicketDiagnostics(key, btn) {
+  const alertBox = $("#admTicketsAlert");
+  if (alertBox) alertBox.hidden = true;
+  const prev = btn ? btn.textContent : "";
+  if (btn) { btn.disabled = true; btn.classList.add("busy"); btn.textContent = "Загружаю…"; }
+  try {
+    const res = await api("/api/admin/tickets/inspect", { method: "POST", body: JSON.stringify({ key, open_browser: false }) });
+    if (!res?.ok) {
+      showAdminTicketsAlert(
+        res?.no_permission ? `Нет прав на просмотр ${key} в Jira` : `Не удалось загрузить ${key}`,
+        res?.error || "Jira не ответила.",
+        !res?.no_permission,
+      );
+    } else if (res.parsed) {
+      loadAdminBundles();
+      openAdminModal(res.parsed);
+    }
+  } catch (e) {
+    showAdminTicketsAlert(`Не удалось загрузить ${key}`, String(e?.message || e || "Ошибка сети"), true);
+  }
+  if (btn) { btn.disabled = false; btn.classList.remove("busy"); btn.textContent = prev; }
+}
+
+async function loadAdminTickets() {
+  const ul = $("#admTicketList"), alertBox = $("#admTicketsAlert"), badge = $("#admTicketsBadge"), sub = $("#admTicketsSub"), refBtn = $("#admTicketsRefresh");
+  if (!ul) return;
+  const includeClosed = !!$("#admShowClosed")?.checked;
+  if (sub) sub.textContent = includeClosed
+    ? "Все тикеты VPN Monitor из корпоративной Jira (открытые и закрытые) — нажмите «Открыть диагностику», чтобы сразу открыть окно разбора."
+    : "Открытые тикеты VPN Monitor из корпоративной Jira — нажмите «Открыть диагностику», чтобы сразу загрузить пакет и открыть окно разбора.";
+  if (alertBox) alertBox.hidden = true;
+  if (refBtn) { refBtn.disabled = true; refBtn.classList.add("busy"); }
+  ul.replaceChildren(el("li", { class: "st", text: "Загружаю список тикетов из Jira…" }));
+  try {
+    const r = await api(`/api/admin/tickets?include_closed=${includeClosed ? "true" : "false"}&limit=50`);
+    if (!r?.ok) {
+      if (badge) badge.hidden = true;
+      ul.replaceChildren();
+      showAdminTicketsAlert(
+        r?.no_permission ? "Нет прав на чтение списка тикетов в Jira" : "Не удалось загрузить тикеты из Jira",
+        r?.error || "Проверьте подключение к VPN и права учётной записи в Jira.",
+        !r?.no_permission,
+      );
+    } else {
+      const list = r.tickets || [];
+      if (badge) { badge.textContent = String(list.length); badge.hidden = false; }
+      if (!list.length) {
+        ul.replaceChildren(el("li", { class: "st", text: includeClosed ? "Тикетов VPN Monitor в Jira не найдено." : "Открытых тикетов VPN Monitor сейчас нет. Включите «Показать закрытые», чтобы посмотреть решённые." }));
+      } else {
+        ul.replaceChildren(...list.map((t) => {
+          const pills = [
+            el("span", { class: `pill ${t.closed ? "good" : "accent"}`, text: t.status || (t.closed ? "Закрыт" : "Открыт") }),
+          ];
+          if (t.has_bundle) pills.push(el("span", { class: "pill good", text: t.bundle_filename || "Пакет" }));
+          else pills.push(el("span", { class: "pill", text: "Без пакета" }));
+          if ((t.labels || []).includes("vpn-monitor")) pills.push(el("span", { class: "pill", text: "vpn-monitor" }));
+          const keyNode = t.url && /^https:\/\//.test(t.url)
+            ? el("a", { class: "adm-tkey", href: t.url, target: "_blank", rel: "noopener", text: `${t.key} ↗` })
+            : el("span", { class: "adm-tkey", text: t.key });
+          const openBtn = el("button", { class: `btn sm${t.has_bundle ? "" : " ghost"}`, type: "button", text: t.has_bundle ? "Открыть диагностику" : "Открыть тикет" });
+          openBtn.addEventListener("click", () => openJiraTicketDiagnostics(t.key, openBtn));
+          const metaParts = [
+            t.reporter ? `Автор: ${t.reporter}` : null,
+            t.assignee ? `Исполнитель: ${t.assignee}` : null,
+            t.updated ? `Обновлён: ${fmtJiraDate(t.updated)}` : (t.created ? `Создан: ${fmtJiraDate(t.created)}` : null),
+            t.priority ? `Приоритет: ${t.priority}` : null,
+          ].filter(Boolean);
+          return el("li", { class: "adm-trow" },
+            el("div", { style: "min-width:0" },
+              el("div", { class: "adm-ttop" }, keyNode, ...pills),
+              el("b", { text: t.summary || t.key }),
+              el("small", { text: metaParts.join(" · ") }),
+            ),
+            el("div", { class: "row", style: "justify-content:flex-end" }, openBtn),
+          );
+        }));
+      }
+    }
+  } catch (e) {
+    if (badge) badge.hidden = true;
+    ul.replaceChildren();
+    showAdminTicketsAlert("Не удалось загрузить тикеты из Jira", String(e?.message || e || "Ошибка связи с приложением"), true);
+  }
+  if (refBtn) { refBtn.disabled = false; refBtn.classList.remove("busy"); }
+}
+$("#admTicketsRefresh")?.addEventListener("click", () => loadAdminTickets());
+$("#admShowClosed")?.addEventListener("change", () => loadAdminTickets());
 
 async function triggerAdminCheck(btn) {
   if (!btn) return;
@@ -2182,10 +2349,11 @@ $("#admCheckBtn")?.addEventListener("click", (e) => triggerAdminCheck(e.currentT
 $("#admRecheckBtn")?.addEventListener("click", (e) => triggerAdminCheck(e.currentTarget));
 
 async function loadAdminBundles() {
-  const ul = $("#admBundleList"); if (!ul) return;
+  const ul = $("#admBundleList"), badge = $("#admBundlesBadge"); if (!ul) return;
   try {
     const r = await api("/api/admin/bundles");
     const list = r.bundles || [];
+    if (badge) { badge.textContent = String(list.length); badge.hidden = list.length === 0; }
     if (!list.length) {
       ul.replaceChildren(el("li", { class: "st", text: "Загруженных пакетов в этой сессии пока нет." }));
       return;

@@ -12,16 +12,20 @@ description: Разбор пользовательской заявки VPN Moni
 - Скачанные файлы попадают в `reports/tickets/<KEY>/` (`reports/` в `.gitignore`). **Не коммить их и не переноси персональные данные сотрудника** (ФИО, логин AD, BSSID, внутренние IP, имена хостов) в публичный репозиторий, `CHANGELOG.md`, ADR или тесты — для unit-тестов обезличивай данные.
 
 ## Порядок разбора
-1. **Скачать заявку и вложения:**
-   Запусти из корня репозитория одной чистой командой (при необходимости с выходом в сеть):
-   ```
-   python scripts/fetch_ticket.py <KEY_OR_URL>
-   ```
-   Скрипт создаст `reports/tickets/<KEY>/`:
-   - `summary.md` — метаданные, красные флаги авто-проверки, окружение, описание, комментарии, WARN/ERROR из лога;
-   - `issue.json` — полный JSON заявки;
-   - `diagnostics.json`, `vpn-monitor.log`, `metrics/` (распакованный `vpn-monitor-bundle.zip` или `metrics.zip`), скриншоты (если приложены).
-   - Если локальный VPN Monitor запущен и права администратора подтверждены, скрипт сам откроет тикет в `http://domini-vpn.localhost:5151/#admin`. Если не открылось — вызови через MCP `vpn_admin_check` (если нужно) и `vpn_inspect_bundle(path="reports/tickets/<KEY>", ticket_key="<KEY>", ticket_url="<URL>", open_browser=true)`, чтобы у заказчика в браузере сразу открылась модалка диагностики с графиками, логом и ссылкой на Sentry.
+1. **Получить список открытых тикетов или скачать конкретную заявку:**
+   - **Быстрый путь через MCP (v0.17+, для подтверждённого админа):**
+     - `vpn_admin_tickets(include_closed=false)` — список открытых тикетов VPN Monitor в Jira (если нет прав в Jira — вернёт явное сообщение).
+     - `vpn_admin_inspect_ticket(ticket_key="<KEY>", open_browser=true)` — сразу скачивает тикет и пакет (`domini_vpn_*.zip`, `vpn-monitor-bundle.zip` или россыпь вложений), возвращает красные флаги и открывает модалку диагностики в `http://domini-vpn.localhost:5151/#admin`.
+   - **Полный оффлайн-разбор с файлами на диске (`reports/tickets/<KEY>/`):**
+     Запусти из корня репозитория одной чистой командой (при необходимости с выходом в сеть):
+     ```
+     python scripts/fetch_ticket.py <KEY_OR_URL>
+     ```
+     Скрипт создаст `reports/tickets/<KEY>/`:
+     - `summary.md` — метаданные, красные флаги авто-проверки, окружение, описание, комментарии, WARN/ERROR из лога;
+     - `issue.json` — полный JSON заявки;
+     - `diagnostics.json`, `vpn-monitor.log`, `metrics/` (распакованный `domini_vpn_*.zip`, `vpn-monitor-bundle.zip` или `metrics.zip`), скриншоты (если приложены).
+     - Если локальный VPN Monitor запущен и права администратора подтверждены, скрипт сам откроет тикет в `http://domini-vpn.localhost:5151/#admin`. Если не открылось — вызови через MCP `vpn_admin_check` (если нужно) и `vpn_inspect_bundle(path="reports/tickets/<KEY>", ticket_key="<KEY>", ticket_url="<URL>", open_browser=true)`, чтобы у заказчика в браузере сразу открылась модалка диагностики с графиками, логом и ссылкой на Sentry.
 
 2. **Прочитать первоисточники (не ограничиваться одной сводкой):**
    - Прочитай `reports/tickets/<KEY>/summary.md`.

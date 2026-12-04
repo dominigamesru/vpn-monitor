@@ -74,6 +74,22 @@ pub trait Data {
     ) -> Result<Value, String> {
         Err("Нет прав администратора — выполните vpn_admin_check.".into())
     }
+    /// Список тикетов VPN Monitor в Jira (только для админов, v0.17).
+    fn admin_tickets(&self, _include_closed: bool, _limit: usize) -> Value {
+        json!({
+            "ok": false,
+            "no_permission": true,
+            "error": "Нет прав администратора — сначала подтвердите членство в группе AD через vpn_admin_check."
+        })
+    }
+    /// Загрузка и разбор тикета Jira по его ключу/ссылке (только для админов, v0.17).
+    fn admin_inspect_ticket(&self, _ticket_key: &str, _open_browser: bool) -> Value {
+        json!({
+            "ok": false,
+            "no_permission": true,
+            "error": "Нет прав администратора — сначала подтвердите членство в группе AD через vpn_admin_check."
+        })
+    }
 }
 
 /// Единый документ `/llms.txt` для AI-агентов (отдаётся по `GET /llms.txt` и как MCP-ресурс `vpn://llms.txt`).
@@ -118,8 +134,10 @@ pub fn llms_txt(base_url: &str, version: &str) -> String {
 - `vpn_log(lines?, tag?, level?, query?)` — чтение и фильтрация лога (`tag`: `probe`/`vpn`/`check`/`diag`/`update`/`office`; `level`: `warn`/`error`).
 - `vpn_report` — полная сводка для поддержки + полный `diagnostics.json` (100% паритет с заявкой Jira: окружение, срез, звонок с сырыми мс, `what_changed`, защита ПК, недели клиентов/сетей) + хвост лога.
 - `vpn_notify(title, text?, link?)` — уведомление Windows сотруднику (ссылки только `https://` на доверенные домены).
-- `vpn_admin_check` — явная проверка членства в AD-группе администраторов (`AG_vpn-monitor-admins`) через корпоративный LDAP; открывает доступ к `#admin` и `vpn_inspect_bundle`.
-- `vpn_inspect_bundle(path, ticket_key?, ticket_url?, title?, open_browser?)` — (только для подтверждённых админов) загружает ZIP-пакет или папку тикета Jira в `#admin` и открывает модалку разбора в браузере.
+- `vpn_admin_check` — явная проверка членства в AD-группе администраторов (`AG_vpn-monitor-admins`) через корпоративный LDAP; открывает доступ к `#admin`, `vpn_admin_tickets`, `vpn_admin_inspect_ticket` и `vpn_inspect_bundle`.
+- `vpn_admin_tickets(include_closed?, limit?)` — (только для подтверждённых админов) список открытых (или всех при `include_closed=true`) тикетов VPN Monitor в Jira с их статусами, авторами и наличием пакета диагностики. Если нет прав на чтение тикетов в Jira — возвращает понятное объяснение.
+- `vpn_admin_inspect_ticket(ticket_key, open_browser?)` — (только для подтверждённых админов) по номеру задачи в Jira (например `ITS-423`) или ссылке скачивает тикет и пакет диагностики, разбирает красные флаги, подгружает в `#admin` и открывает окно диагностики в браузере.
+- `vpn_inspect_bundle(path, ticket_key?, ticket_url?, title?, open_browser?)` — (только для подтверждённых админов) загружает локальный ZIP-пакет (`domini_vpn_*.zip` / `vpn-monitor-bundle.zip`) или папку тикета Jira в `#admin` и открывает модалку разбора в браузере.
 
 ## Готовые MCP-промпты (`prompts/list`)
 - `diagnose-corp-network` — пошаговое расследование проблемы с корпоративной сетью.
@@ -223,10 +241,24 @@ fn tools() -> Value {
            "required": ["title"], "additionalProperties": false},
          "annotations": {"readOnlyHint": false, "idempotentHint": false, "destructiveHint": false}},
         {"name": "vpn_admin_check", "title": "Проверить права администратора (AD LDAP)",
-         "description": "Явно проверяет через корпоративный LDAP, входит ли текущий пользователь AD в группу администраторов VPN Monitor. Если да — открывается доступ к разделу #admin и инструменту vpn_inspect_bundle.",
+         "description": "Явно проверяет через корпоративный LDAP, входит ли текущий пользователь AD в группу администраторов VPN Monitor. Если да — открывается доступ к разделу #admin и админским инструментам (vpn_admin_tickets, vpn_admin_inspect_ticket, vpn_inspect_bundle).",
          "inputSchema": no_args, "annotations": {"readOnlyHint": true}},
+        {"name": "vpn_admin_tickets", "title": "Список тикетов VPN Monitor в Jira (админ)",
+         "description": "Доступно только подтверждённым администраторам (сначала vpn_admin_check). Возвращает открытые (или все при include_closed=true) тикеты VPN Monitor в Jira со статусом, автором, датой и наличием пакета диагностики. Если у администратора нет прав на просмотр тикетов в Jira — возвращает явное сообщение об отсутствии прав.",
+         "inputSchema": {"type": "object", "properties": {
+             "include_closed": {"type": "boolean", "description": "включать ли закрытые/решённые тикеты (по умолчанию false — только открытые)"},
+             "limit": {"type": "integer", "minimum": 1, "maximum": 100, "description": "максимум тикетов в ответе (по умолчанию 30, до 100)"}},
+           "additionalProperties": false},
+         "annotations": {"readOnlyHint": true}},
+        {"name": "vpn_admin_inspect_ticket", "title": "Разобрать тикет Jira по номеру (админ)",
+         "description": "Доступно только подтверждённым администраторам (сначала vpn_admin_check). Принимает номер тикета Jira (например ITS-423) или ссылку на него, скачивает тикет и пакет диагностики из Jira, разбирает красные флаги и окружение, подгружает в локальный #admin и открывает окно диагностики в браузере.",
+         "inputSchema": {"type": "object", "properties": {
+             "ticket_key": {"type": "string", "description": "номер тикета в Jira (например ITS-423) или полная ссылка на тикет"},
+             "open_browser": {"type": "boolean", "description": "открыть окно диагностики в браузере на #admin?bundle=... (по умолчанию true)"}},
+           "required": ["ticket_key"], "additionalProperties": false},
+         "annotations": {"readOnlyHint": false, "idempotentHint": true, "destructiveHint": false}},
         {"name": "vpn_inspect_bundle", "title": "Открыть пакет диагностики в #admin",
-         "description": "Доступно только подтверждённым администраторам (сначала vpn_admin_check). Принимает путь к ZIP-пакету (vpn-monitor-bundle.zip / support.zip) или распакованной папке тикета Jira, подгружает данные в локальный #admin и открывает модалку диагностики в браузере.",
+         "description": "Доступно только подтверждённым администраторам (сначала vpn_admin_check). Принимает локальный путь к ZIP-пакету (domini_vpn_*.zip / vpn-monitor-bundle.zip / support.zip) или распакованной папке тикета Jira, подгружает данные в локальный #admin и открывает модалку диагностики в браузере.",
          "inputSchema": {"type": "object", "properties": {
              "path": {"type": "string", "description": "абсолютный или локальный путь к .zip файлу или папке тикета (например reports/tickets/ITS-423)"},
              "ticket_key": {"type": "string", "description": "необязательно: ключ заявки Jira (например ITS-423)"},
@@ -567,6 +599,103 @@ pub fn handle(req: &Value, data: &dyn Data) -> Option<Value> {
                     r["structuredContent"] = res;
                     ok(&id, r)
                 }
+                "vpn_admin_tickets" => {
+                    let include_closed = args
+                        .get("include_closed")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false);
+                    let limit = args
+                        .get("limit")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(30)
+                        .clamp(1, 100) as usize;
+                    let res = data.admin_tickets(include_closed, limit);
+                    let is_ok = res["ok"].as_bool().unwrap_or(false);
+                    let body = if is_ok {
+                        let list = res["tickets"].as_array();
+                        let count = list.map(|a| a.len()).unwrap_or(0);
+                        let mut lines = vec![format!(
+                            "Тикеты VPN Monitor в Jira ({}): найдено {count} (всего в Jira: {}).",
+                            if include_closed {
+                                "включая закрытые"
+                            } else {
+                                "только открытые"
+                            },
+                            res["total"].as_u64().unwrap_or(count as u64)
+                        )];
+                        for t in list.into_iter().flatten() {
+                            let k = t["key"].as_str().unwrap_or("?");
+                            let st = t["status"].as_str().unwrap_or("—");
+                            let rep = t["reporter"].as_str().unwrap_or("—");
+                            let sum = t["summary"].as_str().unwrap_or("");
+                            let pkg = if t["has_bundle"].as_bool().unwrap_or(false) {
+                                format!("пакет: {}", t["bundle_filename"].as_str().unwrap_or("да"))
+                            } else {
+                                "без пакета".into()
+                            };
+                            lines.push(format!("- {k} [{st}] {rep} — {sum} ({pkg})"));
+                        }
+                        if count > 0 {
+                            lines.push(
+                                "Чтобы разобрать любой тикет, вызови vpn_admin_inspect_ticket(ticket_key=\"...\")."
+                                    .into(),
+                            );
+                        }
+                        format!("{}\n\n```json\n{}\n```", lines.join("\n"), pretty(&res))
+                    } else {
+                        let msg = res["error"]
+                            .as_str()
+                            .unwrap_or("Не удалось получить список тикетов.");
+                        format!("{msg}\n\n```json\n{}\n```", pretty(&res))
+                    };
+                    let mut r = text(body);
+                    if !is_ok {
+                        r["isError"] = json!(true);
+                    }
+                    r["structuredContent"] = res;
+                    ok(&id, r)
+                }
+                "vpn_admin_inspect_ticket" => {
+                    let key = args["ticket_key"].as_str().unwrap_or("").trim();
+                    if key.is_empty() {
+                        return Some(err(&id, -32602, "нужен ticket_key (например ITS-423)"));
+                    }
+                    let open = args["open_browser"].as_bool().unwrap_or(true);
+                    let res = data.admin_inspect_ticket(key, open);
+                    let is_ok = res["ok"].as_bool().unwrap_or(false);
+                    let body = if is_ok {
+                        let tk = res["ticket_key"].as_str().unwrap_or(key);
+                        let title = res["bundle"]["title"].as_str().unwrap_or(tk);
+                        let url = res["url"].as_str().unwrap_or("");
+                        let mut lines = vec![format!("Разобран тикет {tk}: {title}")];
+                        if !url.is_empty() {
+                            lines.push(format!("Окно диагностики: {url}"));
+                        }
+                        if let Some(flags) = res["red_flags"].as_array()
+                            && !flags.is_empty()
+                        {
+                            lines.push("Красные флаги:".into());
+                            for fl in flags {
+                                let lvl = fl["level"].as_str().unwrap_or("info");
+                                let ft = fl["title"].as_str().unwrap_or("");
+                                let fd = fl["detail"].as_str().unwrap_or("");
+                                lines.push(format!("- [{lvl}] {ft}: {fd}"));
+                            }
+                        }
+                        format!("{}\n\n```json\n{}\n```", lines.join("\n"), pretty(&res))
+                    } else {
+                        let msg = res["error"]
+                            .as_str()
+                            .unwrap_or("Не удалось загрузить тикет из Jira.");
+                        format!("{msg}\n\n```json\n{}\n```", pretty(&res))
+                    };
+                    let mut r = text(body);
+                    if !is_ok {
+                        r["isError"] = json!(true);
+                    }
+                    r["structuredContent"] = res;
+                    ok(&id, r)
+                }
                 "vpn_inspect_bundle" => {
                     let path = args["path"].as_str().unwrap_or("").trim();
                     if path.is_empty() {
@@ -740,6 +869,8 @@ mod tests {
                 "vpn_report",
                 "vpn_notify",
                 "vpn_admin_check",
+                "vpn_admin_tickets",
+                "vpn_admin_inspect_ticket",
                 "vpn_inspect_bundle"
             ]
         );
@@ -835,6 +966,23 @@ mod tests {
             json!({"jsonrpc": "2.0", "id": 8, "method": "tools/call", "params": {"name": "vpn_notify", "arguments": {}}}),
         );
         assert_eq!(r["error"]["code"], -32602);
+        // Админские тикеты без прав администратора возвращают явное isError + no_permission
+        let r = call(
+            json!({"jsonrpc": "2.0", "id": 9, "method": "tools/call", "params": {"name": "vpn_admin_tickets", "arguments": {}}}),
+        );
+        assert_eq!(r["result"]["isError"], true);
+        assert_eq!(r["result"]["structuredContent"]["no_permission"], true);
+        assert!(
+            r["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("Нет прав администратора")
+        );
+        let r = call(
+            json!({"jsonrpc": "2.0", "id": 10, "method": "tools/call", "params": {"name": "vpn_admin_inspect_ticket", "arguments": {"ticket_key": "ITS-423"}}}),
+        );
+        assert_eq!(r["result"]["isError"], true);
+        assert_eq!(r["result"]["structuredContent"]["no_permission"], true);
     }
 
     #[test]
