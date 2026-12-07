@@ -250,7 +250,7 @@ def main() -> None:
     reporter = (f.get("reporter") or {}).get("displayName", "?")
     ok(f"{key} [{status_name}] {reporter} — {f.get('summary') or ''}")
 
-    comment_text = args.comment.strip()
+    comment_text = args.comment.replace("\\n", "\n").strip()
     if args.comment_file:
         p = Path(args.comment_file)
         if not p.exists():
