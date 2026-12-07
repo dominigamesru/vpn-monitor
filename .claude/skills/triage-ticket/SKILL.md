@@ -5,7 +5,16 @@ description: Разбор пользовательской заявки VPN Moni
 
 # Разбор пользовательского запроса из Jira
 
-Скилл для системного разбора обращений сотрудников, отправленных из Domini VPN Monitor в Jira Service Desk (с вложениями `diagnostics.json`, `vpn-monitor.log`, `metrics.zip` и/или скриншотами).
+Скилл для системного разбора обращений сотрудников, отправленных из Domini VPN Monitor в Jira Service Desk (с вложениями `diagnostics.json`, `vpn-monitor.log`, `metrics.zip`, `deep/*`, `clients/*.log` и/или скриншотами).
+
+## Разделение скриптов (транспорт vs контент)
+- **Работа с тикетом в Jira (транспорт — в перспективе заменяется общим `domini servicedesk`):**
+  - `scripts/fetch_ticket.py <KEY>` — скачивает карточку `issue.json` и вложения из Jira в `reports/tickets/<KEY>/` и вызывает анализатор (`--download-only` — только скачать).
+  - `scripts/reply_ticket.py` — список открытых тикетов (`--list`), просмотр переходов, публичный/внутренний ответ и закрытие (`--close`).
+- **Разбор контента тикета/пакета (не ходит в Jira):**
+  - `scripts/analyze_ticket_bundle.py <папка_или_zip>` — распаковывает v1/v2 ZIP (`diagnostics.json`, `vpn-monitor.log`, `metrics/`, `deep/`, `clients/`), вычисляет красные флаги (`detect_flags` + `detect_deep_diag_flags`), строит `summary.md` и подгружает в `#admin`.
+- **Сборка данных для создания тикета (не ходит в Jira):**
+  - `scripts/prepare_ticket_data.py --summary "..." [--json]` — собирает свежий ZIP-пакет и черновик полей из локального VPN Monitor (`/api/support` + `/api/support/bundle.zip`) в `reports/outgoing/` (`ticket_payload.json`) для передачи в Service Desk.
 
 ## Приватность и секреты (обязательно)
 - Скрипт `scripts/fetch_ticket.py` сам берёт доступ к Jira (из `.env` или Диспетчера учётных данных Windows `DominiVPNMonitor/jira-pat` / `DominiVPNMonitor/ad`). **Никогда не читай `.env` напрямую и не выводи токены/пароли.**
