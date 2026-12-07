@@ -178,8 +178,13 @@ def safe_name(name: str) -> str:
     return clean or "attachment.bin"
 
 
-def detect_flags(issue: dict, diag: dict | None, log_text: str) -> list[str]:
-    """Автоматический чек-лист типовых проблем VPN Monitor и сети сотрудника."""
+def detect_flags(
+    issue: dict,
+    diag: dict | None,
+    log_text: str,
+    deep_diag: dict | None = None,
+) -> list[str]:
+    """Автоматический чек-лист типовых проблем VPN Monitor, сети сотрудника и глубокой диагностики v0.18+."""
     flags: list[str] = []
     fields = issue.get("fields") or {}
     desc = fields.get("description") or ""
@@ -263,6 +268,27 @@ def detect_flags(issue: dict, diag: dict | None, log_text: str) -> list[str]:
         if len(running_vpns) >= 2:
             flags.append(f"Одновременно запущены {len(running_vpns)} VPN-клиента: {', '.join(running_vpns)} (возможен конфликт маршрутов/Wintun)")
 
+        # Запущенные VPN-службы из security.running_services (v0.18+)
+        running_svcs = sec.get("running_services") or []
+        if isinstance(running_svcs, list) and running_svcs:
+            vpn_svc_kw = ("happ", "openvpn", "ovpn", "wireguard", "wintun", "amnezia", "outline", "xray", "sing-box")
+            vpn_svcs = [
+                str(s.get("name") or s.get("display_name") or "")
+                for s in running_svcs
+                if isinstance(s, dict)
+                and any(
+                    kw in f"{s.get('name', '')} {s.get('display_name', '')}".lower()
+                    for kw in vpn_svc_kw
+                )
+            ]
+            if len(vpn_svcs) >= 2:
+                flags.append(
+                    f"В системе одновременно запущены {len(vpn_svcs)} VPN-службы ({', '.join(vpn_svcs[:5])}) — проверьте конфликт маршрутов/DNS"
+                )
+
+    if deep_diag:
+        flags.extend(detect_deep_diag_flags(deep_diag))
+
     if "io: unexpected end of file" in blob.lower() or "io: unexpected end of file" in log_text.lower():
         flags.append("Зафиксирована ошибка «io: unexpected end of file» (обрыв соединения при отправке в Jira)")
 
@@ -283,6 +309,74 @@ def detect_flags(issue: dict, diag: dict | None, log_text: str) -> list[str]:
                 noise_cnt = len(warns) - len(meaningful)
                 suffix = f" (ещё {noise_cnt} — офлайн/ограничения внешних ИИ)" if noise_cnt else ""
                 flags.append(f"В vpn-monitor.log найдено {len(meaningful)} значимых WARN/ERROR{suffix}")
+
+    return flags
+
+
+def detect_deep_diag_flags(deep_diag: dict) -> list[str]:
+    """Красные флаги из глубокой диагностики v0.18+ (паритет с app/src/bundle.rs::analyze_deep_diag_flags)."""
+    flags: list[str] = []
+
+    net_stack = deep_diag.get("network_stack") or {}
+    if isinstance(net_stack, dict):
+        for conflict in net_stack.get("conflicts") or []:
+            if isinstance(conflict, str) and conflict.strip():
+                prefix = "Конфликт NRPT/DNS" if "NRPT" in conflict else "Конфликт сетевого стека / VPN"
+                flags.append(f"{prefix}: {conflict.strip()}")
+
+    clients_meta = deep_diag.get("clients_meta") or {}
+    if isinstance(clients_meta, dict):
+        dumps = clients_meta.get("happ_dumps") or []
+        if isinstance(dumps, list) and dumps:
+            sample = ", ".join(str(x) for x in dumps[:3])
+            flags.append(f"Найдены краш-дампы Happ ({len(dumps)}): {sample}")
+
+    win_events = deep_diag.get("windows_events") or {}
+    if isinstance(win_events, dict):
+        evts = win_events.get("events") or []
+        if isinstance(evts, list):
+            crashes: list[str] = []
+            sleep_cnt = 0
+            for e in evts:
+                if not isinstance(e, dict):
+                    continue
+                eid = e.get("event_id")
+                if eid is None:
+                    eid = e.get("id")
+                msg = str(e.get("message") or "")
+                low_msg = msg.lower()
+                if eid in (1000, 7031, 7034) and any(
+                    kw in low_msg for kw in ("happ", "xray", "sing-box", "openvpn", "wintun")
+                ):
+                    if len(crashes) < 2:
+                        crashes.append(msg.strip()[:180])
+                if eid in (42, 107, 506, 507) or (
+                    eid == 1 and "power-troubleshooter" in str(e.get("provider") or e.get("source") or "").lower()
+                ):
+                    sleep_cnt += 1
+            if crashes:
+                flags.append(f"Зафиксирован краш VPN-процесса или службы в Event Log: {' | '.join(crashes)}")
+            if sleep_cnt > 0:
+                flags.append(f"В Event Log за 48 ч зафиксированы события сна / Modern Standby ({sleep_cnt}×) — проверьте корреляцию с обрывами")
+
+    client_logs = deep_diag.get("client_logs") or []
+    if isinstance(client_logs, list):
+        saw_wfp = False
+        saw_ka = False
+        for cl in client_logs:
+            if not isinstance(cl, dict):
+                continue
+            txt = str(cl.get("text") or "")
+            if not saw_wfp and "block IPv4 DNS requests from other apps" in txt:
+                saw_wfp = True
+                flags.append(
+                    "OpenVPN Connect включал WFP-блокировку DNS сторонних приложений (`block IPv4 DNS requests from other apps`) — это ломает DNS у соседнего Happ"
+                )
+            if not saw_ka and ("KEEPALIVE_TIMEOUT" in txt or "--ping-restart" in txt):
+                saw_ka = True
+                flags.append(
+                    "Туннель OpenVPN терял keepalive (`KEEPALIVE_TIMEOUT` / `--ping-restart` — обрыв канала, сна или DPI/NAT)"
+                )
 
     return flags
 
@@ -355,7 +449,17 @@ def sentry_user_url(diag: dict | None) -> str | None:
     return _sentry_discover_url(host, proj, ad_login)
 
 
-def build_summary_md(key: str, url: str, issue: dict, diag: dict | None, log_text: str, metrics_lines: list[str], saved_files: list[str], flags: list[str]) -> str:
+def build_summary_md(
+    key: str,
+    url: str,
+    issue: dict,
+    diag: dict | None,
+    log_text: str,
+    metrics_lines: list[str],
+    saved_files: list[str],
+    flags: list[str],
+    deep_diag: dict | None = None,
+) -> str:
     f = issue.get("fields") or {}
     reporter = (f.get("reporter") or {}).get("displayName") or (f.get("reporter") or {}).get("name") or "—"
     assignee = (f.get("assignee") or {}).get("displayName") or "не назначен"
@@ -407,6 +511,52 @@ def build_summary_md(key: str, url: str, issue: dict, diag: dict | None, log_tex
                 vpn_tag = " [VPN]" if a.get("vpn_like") else ""
                 desc_str = f": {a.get('description')}" if a.get("description") else ""
                 parts.append(f"  - `{a.get('name')}` ({a.get('kind', '')}{vpn_tag}){desc_str} · `{ips}`")
+        sec = diag.get("security") or {}
+        running_svcs = sec.get("running_services") or []
+        if isinstance(running_svcs, list) and running_svcs:
+            svc_kw = ("happ", "openvpn", "ovpn", "wireguard", "wintun", "amnezia", "outline", "xray", "sing-box", "defender", "windefend", "kaspersky", "avp", "eset", "ekrn", "drweb")
+            notable = [
+                f"`{s.get('name')}` ({s.get('display_name') or '—'})"
+                for s in running_svcs
+                if isinstance(s, dict)
+                and any(kw in f"{s.get('name', '')} {s.get('display_name', '')}".lower() for kw in svc_kw)
+            ]
+            suffix = f" · VPN/AV: {', '.join(notable[:10])}" if notable else ""
+            parts.append(f"- **Запущенные службы (Защита ПК):** {len(running_svcs)}{suffix}")
+        parts.append("")
+
+    if deep_diag and any(deep_diag.get(k) for k in ("network_stack", "windows_events", "incidents_ring", "deep_trace", "clients_meta", "client_logs", "uac_snapshot")):
+        parts.append("## Глубокая диагностика (v0.18+)")
+        ns = deep_diag.get("network_stack")
+        if isinstance(ns, dict) and ns:
+            routes_n = len(ns.get("routes") or [])
+            nrpt_n = len(ns.get("nrpt_rules") or [])
+            procs_n = len(ns.get("vpn_processes") or [])
+            confl_n = len(ns.get("conflicts") or [])
+            parts.append(f"- **Сетевой стек (`network_stack.json`):** маршрутов {routes_n}, правил NRPT {nrpt_n}, VPN-процессов {procs_n}, конфликтов {confl_n}")
+        we = deep_diag.get("windows_events")
+        if isinstance(we, dict) and we:
+            evts_n = len(we.get("events") or [])
+            parts.append(f"- **События Windows (`windows_events.json`):** {evts_n} событий за 48 ч")
+        inc = deep_diag.get("incidents_ring")
+        if isinstance(inc, dict) and inc:
+            items = inc.get("incidents") or inc.get("items") or []
+            parts.append(f"- **Снимки момента обрыва (`incidents_ring.json`):** {len(items) if isinstance(items, list) else 0}")
+        elif isinstance(inc, list) and inc:
+            parts.append(f"- **Снимки момента обрыва (`incidents_ring.json`):** {len(inc)}")
+        dt = deep_diag.get("deep_trace")
+        if isinstance(dt, list) and dt:
+            parts.append(f"- **Чёрный ящик (`deep-trace.jsonl`):** {len(dt)} записей дельт")
+        cm = deep_diag.get("clients_meta")
+        if isinstance(cm, dict) and cm:
+            dumps_n = len(cm.get("happ_dumps") or [])
+            parts.append(f"- **Метаданные клиентов (`clients_meta.json`):** дампов Happ {dumps_n}")
+        clogs = deep_diag.get("client_logs")
+        if isinstance(clogs, list) and clogs:
+            names = ", ".join(f"`{c.get('filename')}` ({c.get('bytes', 0)} Б)" for c in clogs)
+            parts.append(f"- **Логи VPN-клиентов (`clients/`):** {names}")
+        if deep_diag.get("uac_snapshot"):
+            parts.append("- **Сисадминский UAC-снимок (`uac_snapshot.json`):** приложен")
         parts.append("")
 
     if metrics_lines:
@@ -471,6 +621,17 @@ def main():
     diag_data: dict | None = None
     log_text = ""
     metrics_dir = out_dir / "metrics"
+    deep_dir = out_dir / "deep"
+    clients_dir = out_dir / "clients"
+    deep_diag: dict = {
+        "network_stack": None,
+        "windows_events": None,
+        "incidents_ring": None,
+        "clients_meta": None,
+        "uac_snapshot": None,
+        "deep_trace": [],
+        "client_logs": [],
+    }
 
     if not args.no_attachments:
         atts = f.get("attachment") or []
@@ -505,6 +666,8 @@ def main():
                             if member.is_dir():
                                 continue
                             mraw = zf.read(member)
+                            mpath_low = member.filename.replace("\\", "/").lower()
+                            is_client_log = "/clients/" in mpath_low or mpath_low.startswith("clients/")
                             mname = safe_name(Path(member.filename).name)
                             mlow = mname.lower()
                             if mlow == "diagnostics.json":
@@ -513,7 +676,40 @@ def main():
                                     diag_data = json.loads(mraw.decode("utf-8"))
                                 except (UnicodeDecodeError, json.JSONDecodeError):
                                     pass
-                            elif mlow.endswith(".log"):
+                            elif mlow in (
+                                "network_stack.json",
+                                "windows_events.json",
+                                "incidents_ring.json",
+                                "clients_meta.json",
+                                "uac_snapshot.json",
+                            ):
+                                deep_dir.mkdir(exist_ok=True)
+                                (deep_dir / mname).write_bytes(mraw)
+                                key_name = mlow[:-5]
+                                try:
+                                    deep_diag[key_name] = json.loads(mraw.decode("utf-8"))
+                                except (UnicodeDecodeError, json.JSONDecodeError):
+                                    pass
+                            elif mlow == "deep-trace.jsonl":
+                                deep_dir.mkdir(exist_ok=True)
+                                (deep_dir / mname).write_bytes(mraw)
+                                lines = mraw.decode("utf-8", errors="replace").splitlines()
+                                parsed_trace = []
+                                for ln in lines[-200:]:
+                                    try:
+                                        parsed_trace.append(json.loads(ln))
+                                    except json.JSONDecodeError:
+                                        pass
+                                deep_diag["deep_trace"] = parsed_trace
+                            elif is_client_log and mlow.endswith(".log"):
+                                clients_dir.mkdir(exist_ok=True)
+                                (clients_dir / mname).write_bytes(mraw)
+                                deep_diag["client_logs"].append({
+                                    "filename": mname,
+                                    "bytes": len(mraw),
+                                    "text": mraw.decode("utf-8", errors="replace")[:120_000],
+                                })
+                            elif mlow == "vpn-monitor.log" or (not is_client_log and mlow.endswith(".log") and not log_text):
                                 (out_dir / mname).write_bytes(mraw)
                                 log_text = mraw.decode("utf-8", errors="replace")
                             elif mlow in ("summary.txt", "manifest.json"):
@@ -525,9 +721,9 @@ def main():
                     warn(f"Не удалось распаковать {fname} как ZIP")
 
     metrics_lines = summarize_metrics(metrics_dir) if metrics_dir.exists() else []
-    flags = detect_flags(issue, diag_data, log_text)
+    flags = detect_flags(issue, diag_data, log_text, deep_diag=deep_diag)
     browse_url = f"{base}/browse/{key}"
-    md = build_summary_md(key, browse_url, issue, diag_data, log_text, metrics_lines, saved_files, flags)
+    md = build_summary_md(key, browse_url, issue, diag_data, log_text, metrics_lines, saved_files, flags, deep_diag=deep_diag)
     summary_path = out_dir / "summary.md"
     common.write_text(summary_path, md)
 
