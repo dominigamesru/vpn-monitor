@@ -108,7 +108,9 @@ pub fn detect(
     };
     let rule = match by_adapter.len() {
         0 => rules.iter().find(|r| running(r)),
-        1 if generic_wintun && !running(by_adapter[0]) => rules.iter().find(|r| running(r)),
+        // Сторонний Wintun-адаптер (например `tun_incy` у Прасолова, ITS-436): не переносим его на чужой
+        // запущенный клиент вроде OpenVPN Connect, у которого в правилах нет этого адаптера.
+        1 if generic_wintun && !running(by_adapter[0]) => None,
         1 => Some(by_adapter[0]),
         _ => Some(
             by_adapter
@@ -501,7 +503,8 @@ pub fn installed(rules: &[VpnClientRule]) -> Vec<Installed> {
                     .map(str::to_string)
                     .or_else(|| e.display_icon.as_deref().and_then(clean_icon_exe))
             })
-            .or_else(|| existing_path.as_ref().map(|p| p.display().to_string()));
+            .or_else(|| existing_path.as_ref().map(|p| p.display().to_string()))
+            .map(|p| normalize_win_path(&p));
 
         let (version, version_source) = match platform::version_of_with_entry(
             r,
@@ -818,9 +821,25 @@ pub fn happ_server_name(v: &serde_json::Value) -> Option<String> {
         "currentServerName",
         "activeServerName",
         "serverName",
+        "activeRoutingName",
     ] {
-        if let Some(t) = v.get(key).and_then(|x| x.as_str()).and_then(safe_label) {
+        if let Some(t) = v.get(key).and_then(|x| x.as_str()).and_then(safe_label)
+            && !t.eq_ignore_ascii_case("default")
+        {
             return Some(t);
+        }
+    }
+    if let Some(arr) = v.get("subConfigs").and_then(|x| x.as_array()) {
+        for sub in arr {
+            if sub.get("enabled").and_then(|x| x.as_bool()) == Some(true)
+                && let Some(t) = sub
+                    .get("selectedProfile")
+                    .and_then(|x| x.as_str())
+                    .and_then(safe_label)
+                && !t.eq_ignore_ascii_case("default")
+            {
+                return Some(t);
+            }
         }
     }
     let name_of = |o: &serde_json::Map<String, serde_json::Value>| {
@@ -886,6 +905,24 @@ pub fn happ_server_name(v: &serde_json::Value) -> Option<String> {
             && name_of(o).is_some()
     };
     find(v, &flagged).and_then(name_of)
+}
+
+/// Убирает лишние двойные обратные слэши вроде `C:\\Program Files\AmneziaVPN` из реестра Uninstall.
+fn normalize_win_path(p: &str) -> String {
+    let trimmed = p.trim();
+    if let Some(rest) = trimmed.strip_prefix("\\\\") {
+        let mut s = rest.to_string();
+        while s.contains("\\\\") {
+            s = s.replace("\\\\", "\\");
+        }
+        format!("\\\\{s}")
+    } else {
+        let mut s = trimmed.to_string();
+        while s.contains("\\\\") {
+            s = s.replace("\\\\", "\\");
+        }
+        s
+    }
 }
 
 /// Подпись, которую можно показать: из ссылки `vless://…#Подпись` — только подпись; ссылку целиком — никогда
@@ -1380,9 +1417,21 @@ mod tests {
         )
         .unwrap();
         assert_eq!(c.name, "OpenVPN GUI");
-        // Сторонний Wintun-адаптер (tun_incy) без процесса OpenVPN — не выдаём за OpenVPN GUI
+        // Сторонний Wintun-адаптер (tun_incy) без процесса OpenVPN — не выдаём за OpenVPN GUI или OpenVPN Connect (ITS-436)
         let c = detect("tun_incy", "Wintun Tunnel", &r, &[]).unwrap();
         assert_eq!(c.name, "VPN (tun_incy)");
+        let c2 = detect(
+            "tun_incy",
+            "Wintun Tunnel",
+            &r,
+            &["OpenVPNConnect.exe".into()],
+        )
+        .unwrap();
+        assert_eq!(c2.name, "VPN (tun_incy)");
+        assert_eq!(
+            normalize_win_path(r"C:\\Program Files\AmneziaVPN"),
+            r"C:\Program Files\AmneziaVPN"
+        );
         // Настоящий OpenVPN GUI на Wintun — с процессом openvpn.exe определяется как OpenVPN GUI
         let c = detect(
             "Local Area Connection",

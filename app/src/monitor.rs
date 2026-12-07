@@ -734,13 +734,23 @@ impl Monitor {
                 .map(|r| r.name.as_str())
                 .collect();
             if !direct.is_empty() {
+                let verb = if direct.len() == 1 {
+                    "идёт"
+                } else {
+                    "идут"
+                };
                 Some(format!(
-                    "{} идут напрямую без Happ — включите VPN в мир",
+                    "{} {verb} напрямую без Happ — включите VPN в мир",
                     direct.join(", ")
                 ))
             } else if !down.is_empty() {
+                let verb = if down.len() == 1 {
+                    "не отвечает"
+                } else {
+                    "не отвечают"
+                };
                 Some(format!(
-                    "{} не отвечают через VPN — проверьте сервер Happ",
+                    "{} {verb} через VPN — проверьте сервер Happ",
                     down.join(", ")
                 ))
             } else {

@@ -341,6 +341,27 @@ pub fn advice_detailed_with_context(
     out
 }
 
+/// Совет при конфликте ≥ 2 одновременно запущенных VPN-клиентов (кейсы ITS-432, ITS-433, ITS-435):
+/// показываем только когда есть сбой VPN или предупреждение по «Миру», чтобы не шуметь в норме.
+pub fn multi_vpn_advice(
+    route: Option<&Route>,
+    world_warning: Option<&str>,
+    running_vpn_names: &[&str],
+) -> Option<String> {
+    if running_vpn_names.len() < 2 {
+        return None;
+    }
+    let has_vpn_issue = route.is_some_and(|r| r.cause == Some("vpn"))
+        || world_warning.is_some_and(|w| !w.trim().is_empty());
+    if !has_vpn_issue {
+        return None;
+    }
+    Some(format!(
+        "Запущено несколько VPN-клиентов ({}) — закройте лишние, чтобы они не конфликтовали за маршруты Windows.",
+        running_vpn_names.join(", ")
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -568,5 +589,20 @@ mod tests {
             "версия VPN-клиента не должна считаться сменой VPN: {d:?}"
         );
         assert_eq!(d.now_vpn, "OpenVPN Connect");
+    }
+
+    #[test]
+    fn multi_vpn_advice_triggers_only_on_issue_with_two_plus_clients() {
+        let two = ["Happ", "AmneziaVPN"];
+        // В норме без предупреждений не шумим
+        assert!(multi_vpn_advice(None, None, &two).is_none());
+        // При world_warning (кейс ITS-433) — советуем закрыть лишний VPN
+        let tip =
+            multi_vpn_advice(None, Some("ChatGPT, Claude идут напрямую без Happ"), &two).unwrap();
+        assert!(tip.contains("Happ") && tip.contains("AmneziaVPN"));
+        // С одним VPN совета нет
+        assert!(
+            multi_vpn_advice(None, Some("ChatGPT идёт напрямую без Happ"), &["Happ"]).is_none()
+        );
     }
 }

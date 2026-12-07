@@ -1600,7 +1600,7 @@ fn summary(shared: &SharedRef) -> String {
             &cat,
         )
     };
-    let adv = vpn_monitor::advice::advice_with_context(
+    let mut adv = vpn_monitor::advice::advice_with_context(
         sn.route.as_ref(),
         &sn.targets,
         client,
@@ -1609,6 +1609,18 @@ fn summary(shared: &SharedRef) -> String {
         Some(&vis_world_ids),
         sh.degraded_for_min,
     );
+    let running_vpns: Vec<&str> = inst
+        .iter()
+        .filter(|x| x.running)
+        .map(|x| x.name.as_str())
+        .collect();
+    if let Some(tip) = vpn_monitor::advice::multi_vpn_advice(
+        sn.route.as_ref(),
+        sn.world_warning.as_deref(),
+        &running_vpns,
+    ) {
+        adv.push(tip);
+    }
     if !adv.is_empty() {
         out.push(format!("Советы приложения: {}", adv.join(" ")));
     }
@@ -2026,6 +2038,19 @@ fn state(shared: &SharedRef) -> Value {
             Some(&world_visible_effective),
             sh.degraded_for_min,
         );
+        let running_vpns: Vec<&str> = os
+            .installed_vpn
+            .iter()
+            .filter(|x| x.running)
+            .map(|x| x.name.as_str())
+            .collect();
+        if let Some(tip) = vpn_monitor::advice::multi_vpn_advice(
+            sn.route.as_ref(),
+            sn.world_warning.as_deref(),
+            &running_vpns,
+        ) {
+            adv.push(tip);
+        }
         let is_svn_slow = sn
             .route
             .as_ref()

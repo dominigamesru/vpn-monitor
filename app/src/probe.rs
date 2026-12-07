@@ -315,7 +315,9 @@ pub const FULL_PROBE_SECS: u64 = 15;
 
 /// Единая логика оценки ответа мирового сервиса (общая для `probe.rs` и `diag.rs`).
 /// В режиме `require_vpn` (сотрудник в РФ) прямой трафик мимо VPN (`via_vpn == Some(false)`) считается предупреждением,
-/// даже если Cloudflare вернул 403 challenge.
+/// даже если Cloudflare/WAF вернул 403 challenge.
+/// При уже включённом VPN (`via_vpn == Some(true)`) HTTP 403 без геоблок-редиректа (например, AWS CloudFront WAF у DeepSeek)
+/// не считается «закрыт для вашей страны» (ITS-432, ITS-433, ITS-436).
 pub fn world_is_ok(
     status: u16,
     final_uri: &str,
@@ -327,7 +329,9 @@ pub fn world_is_ok(
     if require_vpn && via_vpn == Some(false) {
         return Err("идёт напрямую мимо Happ — включите VPN в мир".into());
     }
-    if (status < 400 && !region) || (status == 403 && cf_challenge) {
+    if (status < 400 && !region)
+        || (status == 403 && !region && (cf_challenge || via_vpn == Some(true)))
+    {
         Ok(())
     } else if region || status == 451 || status == 403 {
         Err(format!(
@@ -1112,7 +1116,13 @@ fn probe_url(
         .headers()
         .get("cf-mitigated")
         .and_then(|v| v.to_str().ok())
-        == Some("challenge");
+        == Some("challenge")
+        || resp.headers().get("x-amz-cf-id").is_some()
+        || resp
+            .headers()
+            .get("server")
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|s| s.to_ascii_lowercase().contains("cloudfront"));
 
     // бюджет на скачивание: от начала тела ответа (`t_body`), а не от начала TLS handshake
     let kbps = min_probe_kbps();
@@ -1421,6 +1431,19 @@ mod tests {
         assert!(world_is_ok(403, "https://claude.ai/", true, Some(false), true).is_err());
         // Вне РФ (require_vpn=false) прямой доступ OK
         assert!(world_is_ok(200, "https://chatgpt.com/", false, Some(false), false).is_ok());
+        // DeepSeek / CloudFront WAF 403 через рабочий VPN (ITS-432/433/436) — не геоблок
+        assert!(world_is_ok(403, "https://chat.deepseek.com/", false, Some(true), true).is_ok());
+        // Но реальный редирект на unavailable даже через VPN — геоблок
+        assert!(
+            world_is_ok(
+                200,
+                "https://claude.com/app-unavailable-in-region",
+                false,
+                Some(true),
+                true
+            )
+            .is_err()
+        );
         let mut s = [10.0, 45.0, 50.0, 52.0, 55.0, 12.0, 53.0, 51.0];
         assert_eq!(p75_mbps(&mut s), Some(52.0));
     }

@@ -202,6 +202,20 @@ impl IssueStore {
             store.backfilled = true;
             dirty = true;
         }
+        // Очищаем старые ложные vpn_stall, записанные при выключенном VPN с остаточным 1.2.3.4 в DNS (ITS-432/435/436)
+        let before_clean = store.issues.len();
+        store.issues.retain(|ep| {
+            !(ep.kind == "vpn_stall"
+                && ep.vpn_client.is_none()
+                && ep.rules.iter().any(|r| r == "cause:vpn/off")
+                && !ep
+                    .rules
+                    .iter()
+                    .any(|r| r == "cause:vpn/stall" || r == "advice:fake_ip_stall"))
+        });
+        if store.issues.len() != before_clean {
+            dirty = true;
+        }
         // Закрываем устаревшие ongoing-эпизоды после перезапуска или долгого сна
         for ep in &mut store.issues {
             if ep.ongoing && now_ms.saturating_sub(ep.last_ms) > MAX_EPISODE_GAP_MS {
@@ -613,11 +627,12 @@ fn classify_record(r: &Record, th: &Thresholds) -> Option<Signal> {
             }
         };
 
-    // 2. Туннель завис / подставной DNS (клиент запущен, но трафик не проходит)
+    // 2. Туннель завис / подставной DNS (клиент реально запущен, но трафик не проходит).
+    // Если vpn_client == None и cause == vpn/off (обычный выключенный Happ с остаточным 1.2.3.4 в DNS-кэше),
+    // это НЕ критичное зависание туннеля (кейсы ITS-432, ITS-435, ITS-436).
     if has("advice:fake_ip_stall")
-        || has("advice:fake_dns")
         || has("cause:vpn/stall")
-        || (r.b == "novpn" && vpn_client.is_some())
+        || (vpn_client.is_some() && (r.b == "novpn" || has("advice:fake_dns")))
     {
         return Some(make("vpn_stall", "corp", true, vec![]));
     }
@@ -1522,5 +1537,31 @@ mod tests {
         let parsed: IssueFile = serde_json::from_str(future).unwrap();
         assert_eq!(parsed.issues.len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn vpn_off_with_leftover_fake_dns_is_not_critical_stall() {
+        // Реальные кейсы ITS-432 / ITS-435 / ITS-436: ночью/на выходных Happ выключен (vpn_client=None),
+        // но в кэше Windows остался 1.2.3.4 → advice:fake_dns при cause:vpn/off. Нельзя писать 55 часов в vpn_stall!
+        let now = 1_796_200_000_000i64;
+        let mut r_off = base_rec(now);
+        r_off.b = "novpn".into();
+        r_off.c = "red".into();
+        r_off.vpn = None;
+        r_off.vc = None;
+        r_off.vp = None;
+        r_off.rules = vec![
+            "cause:vpn/off".into(),
+            "what_changed:vpn_stopped".into(),
+            "advice:fake_dns".into(),
+        ];
+        assert!(classify_record(&r_off, &th()).is_none());
+
+        // А вот когда клиент VPN реально поднят, но трафик не идёт — это настоящий critical vpn_stall
+        let mut r_stall = r_off.clone();
+        r_stall.vc = Some("Happ".into());
+        let sig = classify_record(&r_stall, &th()).unwrap();
+        assert_eq!(sig.kind, "vpn_stall");
+        assert!(sig.critical);
     }
 }

@@ -37,12 +37,11 @@
 * { box-sizing: border-box; }
 html, body { margin: 0; background: var(--page); color: var(--ink); }
 body { font: 14px/1.5 var(--font); font-feature-settings: "tnum" 1; }
-main { max-width: 1120px; margin: 0 auto; padding: 20px 16px 48px; }
-header.top { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 18px; }
-header.top h1 { font-size: 18px; margin: 0; font-weight: 650; }
-header.top h1 { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-header.top .ver { color: var(--muted); font-size: 13px; font-weight: 400; }
-header.top .hdr-loc { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 8px; background: var(--surface-2); color: var(--ink); font-size: 12.5px; font-weight: 400; cursor: help; }
+main { max-width: 1180px; margin: 0 auto; padding: 20px 16px 48px; }
+header.top { display: flex; align-items: center; gap: 10px 12px; flex-wrap: nowrap; margin-bottom: 18px; }
+header.top h1 { font-size: 17px; margin: 0; font-weight: 650; display: inline-flex; align-items: center; gap: 7px; flex: 1 1 auto; min-width: 0; flex-wrap: nowrap; white-space: nowrap; }
+header.top .ver { color: var(--muted); font-size: 12.5px; font-weight: 400; flex: none; }
+header.top .hdr-loc { display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; border-radius: 8px; background: var(--surface-2); color: var(--ink); font-size: 12px; font-weight: 400; cursor: help; flex: 0 1 auto; min-width: 0; max-width: 230px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 header.top .hdr-loc .arr { color: var(--faint); font-size: 11px; }
 header.top .hdr-loc .vpn-city { font-weight: 600; }
 header.top .hdr-loc .off-lbl { color: var(--muted); font-size: 11.5px; }
@@ -105,10 +104,10 @@ pre.code { background: var(--surface-2); border: 1px solid var(--line); border-r
 .ib:hover { color: var(--ink); }
 .ib:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .ib svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-header.top .ib { margin-left: -8px; }
-@media (max-width: 640px) { header.top { gap: 10px; } header.top h1 { flex: 1; } header.top .ib { order: 1; margin-left: 0; } nav.tabs { order: 2; width: 100%; } nav.tabs a { flex: 1 1 auto; text-align: center; padding: 6px 4px; white-space: nowrap; font-size: 13.5px; } }
-nav.tabs { display: flex; gap: 2px; margin-left: auto; background: var(--surface-2); border-radius: 10px; padding: 3px; }
-nav.tabs a { text-decoration: none; color: var(--muted); padding: 6px 16px; border-radius: 8px; font-weight: 500; }
+header.top .ib { margin-left: 0; flex: none; }
+@media (max-width: 920px) { header.top { flex-wrap: wrap; gap: 10px; } header.top h1 { flex: 1 1 auto; } header.top .ib { order: 1; } nav.tabs { order: 2; width: 100%; justify-content: stretch; } nav.tabs a { flex: 1 1 auto; text-align: center; padding: 6px 6px; white-space: nowrap; font-size: 13px; } }
+nav.tabs { display: flex; gap: 2px; margin-left: auto; background: var(--surface-2); border-radius: 10px; padding: 3px; flex: none; white-space: nowrap; }
+nav.tabs a { text-decoration: none; color: var(--muted); padding: 6px 11px; border-radius: 8px; font-weight: 500; font-size: 13.5px; white-space: nowrap; }
 nav.tabs a[hidden] { display: none; }
 nav.tabs a[aria-current="page"] { background: var(--surface); color: var(--ink); box-shadow: 0 0 0 1px var(--line); font-weight: 600; }
 a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -1090,7 +1089,7 @@ function verdict() {
 function renderHeader() {
   const v = verdict();
   const mini = $("#mini"); mini.className = `mini ${v.st}`; mini.textContent = v.idx; mini.setAttribute("aria-label", `${v.title}. ${v.sub}`);
-  $("#ver").textContent = `версия ${S.version}`;
+  $("#ver").textContent = `v${S.version}`;
   const locEl = $("#loc");
   const sn = S?.snapshot;
   const vpnOn = !!(sn?.client && sn.badge !== "novpn" && sn.badge !== "offline" && sn.badge !== "captive");
@@ -1546,10 +1545,10 @@ function renderVpnCell(clients, vcMap) {
 }
 function renderHistory() {
   if (!H || !S) return; crosses.length = 0;
-  const raw = prepare(H.records), step = range === "day" ? 600000 : range === "month" ? 4 * 3600000 : 3600000;
+  const raw = prepare(H.records), step = range === "day" ? 900000 : range === "month" ? 4 * 3600000 : 3600000;
   const lanes = bucket(raw, H.from, H.to, step), lines = range === "day" ? raw : lanes;
   const vcMap = buildVpnColors(raw);
-  $("#histInfo").textContent = `${H.records.length} проверок` + (range === "day" ? " · полосы — по 10 минут" : range === "month" ? " · по 4 часа" : " · по часам");
+  $("#histInfo").textContent = `${H.records.length} проверок` + (range === "day" ? " · полосы — по 15 минут" : range === "month" ? " · по 4 часа" : " · по часам");
   renderLanes(lanes, H.from, H.to, vcMap); renderCharts(lines, H.from, H.to);
   const list = incidents(lanes, raw), host = $("#incidents"); host.replaceChildren();
   // итог периода (неделя / 30 дней): сколько раз было плохо, сколько всего, обычные цифры и худший час
@@ -1826,10 +1825,12 @@ function supFilesList(files) { $("#supFiles").replaceChildren(...files.map((f, i
   f.preview ? el("details", {}, el("summary", { text: f.name.endsWith(".log") ? "посмотреть последние строки" : "посмотреть начало" }), el("pre", { text: f.preview })) : null))); }
 async function gatherSupport() { const send = $("#supSend"); send.disabled = true;
   const box = $("#supFiles"); box.replaceChildren(el("div", { class: "gather" }, el("span", { class: "spin" }), el("span", { text: "Собираю данные: проверяю учётную запись AD и подключение к сервисам…" })));
-  await Promise.all([api("/api/check", { method: "POST", body: "{}" }).catch(() => {}), api("/api/diagnostics", { method: "POST", body: "{}" }).catch(() => {})]);
+  const tasks = [api("/api/check", { method: "POST", body: "{}" }).catch(() => {}), api("/api/diagnostics", { method: "POST", body: "{}" }).catch(() => {})];
+  if (!S?.security) tasks.push(api("/api/security/check", { method: "POST", body: "{}" }).catch(() => {}));
+  await Promise.all(tasks);
   const t0 = Date.now(); await new Promise((r) => setTimeout(r, 1500));
   while (Date.now() - t0 < 120000 && $("#supDlg").open) { const [st, dg] = await Promise.all([api("/api/state").catch(() => null), api("/api/diagnostics").catch(() => null)]);
-    if (st && !st.checking && dg && !dg.running) break; await new Promise((r) => setTimeout(r, 1000)); }
+    if (st && !st.checking && !st.security_checking && dg && !dg.running) break; await new Promise((r) => setTimeout(r, 1000)); }
   if (!$("#supDlg").open) return;
   const fresh = await api("/api/support").catch(() => null); supFilesList((fresh || supDraft).files || []); send.disabled = false; }
 $("#supCancel").addEventListener("click", () => $("#supDlg").close());
@@ -2486,14 +2487,14 @@ function renderAdminHistoryTab(host, b, dg, env) {
   const useRecs = inWin.length >= 2 ? inWin : recs;
   const effFrom = inWin.length >= 2 ? from : Math.min(useRecs[0].t, to - 3600000);
   const raw = prepare(useRecs);
-  const step = ADM_HIST_RANGE === "day" ? 600000 : ADM_HIST_RANGE === "month" ? 4 * 3600000 : 3600000;
+  const step = ADM_HIST_RANGE === "day" ? 900000 : ADM_HIST_RANGE === "month" ? 4 * 3600000 : 3600000;
   const lanes = bucket(raw, effFrom, to, step);
   const lines = ADM_HIST_RANGE === "day" ? raw : lanes;
   const vcMap = buildVpnColors(raw);
   const list = incidents(lanes, raw);
 
   if (ADM_HIST_RANGE === "day") {
-    info.textContent = `${useRecs.length} проверок (${file}) · полосы — по 10 минут`;
+    info.textContent = `${useRecs.length} проверок (${file}) · полосы — по 15 минут`;
   } else {
     const periodLabel = ADM_HIST_RANGE === "month" ? "за 30 дней" : "за неделю";
     const stepLabel = ADM_HIST_RANGE === "month" ? "по 4 часа" : "по часам";

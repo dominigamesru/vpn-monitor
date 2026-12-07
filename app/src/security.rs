@@ -217,6 +217,13 @@ pub struct RawSecurity {
     pub reboot_pending: bool,
     pub uptime_days: Option<u32>,
     pub uac_enabled: Option<bool>,
+    /// Статус службы `WinDefend` (`Some(true)` — работает, `Some(false)` — остановлена/отключена/отсутствует).
+    #[allow(dead_code)]
+    pub defender_service_running: Option<bool>,
+    /// Defender отключён политикой `HKLM\SOFTWARE\Policies\Microsoft\Windows Defender`.
+    pub defender_policy_disabled: bool,
+    /// Запущен ли процесс `MsMpEng.exe`.
+    pub defender_process_running: Option<bool>,
 }
 
 /// Разбор 24-битной битовой маски `productState` из `root\SecurityCenter2`.
@@ -422,7 +429,11 @@ pub fn merge_installed_antiviruses(
             detected_by.push("process".into());
         }
         let active = av.state == AvState::Enabled;
-        let running = proc_running || active;
+        let running = if av.is_defender {
+            proc_running
+        } else {
+            proc_running || active
+        };
 
         let (version, version_source) = if av.is_defender {
             if let Some(v) = defender.and_then(|d| d.product_version.clone()) {
@@ -600,24 +611,39 @@ pub fn evaluate(raw: &RawSecurity, now_ms: i64) -> SecurityReport {
         })
         .collect();
 
-    // Если WSC пуст, но Defender прочитался напрямую из реестра/WMI — синтезируем запись Defender
-    if av_products.is_empty()
-        && let Some(def) = &raw.defender
-        && let Some(rt) = def.realtime
-    {
-        let up_to_date = def.sig_age_hours.map(|h| h <= 72).unwrap_or(true);
-        av_products.push(AvProduct {
-            name: "Microsoft Defender".into(),
-            vendor: "defender".into(),
-            is_defender: true,
-            state: if rt {
-                AvState::Enabled
-            } else {
-                AvState::Disabled
-            },
-            signatures_up_to_date: up_to_date,
-            raw_state: 0,
-        });
+    // Если WSC пуст, но Defender прочитался напрямую из реестра/WMI — синтезируем запись Defender,
+    // проверяя, что служба WinDefend / процесс MsMpEng.exe и политики не отключены (кейс вырезанного Defender, ITS-435).
+    if av_products.is_empty() {
+        let def_hard_off = raw.defender_policy_disabled
+            || raw.defender_service_running == Some(false)
+            || (raw.defender_service_running.is_none()
+                && raw.defender_process_running == Some(false));
+        if def_hard_off {
+            av_products.push(AvProduct {
+                name: "Microsoft Defender".into(),
+                vendor: "defender".into(),
+                is_defender: true,
+                state: AvState::Disabled,
+                signatures_up_to_date: false,
+                raw_state: 0,
+            });
+        } else if let Some(def) = &raw.defender
+            && let Some(rt) = def.realtime
+        {
+            let up_to_date = def.sig_age_hours.map(|h| h <= 72).unwrap_or(true);
+            av_products.push(AvProduct {
+                name: "Microsoft Defender".into(),
+                vendor: "defender".into(),
+                is_defender: true,
+                state: if rt {
+                    AvState::Enabled
+                } else {
+                    AvState::Disabled
+                },
+                signatures_up_to_date: up_to_date,
+                raw_state: 0,
+            });
+        }
     }
 
     let active_avs: Vec<&AvProduct> = av_products
@@ -680,18 +706,27 @@ pub fn evaluate(raw: &RawSecurity, now_ms: i64) -> SecurityReport {
             "Активный антивирус".into(),
             format!("{} ({})", primary.name, av_state_ru(primary.state)),
         ));
-        av_details.push((
-            "Базы (WSC)".into(),
-            if primary.signatures_up_to_date {
-                "актуальны".into()
-            } else {
-                "устарели".into()
-            },
-        ));
-        if !primary.signatures_up_to_date {
-            st = SecStatus::Warn;
-            warn_reasons.push("базы устарели".into());
-            add_issue(SecStatus::Warn, "устарели антивирусные базы".into());
+        let has_sig_info = primary.raw_state != 0
+            || raw
+                .defender
+                .as_ref()
+                .is_some_and(|d| d.sig_age_hours.is_some());
+        if has_sig_info {
+            av_details.push((
+                "Базы (WSC)".into(),
+                if primary.signatures_up_to_date {
+                    "актуальны".into()
+                } else {
+                    "устарели".into()
+                },
+            ));
+            if !primary.signatures_up_to_date {
+                st = SecStatus::Warn;
+                warn_reasons.push("базы устарели".into());
+                add_issue(SecStatus::Warn, "устарели антивирусные базы".into());
+            }
+        } else {
+            av_details.push(("Базы".into(), "нет данных".into()));
         }
         if primary.is_defender {
             if let Some(def) = &raw.defender {
@@ -1278,13 +1313,42 @@ pub fn allowed_action_uri(target: &str) -> Option<&'static str> {
 /// Выбор команды открытия системного раздела: на Windows Pro/Enterprise `ms-settings:deviceencryption`
 /// часто перекидывает на главную «Параметры» (особенно с локальной учёткой), поэтому открываем
 /// панель управления BitLocker (`control.exe /name Microsoft.BitLockerDriveEncryption`).
+/// Если на ПК вырезан `SecHealthUI` (`windowsdefender://` не зарегистрирован), откатываемся на
+/// `ms-settings:windowsdefender` или классическую панель брандмауэра (ITS-435).
 pub fn resolve_action(target: &str, is_windows_home: bool) -> Option<SecurityAction> {
+    resolve_action_with_defender_ui(target, is_windows_home, true)
+}
+
+pub fn resolve_action_with_defender_ui(
+    target: &str,
+    is_windows_home: bool,
+    has_defender_uri: bool,
+) -> Option<SecurityAction> {
     match target {
         "bitlocker" if !is_windows_home => Some(SecurityAction::Control(
             "Microsoft.BitLockerDriveEncryption",
         )),
+        "firewall" if !has_defender_uri => {
+            Some(SecurityAction::Control("Microsoft.WindowsFirewall"))
+        }
+        "threat" | "cfa" if !has_defender_uri => {
+            Some(SecurityAction::Uri("ms-settings:windowsdefender"))
+        }
         other => allowed_action_uri(other).map(SecurityAction::Uri),
     }
+}
+
+/// Зарегистрирован ли URI-обработчик `windowsdefender://` (`SecHealthUI`).
+#[cfg(windows)]
+pub fn has_windowsdefender_uri() -> bool {
+    winreg::RegKey::predef(winreg::enums::HKEY_CLASSES_ROOT)
+        .open_subkey("windowsdefender")
+        .is_ok()
+}
+
+#[cfg(not(windows))]
+pub fn has_windowsdefender_uri() -> bool {
+    true
 }
 
 /// Windows Home (`EditionID` начинается с `"Core"`, например `Core`, `CoreSingleLanguage`).
@@ -1307,7 +1371,7 @@ pub fn is_windows_home() -> bool {
 pub fn open_action(target: &str) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let act = resolve_action(target, is_windows_home())
+    let act = resolve_action_with_defender_ui(target, is_windows_home(), has_windowsdefender_uri())
         .ok_or_else(|| "неизвестный раздел".to_string())?;
     match act {
         SecurityAction::Control(name) => std::process::Command::new("control.exe")
@@ -1431,7 +1495,31 @@ fn collect_raw() -> RawSecurity {
     raw.fw_private = read_fw("StandardProfile");
     raw.fw_public = read_fw("PublicProfile");
 
-    // 5. Microsoft Defender из реестра (мгновенный резерв без админа)
+    // 5. Microsoft Defender из реестра (мгновенный резерв без админа), с проверкой политик, службы WinDefend и MsMpEng.exe
+    raw.defender_policy_disabled = hklm
+        .open_subkey("SOFTWARE\\Policies\\Microsoft\\Windows Defender")
+        .ok()
+        .is_some_and(|k| {
+            k.get_value::<u32, _>("DisableAntiSpyware").unwrap_or(0) != 0
+                || k.get_value::<u32, _>("DisableAntiVirus").unwrap_or(0) != 0
+                || k.open_subkey("Real-Time Protection")
+                    .ok()
+                    .and_then(|rk| rk.get_value::<u32, _>("DisableRealtimeMonitoring").ok())
+                    .unwrap_or(0)
+                    != 0
+        });
+    raw.defender_service_running =
+        match hklm.open_subkey("SYSTEM\\CurrentControlSet\\Services\\WinDefend") {
+            Ok(k) if k.get_value::<u32, _>("Start").unwrap_or(2) == 4 => Some(false),
+            Err(_) => Some(false),
+            Ok(_) => None,
+        };
+    let procs_now = crate::vpn::processes();
+    raw.defender_process_running = Some(
+        procs_now
+            .iter()
+            .any(|p| p.eq_ignore_ascii_case("msmpeng.exe")),
+    );
     let mut def = DefenderDetails {
         running_mode: None,
         realtime: None,
@@ -1477,20 +1565,33 @@ fn collect_raw() -> RawSecurity {
         def.tamper = Some(tp == 1 || tp == 5);
     }
     if let Ok(k) = hklm.open_subkey("SOFTWARE\\Microsoft\\Windows Defender\\Real-Time Protection") {
-        let dis_rt = k
-            .get_value::<u32, _>("DisableRealtimeMonitoring")
-            .unwrap_or(0);
-        def.realtime = Some(dis_rt == 0);
-        let dis_bm = k
-            .get_value::<u32, _>("DisableBehaviorMonitoring")
-            .unwrap_or(0);
-        def.behavior = Some(dis_bm == 0);
+        let dis_rt = k.get_value::<u32, _>("DisableRealtimeMonitoring").ok();
+        let dis_bm = k.get_value::<u32, _>("DisableBehaviorMonitoring").ok();
+        // Не считаем пустой «хвост» ветки реестра признаком работающего Defender, если служба/политика/процесс выключены
+        let looks_dead = raw.defender_policy_disabled
+            || raw.defender_service_running == Some(false)
+            || raw.defender_process_running == Some(false);
+        if looks_dead {
+            def.realtime = Some(false);
+            if let Some(v) = dis_bm {
+                def.behavior = Some(v == 0);
+            }
+        } else {
+            def.realtime = Some(dis_rt.unwrap_or(0) == 0);
+            def.behavior = Some(dis_bm.unwrap_or(0) == 0);
+        }
     }
 
-    // 6. Единый скрытый запрос WMI SecurityCenter2 + MSFT_MpComputerStatus + Shell BitLockerProtection + WU (без прав админа)
+    // 6. Единый скрытый запрос WMI SecurityCenter2 + MSFT_MpComputerStatus + WinDefend + Shell BitLockerProtection + WU (без прав админа)
     let ps_script = r#"
 $ErrorActionPreference = 'SilentlyContinue'
-$out = @{ av = @(); fw = @(); def = $null; bl = @(); wu_days = $null; wu_date = $null; wu_kb = $null; wu_list = @() }
+$out = @{ av = @(); fw = @(); def = $null; def_svc = $null; bl = @(); wu_days = $null; wu_date = $null; wu_kb = $null; wu_list = @() }
+try {
+  $svc = Get-Service -Name WinDefend -ErrorAction Stop
+  $out.def_svc = ($svc.Status -eq 'Running')
+} catch {
+  $out.def_svc = $false
+}
 try {
   $avs = Get-CimInstance -Namespace root\SecurityCenter2 -ClassName AntiVirusProduct
   foreach ($a in @($avs)) {
@@ -1619,6 +1720,12 @@ $out | ConvertTo-Json -Depth 4 -Compress
                 }
             }
         }
+        if let Some(b) = v["def_svc"].as_bool() {
+            raw.defender_service_running = Some(b);
+            if !b {
+                def.realtime = Some(false);
+            }
+        }
         if v["def"].is_object() {
             let d = &v["def"];
             if let Some(m) = d["mode"].as_str().filter(|s| !s.is_empty()) {
@@ -1729,6 +1836,9 @@ mod tests {
             reboot_pending: false,
             uptime_days: Some(2),
             uac_enabled: Some(true),
+            defender_service_running: Some(true),
+            defender_policy_disabled: false,
+            defender_process_running: Some(true),
         }
     }
 
@@ -1907,5 +2017,44 @@ mod tests {
         assert!(!avs[1].active && avs[1].running);
         assert_eq!(avs[1].version.as_deref(), Some("5.1.11"));
         assert_eq!(avs[1].version_source.as_deref(), Some("uninstall"));
+    }
+
+    #[test]
+    fn disabled_or_stripped_defender_with_registry_leftover_is_bad() {
+        // Реальный кейс ITS-435: WSC пуст, MsMpEng.exe не запущен, служба WinDefend остановлена/отключена,
+        // но в реестре остались старые ключи Defender — не должно рисоваться «Microsoft Defender (включён), базы ок».
+        let mut raw = healthy_raw();
+        raw.av_raw.clear();
+        raw.defender = Some(DefenderDetails {
+            running_mode: None,
+            realtime: Some(true),
+            behavior: Some(true),
+            tamper: Some(false),
+            cloud: None,
+            product_version: None,
+            sig_version: None,
+            sig_age_hours: None,
+            last_quick_scan_days: None,
+            last_full_scan_days: None,
+        });
+        raw.defender_service_running = Some(false);
+        raw.defender_process_running = Some(false);
+
+        let rep = evaluate(&raw, 1_764_000_000_000);
+        assert_eq!(rep.status, SecStatus::Bad);
+        assert_eq!(rep.blocks[0].status, SecStatus::Bad);
+        assert!(rep.issues.iter().any(|x| x.contains("антивирус выключен")));
+        assert!(rep.jira_line.contains("AV выключен"));
+        assert!(!rep.jira_line.contains("базы ок"));
+
+        // Если вырезан SecHealthUI (`windowsdefender://` не зарегистрирован) — безопасный фолбэк
+        assert_eq!(
+            resolve_action_with_defender_ui("threat", false, false),
+            Some(SecurityAction::Uri("ms-settings:windowsdefender"))
+        );
+        assert_eq!(
+            resolve_action_with_defender_ui("firewall", false, false),
+            Some(SecurityAction::Control("Microsoft.WindowsFirewall"))
+        );
     }
 }
