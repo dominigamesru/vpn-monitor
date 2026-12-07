@@ -129,6 +129,9 @@ pub struct ParsedBundle {
     pub red_flags: Vec<RedFlag>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sentry_url: Option<String>,
+    /// Глубокая диагностика v0.18.0 (network_stack, windows_events, incidents_ring, deep_trace, client_logs, uac_snapshot).
+    #[serde(default)]
+    pub deep_diag: Value,
     pub files: Vec<BundleFileEntry>,
 }
 
@@ -143,6 +146,7 @@ pub struct BuildInput<'a> {
     pub diagnostics_json: Option<&'a [u8]>,
     pub log_bytes: Option<&'a [u8]>,
     pub metrics: Vec<(&'a str, Vec<u8>)>,
+    pub extra_files: Vec<(String, Vec<u8>)>,
 }
 
 /// Собирает единый самодостаточный ZIP-пакет (v2) с подпапками `diagnostics/`, `logs/`, `metrics/` и корневыми
@@ -174,6 +178,11 @@ pub fn build_zip(inp: BuildInput<'_>) -> Vec<u8> {
         if !data.is_empty() {
             let clean = name.trim_start_matches("metrics/");
             files.push((format!("metrics/{clean}"), data));
+        }
+    }
+    for (name, data) in inp.extra_files {
+        if !data.is_empty() {
+            files.push((name, data));
         }
     }
     let mut names: Vec<String> = vec!["manifest.json".into()];
@@ -368,10 +377,18 @@ fn parse_entries(
     let mut log_text = String::new();
     let mut metrics: BTreeMap<String, Value> = BTreeMap::new();
     let mut files: Vec<BundleFileEntry> = Vec::new();
+    let mut network_stack = Value::Null;
+    let mut windows_events = Value::Null;
+    let mut incidents_ring = Value::Null;
+    let mut uac_snapshot = Value::Null;
+    let mut clients_meta = Value::Null;
+    let mut deep_trace: Vec<Value> = Vec::new();
+    let mut client_logs: Vec<Value> = Vec::new();
 
     for (path, data) in &flat {
         let low = path.to_lowercase();
         let base = low.rsplit(['\\', '/']).next().unwrap_or(&low);
+        let is_client_log = low.contains("/clients/") || low.contains("\\clients\\");
         let kind = file_kind(path);
         let preview_text = if matches!(kind.as_str(), "json" | "log" | "text") {
             let s = String::from_utf8_lossy(data);
@@ -398,11 +415,47 @@ fn parse_entries(
             if let Ok(v) = serde_json::from_slice::<Value>(data) {
                 diagnostics = v;
             }
+        } else if base == "network_stack.json" {
+            if let Ok(v) = serde_json::from_slice::<Value>(data) {
+                network_stack = v;
+            }
+        } else if base == "windows_events.json" {
+            if let Ok(v) = serde_json::from_slice::<Value>(data) {
+                windows_events = v;
+            }
+        } else if base == "incidents_ring.json" {
+            if let Ok(v) = serde_json::from_slice::<Value>(data) {
+                incidents_ring = v;
+            }
+        } else if base == "uac_snapshot.json" {
+            if let Ok(v) = serde_json::from_slice::<Value>(data) {
+                uac_snapshot = v;
+            }
+        } else if base == "clients_meta.json" {
+            if let Ok(v) = serde_json::from_slice::<Value>(data) {
+                clients_meta = v;
+            }
+        } else if base == "deep-trace.jsonl" {
+            let txt = String::from_utf8_lossy(data);
+            for line in txt.lines().rev().take(200) {
+                if let Ok(v) = serde_json::from_str::<Value>(line) {
+                    deep_trace.push(v);
+                }
+            }
+            deep_trace.reverse();
+        } else if is_client_log && base.ends_with(".log") {
+            client_logs.push(json!({
+                "filename": base,
+                "bytes": data.len(),
+                "text": String::from_utf8_lossy(data).chars().take(120_000).collect::<String>(),
+            }));
         } else if base == "issue.json" {
             if let Ok(v) = serde_json::from_slice::<Value>(data) {
                 issue_json = v;
             }
-        } else if base.ends_with(".log") && log_text.is_empty() {
+        } else if base == "vpn-monitor.log"
+            || (!is_client_log && base.ends_with(".log") && log_text.is_empty())
+        {
             log_text = String::from_utf8_lossy(data).to_string();
         } else if base.starts_with("metrics_")
             && base.ends_with(".json")
@@ -493,7 +546,18 @@ fn parse_entries(
             }
         });
 
+    let deep_diag = json!({
+        "network_stack": network_stack,
+        "windows_events": windows_events,
+        "incidents_ring": incidents_ring,
+        "deep_trace": deep_trace,
+        "uac_snapshot": uac_snapshot,
+        "clients_meta": clients_meta,
+        "client_logs": client_logs,
+    });
+
     let mut red_flags = analyze_red_flags(&diagnostics, &log_text);
+    red_flags.extend(analyze_deep_diag_flags(&deep_diag));
     if diagnostics.is_null() && log_text.is_empty() && metrics.is_empty() {
         red_flags.push(RedFlag {
             level: "info".into(),
@@ -517,8 +581,87 @@ fn parse_entries(
         metrics,
         red_flags,
         sentry_url,
+        deep_diag,
         files,
     })
+}
+
+/// Дополнительные красные флаги из глубокой диагностики v0.18.0 (NRPT/WFP, краши, сон, keepalive).
+pub fn analyze_deep_diag_flags(deep: &Value) -> Vec<RedFlag> {
+    let mut flags = Vec::new();
+    if let Some(conflicts) = deep["network_stack"]["conflicts"].as_array() {
+        for c in conflicts.iter().filter_map(|x| x.as_str()) {
+            flags.push(RedFlag {
+                level: if c.contains("NRPT") {
+                    "bad".into()
+                } else {
+                    "warn".into()
+                },
+                title: "Конфликт сетевого стека / VPN".into(),
+                detail: c.to_string(),
+            });
+        }
+    }
+    if let Some(dumps) = deep["clients_meta"]["happ_dumps"].as_array()
+        && !dumps.is_empty()
+    {
+        let names: Vec<&str> = dumps.iter().filter_map(|x| x.as_str()).take(3).collect();
+        flags.push(RedFlag {
+            level: "bad".into(),
+            title: format!("Найдены краш-дампы Happ ({})", dumps.len()),
+            detail: format!("Файлы в Happ\\dumps: {}", names.join(", ")),
+        });
+    }
+    if let Some(evts) = deep["windows_events"]["events"].as_array() {
+        let crashes: Vec<&str> = evts
+            .iter()
+            .filter(|e| {
+                let eid = e["event_id"].as_u64().or_else(|| e["id"].as_u64());
+                matches!(eid, Some(1000 | 7031 | 7034))
+            })
+            .filter_map(|e| e["message"].as_str())
+            .filter(|m| {
+                let l = m.to_ascii_lowercase();
+                l.contains("happ")
+                    || l.contains("xray")
+                    || l.contains("sing-box")
+                    || l.contains("openvpn")
+                    || l.contains("wintun")
+            })
+            .take(2)
+            .collect();
+        if !crashes.is_empty() {
+            flags.push(RedFlag {
+                level: "bad".into(),
+                title: "Зафиксирован краш VPN-процесса или службы в Event Log".into(),
+                detail: crashes.join(" | "),
+            });
+        }
+    }
+    if let Some(clogs) = deep["client_logs"].as_array() {
+        let mut saw_wfp = false;
+        let mut saw_ka = false;
+        for cl in clogs {
+            let txt = cl["text"].as_str().unwrap_or("");
+            if !saw_wfp && txt.contains("block IPv4 DNS requests from other apps") {
+                saw_wfp = true;
+                flags.push(RedFlag {
+                    level: "bad".into(),
+                    title: "OpenVPN Connect включал WFP-блокировку DNS сторонних приложений".into(),
+                    detail: "В agent.log найдено `block IPv4 DNS requests from other apps` — это ломает DNS у соседнего Happ.".into(),
+                });
+            }
+            if !saw_ka && (txt.contains("KEEPALIVE_TIMEOUT") || txt.contains("--ping-restart")) {
+                saw_ka = true;
+                flags.push(RedFlag {
+                    level: "warn".into(),
+                    title: "Туннель OpenVPN терял keepalive".into(),
+                    detail: "В логе OpenVPN зафиксированы KEEPALIVE_TIMEOUT / ping-restart (обрыв канала, сна или DPI/NAT).".into(),
+                });
+            }
+        }
+    }
+    flags
 }
 
 /// Автоматические красные флаги по разобранному пакету (паритет с `scripts/fetch_ticket.py` + `what_changed`).
@@ -719,6 +862,7 @@ mod tests {
             diagnostics_json: Some(&diag_bytes),
             log_bytes: Some(b"2026-12-01 15:01:00 ERROR [probe] unexpected end of file\n"),
             metrics: vec![("metrics_1d.json", b"{\"records\":[]}".to_vec())],
+            extra_files: vec![],
         });
         // Проверяем подпапки в сыром ZIP
         let raw = crate::zipfile::read_many(&zip).unwrap();

@@ -13,6 +13,7 @@
 | `specs/` | спеки до реализации: что, зачем, формат, тесты, вопросы заказчику (в бэклоге: [подпись релизов Ed25519](specs/release-signing-ed25519.md), [мониторинг для админов](specs/admin-monitoring.md), [«плохо у многих»](specs/crowd-status.md), [подсказка сервера VPN](specs/vpn-server-hint.md), [действия AI-агента](specs/agent-actions.md), [токены в `tokens.json`](specs/tokens-obfuscated.md); частично/полностью реализованы: [защита ПК](specs/endpoint-security.md), [AI-агент и MCP](specs/ai-agent-mcp.md)) |
 | [`screens.html`](screens.html) | галерея экранов: настоящие страницы во всех состояниях (`python scripts/screens.py`) |
 | `prototypes/` | HTML-прототипы с вариантами — до кода крупной доработки интерфейса |
+| `research/` | обезличенные технические ресерчи и сводные таблицы (прикладываются ссылками к GitHub Issues) |
 | [`app.md`](app.md) | приложение в трее: что умеет, как тестировать, лог, релиз |
 | [`scripts-guide.md`](scripts-guide.md) | как писать скрипты |
 | [`net_speed.md`](net_speed.md) | первый прототип замера канала до GitLab/SVN |

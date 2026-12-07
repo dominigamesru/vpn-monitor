@@ -5,6 +5,7 @@ pub mod advice;
 pub mod announce;
 pub mod bundle;
 pub mod creds;
+pub mod deep_diag;
 pub mod diag;
 pub mod gitlab;
 pub mod icon;

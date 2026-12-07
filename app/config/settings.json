@@ -241,12 +241,17 @@
     {
       "name": "Happ",
       "adapters": [
+        "happ-xray",
+        "Happ Tunnel",
         "happ-tun",
         "sing-tun"
       ],
       "processes": [
         "Happ.exe",
-        "happd.exe"
+        "happd.exe",
+        "xray.exe",
+        "sing-box.exe",
+        "tun2proxy-bin.exe"
       ],
       "paths": [
         "%ProgramFiles%\\FlyFrogLLC\\Happ\\Happ.exe",

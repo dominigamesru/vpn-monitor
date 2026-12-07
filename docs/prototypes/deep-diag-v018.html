@@ -1,0 +1,597 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Прототип v0.18: Расширенная диагностика VPN, «чёрный ящик» и вкладка «Сеть и клиенты» в #admin</title>
+<style>
+:root {
+  --page: #eef1f5; --surface: #ffffff; --surface-2: #f3f5f8; --ink: #15202e; --muted: #5a6b80; --faint: #8b9bb0; --line: #e2e7ee; --axis: #c9d2dd;
+  --accent: #2f5bea; --accent-ink: #ffffff; --accent-bg: #e9effd;
+  --good: #1f9d55; --warn: #c98a00; --bad: #d6453d; --idle: #8b9bb0;
+  --good-bg: #e6f5ec; --warn-bg: #fbf1d9; --bad-bg: #fbe7e5; --idle-bg: #edf0f4;
+  --font: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --mono: ui-monospace, "Cascadia Code", Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --page: #0d131b; --surface: #161f2a; --surface-2: #1f2935; --ink: #e6edf5; --muted: #8d9db2; --faint: #6f8096; --line: #263342; --axis: #34445a;
+    --accent: #6f93ff; --accent-ink: #0d131b; --accent-bg: #1d2b45;
+    --good: #3cc274; --warn: #e8b23a; --bad: #f0675e; --idle: #7d8ca0;
+    --good-bg: #163323; --warn-bg: #3a2e10; --bad-bg: #3d1b19; --idle-bg: #263140;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --page: #0d131b; --surface: #161f2a; --surface-2: #1f2935; --ink: #e6edf5; --muted: #8d9db2; --faint: #6f8096; --line: #263342; --axis: #34445a;
+  --accent: #6f93ff; --accent-ink: #0d131b; --accent-bg: #1d2b45;
+  --good: #3cc274; --warn: #e8b23a; --bad: #f0675e; --idle: #7d8ca0;
+  --good-bg: #163323; --warn-bg: #3a2e10; --bad-bg: #3d1b19; --idle-bg: #263140;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 14px/1.48 var(--font); font-variant-numeric: tabular-nums; padding: 18px 16px 52px; }
+code, pre { font-family: var(--mono); font-size: 12px; }
+.dd-wrap { max-width: 1120px; margin: 0 auto; display: grid; gap: 18px; }
+.dd-wrap > * { min-width: 0; }
+
+/* Верхняя панель прототипа */
+.dd-topbar { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.dd-topbar h1 { margin: 0; font-size: 18px; font-weight: 650; letter-spacing: -0.01em; }
+.dd-topbar p { margin: 3px 0 0; font-size: 12.5px; color: var(--muted); max-width: 680px; }
+.dd-ctrls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.dd-seg { display: inline-flex; flex-wrap: wrap; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 3px; gap: 2px; }
+.dd-seg button { border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 12px; padding: 5px 11px; border-radius: 7px; cursor: pointer; transition: background .12s, color .12s; }
+.dd-seg button:hover { color: var(--ink); background: var(--surface-2); }
+.dd-seg button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+
+/* Пилюли статуса: цвет + символ + подпись всегда вместе */
+.dd-pill { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: 999px; white-space: nowrap; }
+.dd-pill.good { background: var(--good-bg); color: var(--good); }
+.dd-pill.warn { background: var(--warn-bg); color: var(--warn); }
+.dd-pill.bad { background: var(--bad-bg); color: var(--bad); }
+.dd-pill.idle { background: var(--idle-bg); color: var(--idle); }
+.dd-pill.accent { background: var(--accent-bg); color: var(--accent); }
+.dd-rec { display: inline-block; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: var(--good-bg); color: var(--good); margin-left: 6px; vertical-align: 1px; }
+
+/* Кнопки */
+.dd-btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; border: 1px solid transparent; border-radius: 9px; padding: 8px 14px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; background: var(--accent); color: var(--accent-ink); transition: filter .12s; white-space: nowrap; }
+.dd-btn:hover { filter: brightness(0.95); }
+.dd-btn.ghost { background: var(--surface-2); color: var(--ink); border-color: var(--line); font-weight: 500; }
+.dd-btn.ghost:hover { border-color: var(--axis); }
+.dd-btn.danger { background: var(--bad-bg); color: var(--bad); border-color: color-mix(in srgb, var(--bad) 35%, transparent); }
+.dd-btn.warn { background: var(--warn-bg); color: var(--warn); border-color: color-mix(in srgb, var(--warn) 38%, transparent); }
+.dd-btn.sm { padding: 5px 10px; font-size: 12px; border-radius: 8px; }
+
+/* Секции прототипа */
+.dd-sec { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px; display: grid; gap: 14px; min-width: 0; }
+.dd-sec-hd { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px; }
+.dd-sec-hd h2 { margin: 0; font-size: 16px; font-weight: 650; }
+.dd-sub { margin: 2px 0 0; font-size: 12.5px; color: var(--muted); }
+
+/* Имитация окна приложения */
+.dd-win { background: var(--page); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+.dd-win-bar { display: flex; align-items: center; gap: 10px; padding: 10px 16px; background: var(--surface); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.dd-brand { font-weight: 650; font-size: 13.5px; display: inline-flex; align-items: center; gap: 8px; margin-right: auto; }
+.dd-badge-score { padding: 2px 7px; border-radius: 7px; font-size: 12px; font-weight: 700; background: var(--good-bg); color: var(--good); }
+.dd-badge-score.bad { background: var(--bad-bg); color: var(--bad); }
+.dd-nav { display: flex; gap: 3px; flex-wrap: wrap; }
+.dd-nav span { padding: 5px 10px; border-radius: 8px; font-size: 12.5px; color: var(--muted); }
+.dd-nav span.active { background: var(--accent-bg); color: var(--accent); font-weight: 600; }
+.dd-win-body { padding: 16px; display: grid; gap: 14px; }
+
+/* Активная плашка вверху окна */
+.dd-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 14px; border-radius: 11px; border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); background: var(--accent-bg); font-size: 13px; }
+.dd-banner.bad { border-color: color-mix(in srgb, var(--bad) 40%, transparent); background: var(--bad-bg); }
+.dd-banner.warn { border-color: color-mix(in srgb, var(--warn) 40%, transparent); background: var(--warn-bg); }
+.dd-banner-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.dd-pulse { width: 9px; height: 9px; border-radius: 999px; background: var(--accent); flex: none; box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 22%, transparent); }
+.dd-banner.bad .dd-pulse { background: var(--bad); box-shadow: 0 0 0 4px color-mix(in srgb, var(--bad) 22%, transparent); }
+.dd-banner.warn .dd-pulse { background: var(--warn); box-shadow: 0 0 0 4px color-mix(in srgb, var(--warn) 22%, transparent); }
+
+/* Сравнение вариантов A и B */
+.dd-variants { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
+@media (max-width: 860px) { .dd-variants { grid-template-columns: 1fr; } }
+.dd-card { background: var(--surface); border: 1px solid var(--line); border-radius: 13px; padding: 16px; display: grid; gap: 12px; min-width: 0; }
+.dd-card.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.dd-card h3 { margin: 0; font-size: 14.5px; font-weight: 650; }
+.dd-opt-list { display: grid; gap: 8px; }
+.dd-opt { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--line); font-size: 12.5px; }
+.dd-opt.warn { border-color: color-mix(in srgb, var(--warn) 45%, var(--line)); background: var(--warn-bg); }
+.dd-opt input[type="checkbox"] { margin-top: 2px; accent-color: var(--accent); width: 15px; height: 15px; flex: none; }
+.dd-opt b { display: block; font-size: 13px; color: var(--ink); }
+.dd-opt span { color: var(--muted); display: block; margin-top: 2px; }
+
+/* Пресеты (Вариант B) */
+.dd-presets { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+@media (max-width: 520px) { .dd-presets { grid-template-columns: 1fr; } }
+.dd-preset { text-align: left; border: 1px solid var(--line); background: var(--surface-2); border-radius: 11px; padding: 12px; cursor: pointer; display: grid; gap: 4px; color: var(--ink); font: inherit; }
+.dd-preset:hover { border-color: var(--axis); }
+.dd-preset[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-bg); }
+.dd-preset b { font-size: 13px; }
+.dd-preset small { font-size: 12px; color: var(--muted); line-height: 1.4; }
+
+/* Блок приватности */
+.dd-priv { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; font-size: 12px; }
+@media (max-width: 560px) { .dd-priv { grid-template-columns: 1fr; } }
+.dd-priv-box { padding: 10px 12px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--line); }
+.dd-priv-box b { display: block; margin-bottom: 4px; font-size: 12.5px; }
+.dd-priv-box.good b { color: var(--good); }
+.dd-priv-box.bad b { color: var(--bad); }
+.dd-priv-box ul { margin: 0; padding-left: 16px; color: var(--muted); display: grid; gap: 2px; }
+
+/* Подвал действий карточки */
+.dd-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
+.dd-dur { display: inline-flex; gap: 4px; align-items: center; font-size: 12px; color: var(--muted); }
+.dd-dur button { border: 1px solid var(--line); background: var(--surface-2); color: var(--ink); font: inherit; font-size: 12px; padding: 4px 9px; border-radius: 7px; cursor: pointer; }
+.dd-dur button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-bg); color: var(--accent); font-weight: 600; }
+
+/* Часть 2: Модалка #admin — новая вкладка «Сеть и клиенты» */
+.dd-adm-tabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--line); padding-bottom: 10px; }
+.dd-adm-tabs button { border: 1px solid transparent; background: transparent; color: var(--muted); font: inherit; font-size: 12.5px; padding: 6px 12px; border-radius: 8px; cursor: pointer; }
+.dd-adm-tabs button:hover { background: var(--surface-2); color: var(--ink); }
+.dd-adm-tabs button[aria-selected="true"] { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+
+.dd-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+@media (max-width: 820px) { .dd-grid-2 { grid-template-columns: 1fr; } }
+
+/* Хронология чёрного ящика */
+.dd-tl { display: grid; gap: 6px; }
+.dd-tl-row { display: grid; grid-template-columns: 74px 104px 1fr; gap: 10px; align-items: baseline; padding: 7px 10px; border-radius: 9px; background: var(--surface-2); border-left: 3px solid var(--axis); font-size: 12.5px; }
+.dd-tl-row.bad { border-left-color: var(--bad); background: var(--bad-bg); }
+.dd-tl-row.warn { border-left-color: var(--warn); background: var(--warn-bg); }
+.dd-tl-row.good { border-left-color: var(--good); }
+.dd-tl-time { font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
+.dd-tl-src { font-weight: 650; font-size: 11.5px; }
+@media (max-width: 560px) { .dd-tl-row { grid-template-columns: 1fr; gap: 2px; } }
+
+/* Таблицы маршрутов / NRPT / PID / Event Log */
+.dd-tbl-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; }
+table.dd-tbl { width: 100%; border-collapse: collapse; font-size: 12px; }
+table.dd-tbl th { text-align: left; padding: 7px 10px; background: var(--surface-2); color: var(--muted); font-weight: 600; border-bottom: 1px solid var(--line); white-space: nowrap; }
+table.dd-tbl td { padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+table.dd-tbl tr:last-child td { border-bottom: 0; }
+table.dd-tbl tr.hi-bad td { background: var(--bad-bg); }
+table.dd-tbl tr.hi-warn td { background: var(--warn-bg); }
+
+/* Просмотр логов клиентов */
+.dd-log-box { background: var(--surface-2); border: 1px solid var(--line); border-radius: 10px; padding: 12px; font-family: var(--mono); font-size: 11.5px; line-height: 1.55; overflow-x: auto; white-space: pre; max-height: 250px; overflow-y: auto; }
+.dd-log-bad { color: var(--bad); font-weight: 600; }
+.dd-log-warn { color: var(--warn); font-weight: 600; }
+.dd-log-mask { color: var(--accent); }
+
+/* Панель UAC в #admin */
+.dd-uac { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 13px 15px; border-radius: 11px; background: var(--surface-2); border: 1px dashed var(--axis); }
+.dd-uac-info { display: grid; gap: 3px; max-width: 720px; }
+.dd-uac-info b { font-size: 13.5px; }
+.dd-uac-info span { font-size: 12px; color: var(--muted); }
+.dd-toast { font-size: 12px; color: var(--good); font-weight: 600; }
+</style>
+</head>
+<body>
+<div class="dd-wrap">
+  <header class="dd-topbar">
+    <div>
+      <h1>Прототип v0.18: Расширенная диагностика VPN, «чёрный ящик» и #admin</h1>
+      <p>Два варианта экрана включения для сотрудника (Настройки / Диагностика) + новая вкладка «Сеть и клиенты» и кнопка «Сисадминский снимок (UAC)» в #admin. Все данные обезличены.</p>
+    </div>
+    <div class="dd-ctrls">
+      <div class="dd-seg" role="group" aria-label="Ситуация">
+        <button type="button" data-sit="off" aria-pressed="true">1. Выключено</button>
+        <button type="button" data-sit="active" aria-pressed="false">2. Активно (24 ч)</button>
+        <button type="button" data-sit="conflict" aria-pressed="false">3. Конфликт NRPT</button>
+        <button type="button" data-sit="gpo" aria-pressed="false">4. Откат / GPO</button>
+      </div>
+      <div class="dd-seg" role="group" aria-label="Тема">
+        <button type="button" data-theme-btn="light" aria-pressed="true">Светлая</button>
+        <button type="button" data-theme-btn="dark" aria-pressed="false">Тёмная</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- ЧАСТЬ 1: ДЛЯ СОТРУДНИКА -->
+  <section class="dd-sec">
+    <div class="dd-sec-hd">
+      <div>
+        <h2>Часть 1. Включение «Расширенной диагностики» сотрудником</h2>
+        <p class="dd-sub">Выбери компоновку: подробный контроль опций (Вариант A) или быстрые пресеты в один клик (Вариант B).</p>
+      </div>
+      <span class="dd-pill accent" id="sitPill">✓ Ситуация: обычный день</span>
+    </div>
+
+    <div class="dd-win">
+      <div class="dd-win-bar">
+        <div class="dd-brand">
+          <span class="dd-badge-score" id="winScore">99</span>
+          <span>Domini VPN Monitor</span>
+          <span style="color:var(--faint);font-weight:400;font-size:12px">v0.18.0</span>
+        </div>
+        <div class="dd-nav">
+          <span>Сейчас</span>
+          <span>История</span>
+          <span>Защита</span>
+          <span class="active">Настройки</span>
+          <span>AI-агент</span>
+          <span>Админ</span>
+        </div>
+      </div>
+
+      <div class="dd-win-body">
+        <!-- Контекстная плашка сверху окна -->
+        <div class="dd-banner" id="topBanner" hidden>
+          <div class="dd-banner-left">
+            <span class="dd-pulse" aria-hidden="true"></span>
+            <div id="topBannerText"></div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button type="button" class="dd-btn sm ghost" id="bannerAction1">Создать заявку с записью</button>
+            <button type="button" class="dd-btn sm danger" id="bannerAction2">Отключить и откатить</button>
+          </div>
+        </div>
+
+        <div class="dd-variants">
+          <!-- ВАРИАНТ A -->
+          <div class="dd-card selected">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+              <h3>Вариант A — Карточка в «Настройках» <span class="dd-rec">Рекомендую</span></h3>
+              <span class="dd-pill idle" id="varAStatus">– Выключено</span>
+            </div>
+            <p class="dd-sub">Для плавающих обрывов Happ / OpenVPN: включает локальный «чёрный ящик» на 24 часа и при необходимости подробные логи клиентов, затем сам всё откатывает.</p>
+
+            <div class="dd-opt-list">
+              <label class="dd-opt">
+                <input type="checkbox" checked disabled>
+                <div>
+                  <b>Чёрный ящик Windows (всегда в режиме, без прав админа)</b>
+                  <span>Пишет только моменты изменений раз в 5 с: смена маршрутов, падение адаптера VPN, правила NRPT, сон ПК и перезапуск PID.</span>
+                </div>
+              </label>
+              <label class="dd-opt">
+                <input type="checkbox" id="optOvpn" checked>
+                <div>
+                  <b>OpenVPN GUI: сохранять историю лога и уровень verb 4</b>
+                  <span>Ставит <code>log_append = 1</code> и <code>verb 4</code> с резервной копией <code>.ovpn</code>. После отключения всё вернётся как было.</span>
+                </div>
+              </label>
+              <label class="dd-opt warn">
+                <input type="checkbox" id="optHapp">
+                <div>
+                  <b>Happ: расширенный debug-лог ядра (по желанию)</b>
+                  <span>⚠ Ядро пишет обращения к доменам. При сборке пакета все внешние домены автоматически заменяются на <code>[ext-domain]</code>, ключи подписок не читаются.</span>
+                </div>
+              </label>
+            </div>
+
+            <div class="dd-priv">
+              <div class="dd-priv-box good">
+                <b>✓ Попадёт в пакет поддержки</b>
+                <ul>
+                  <li>Снимок маршрутов, DNS, NRPT и PID в момент обрыва</li>
+                  <li>События сна, крашей и сети Windows (24–48 ч)</li>
+                  <li>Очищенные хвосты <code>happd.log</code> / <code>agent.log</code> / <code>openvpn.log</code></li>
+                </ul>
+              </div>
+              <div class="dd-priv-box bad">
+                <b>✕ Никогда не собирается</b>
+                <ul>
+                  <li>Пароли AD, токены, <code>subs.db</code> и ссылки подписок VPN</li>
+                  <li>Приватные ключи и сертификаты из <code>.ovpn</code></li>
+                  <li>История браузера и личные внешние домены</li>
+                </ul>
+              </div>
+            </div>
+
+            <div class="dd-foot">
+              <div class="dd-dur" role="group" aria-label="Срок">
+                <span>Срок:</span>
+                <button type="button" data-dur="4h" aria-pressed="false">4 ч</button>
+                <button type="button" data-dur="24h" aria-pressed="true">24 ч</button>
+                <button type="button" data-dur="manual" aria-pressed="false">До выкл.</button>
+              </div>
+              <div style="display:flex;gap:8px;align-items:center">
+                <span class="dd-toast" id="varAToast"></span>
+                <button type="button" class="dd-btn" id="varABtn">Включить на 24 ч</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- ВАРИАНТ B -->
+          <div class="dd-card">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+              <h3>Вариант B — Быстрые пресеты (1 клик)</h3>
+              <span class="dd-pill idle" id="varBStatus">– Выключено</span>
+            </div>
+            <p class="dd-sub">Меньше галочек: сотрудник выбирает один из двух понятных уровней, а детали приватности и отката свёрнуты в спойлер.</p>
+
+            <div class="dd-presets" role="group" aria-label="Пресет диагностики">
+              <button type="button" class="dd-preset" data-preset="std" aria-pressed="true">
+                <b>Стандарт (без правки VPN)</b>
+                <small>Только «чёрный ящик» Windows + перехват логов в момент обрыва. Нулевой риск для клиентов VPN.</small>
+              </button>
+              <button type="button" class="dd-preset" data-preset="max" aria-pressed="false">
+                <b>Максимум (+ логи клиентов)</b>
+                <small>Чёрный ящик + <code>log_append/verb 4</code> для OpenVPN GUI + debug Happ с маскированием доменов.</small>
+              </button>
+            </div>
+
+            <details style="background:var(--surface-2);border:1px solid var(--line);border-radius:10px;padding:9px 12px;font-size:12.5px">
+              <summary style="cursor:pointer;font-weight:600">Что запишем и как защищаем личные данные</summary>
+              <p style="margin:8px 0 0;color:var(--muted)">Ключи подписок, пароли и <code>.ovpn</code>-сертификаты не читаются. Все внешние домены в логах заменяются на <code>[ext-domain]</code>. Через 24 часа режим сам выключится, а настройки OpenVPN GUI / Happ откатятся по резервной копии.</p>
+            </details>
+
+            <div style="padding:10px 12px;border-radius:10px;background:var(--surface-2);border:1px solid var(--line);font-size:12.5px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap">
+              <span style="color:var(--muted)">Также ссылка-подсказка в окне <b>«Создать заявку»</b>:</span>
+              <span style="color:var(--accent);font-weight:600">«VPN рвётся случайно? Включить запись на 24 ч →»</span>
+            </div>
+
+            <div class="dd-foot">
+              <span style="font-size:12px;color:var(--muted)" id="varBHint">Автоотключение через 24 ч · файлы удалятся через 7 дн.</span>
+              <button type="button" class="dd-btn" id="varBBtn">Включить запись</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ЧАСТЬ 2: МОДАЛКА #ADMIN -->
+  <section class="dd-sec">
+    <div class="dd-sec-hd">
+      <div>
+        <h2>Часть 2. Вкладка «Сеть и клиенты» в модалке #admin + кнопка UAC</h2>
+        <p class="dd-sub">Пример разбора обезличенного тикета: тикет создан в 14:42 (когда VPN уже работает), но «чёрный ящик» сохранил точный снимок утреннего обрыва в 10:08.</p>
+      </div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap">
+        <span class="dd-pill bad">✕ Конфликт 4 VPN + NRPT</span>
+        <span class="dd-pill warn">! Снимок обрыва: 10:08</span>
+      </div>
+    </div>
+
+    <div class="dd-adm-tabs" role="tablist">
+      <button type="button" role="tab" data-admtab="moment" aria-selected="true">Снимок момента обрыва (10:08)</button>
+      <button type="button" role="tab" data-admtab="events" aria-selected="false">События Windows (24 ч)</button>
+      <button type="button" role="tab" data-admtab="logs" aria-selected="false">Логи клиентов (3)</button>
+    </div>
+
+    <!-- Подтаб 1: Момент обрыва -->
+    <div id="admMoment" style="display:grid;gap:14px">
+      <div>
+        <h3 style="margin:0 0 8px;font-size:14px">Хронология «чёрного ящика» (<code>deep-trace.jsonl</code>)</h3>
+        <div class="dd-tl">
+          <div class="dd-tl-row warn"><span class="dd-tl-time">10:08:11.2</span><span class="dd-tl-src">NRPT / OpenVPN</span><span>Появилось правило <code>OpenVPNDNSRouting-17088</code>; в <code>agent.log</code> включён WFP-фильтр блокировки DNS сторонних приложений</span></div>
+          <div class="dd-tl-row bad"><span class="dd-tl-time">10:08:12.4</span><span class="dd-tl-src">NotifyIpInterface</span><span>Адаптер <code>happ-xray</code> (Happ Tunnel) перешёл <code>Up → Down</code> (InOctets замер на 0)</span></div>
+          <div class="dd-tl-row bad"><span class="dd-tl-time">10:08:12.9</span><span class="dd-tl-src">NotifyRouteChange2</span><span>Маршрут на <code>1.2.3.4/32</code> сменился <code>happ-xray → Ethernet</code> (метрика 25)</span></div>
+          <div class="dd-tl-row bad"><span class="dd-tl-time">10:08:19.5</span><span class="dd-tl-src">Снимок обрыва</span><span>Сохранён кольцевой снимок #1: Confluence/Jira/SVN → DNS <code>1.2.3.4</code> (14 мс) → <code>TCP timed out</code> через <code>Ethernet</code></span></div>
+          <div class="dd-tl-row good"><span class="dd-tl-time">10:21:04.1</span><span class="dd-tl-src">NotifyIpInterface</span><span><code>happ-xray</code> снова <code>Up</code> (PID <code>xray.exe</code> сменился 8140 → 14920), офис отвечает</span></div>
+        </div>
+      </div>
+
+      <div class="dd-grid-2">
+        <div>
+          <h3 style="margin:0 0 8px;font-size:14px">Маршруты и правила NRPT в момент обрыва</h3>
+          <div class="dd-tbl-wrap">
+            <table class="dd-tbl">
+              <thead><tr><th>Назначение / Правило</th><th>Интерфейс / Источник</th><th>Метрика / Детали</th></tr></thead>
+              <tbody>
+                <tr class="hi-bad"><td><code>1.2.3.4/32</code> (fake-ip)</td><td><code>Ethernet</code> (мимо VPN!)</td><td>Метрика 25 · <code>happ-xray</code> отсутствует</td></tr>
+                <tr><td><code>0.0.0.0/0</code></td><td><code>Ethernet</code> (<code>&lt;LAN_GW&gt;</code>)</td><td>Метрика 25, MTU 1500</td></tr>
+                <tr class="hi-warn"><td>NRPT <code>OpenVPNDNSRouting-17088</code></td><td>OpenVPN Connect Agent</td><td>Активное правило DNS при работе Happ</td></tr>
+                <tr><td>DNS адаптера <code>Ethernet</code></td><td>DHCP <code>192.168.x.1</code></td><td>Залипший fake-DNS не обнаружен</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div>
+          <h3 style="margin:0 0 8px;font-size:14px">Процессы VPN и счётчики (PID / старт)</h3>
+          <div class="dd-tbl-wrap">
+            <table class="dd-tbl">
+              <thead><tr><th>Процесс</th><th>PID</th><th>Запущен</th><th>Порты / статус</th></tr></thead>
+              <tbody>
+                <tr><td><code>Happ.exe</code></td><td>4120</td><td>09:00</td><td>GUI активен</td></tr>
+                <tr class="hi-warn"><td><code>xray.exe</code></td><td>14920</td><td>10:21 (перезапуск!)</td><td><code>127.0.0.1:10808 LISTEN</code></td></tr>
+                <tr class="hi-bad"><td><code>agent_ovpnconnect.exe</code></td><td>17088</td><td>вчера</td><td>Служба активна (конфликт WFP/NRPT)</td></tr>
+                <tr class="hi-warn"><td><code>AmneziaVPN.exe</code> / <code>Outline</code></td><td>6310 / 7742</td><td>09:01</td><td>Запущены в фоне (лишние клиенты)</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Подтаб 2: События Windows -->
+    <div id="admEvents" hidden style="display:grid;gap:12px">
+      <div style="display:flex;gap:6px;flex-wrap:wrap">
+        <span class="dd-pill good">✓ System: доступен</span>
+        <span class="dd-pill good">✓ Application: доступен</span>
+        <span class="dd-pill good">✓ NetworkProfile: доступен</span>
+        <span class="dd-pill good">✓ WLAN-AutoConfig: доступен</span>
+        <span class="dd-pill idle" id="evDnsPill">– DNS-Client/Operational: выключен в ОС</span>
+      </div>
+      <div class="dd-tbl-wrap">
+        <table class="dd-tbl">
+          <thead><tr><th>Время</th><th>Канал</th><th>Источник / ID</th><th>Событие</th></tr></thead>
+          <tbody>
+            <tr class="hi-warn"><td>10:08:12</td><td>NetworkProfile</td><td>ID 10001</td><td>Отключена сеть на адаптере <code>happ-xray</code> (Happ Tunnel)</td></tr>
+            <tr class="hi-bad"><td>10:08:14</td><td>System</td><td>DNS-Client / 1014</td><td>Истекло время ожидания разрешения имени для корпоративного хоста</td></tr>
+            <tr><td>09:00:05</td><td>System</td><td>Power-Troubleshooter / 1</td><td>Выход из сна (за 1 ч 08 мин до обрыва — сон не причина)</td></tr>
+            <tr><td>вчера 23:10</td><td>System</td><td>Kernel-Power / 506</td><td>Вход в Modern Standby (совпал с ночным простоем VPN)</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Подтаб 3: Логи клиентов -->
+    <div id="admLogs" hidden style="display:grid;gap:10px">
+      <div class="dd-seg" role="group" aria-label="Выбор лога клиента">
+        <button type="button" data-clog="happ" aria-pressed="true">happd.log (42 КБ)</button>
+        <button type="button" data-clog="ovpnc" aria-pressed="false">OpenVPN Connect agent.log (68 КБ)</button>
+        <button type="button" data-clog="ovpng" aria-pressed="false">OpenVPN GUI (не найден)</button>
+      </div>
+      <div class="dd-log-box" id="clientLogView"></div>
+    </div>
+
+    <!-- Локальная кнопка Сисадминского снимка (UAC) -->
+    <div class="dd-uac">
+      <div class="dd-uac-info">
+        <b>Сисадминский снимок этой машины (потребуется UAC)</b>
+        <span>Разово собирает данные, недоступные обычному пользователю: фильтры Windows Filtering Platform (<code>netsh wfp show filters</code>), диагностику <code>happ-diag.exe</code> и статус <code>DNS-Client/Operational</code>. Результат сразу открывается в модалке и может быть приложен к тикету.</span>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <span class="dd-toast" id="uacToast"></span>
+        <button type="button" class="dd-btn warn" id="uacBtn">🛡 Снять сисадминский снимок (UAC)</button>
+      </div>
+    </div>
+  </section>
+</div>
+
+<script>
+(() => {
+  const root = document.documentElement;
+  const setTheme = (t) => {
+    root.dataset.theme = t;
+    document.querySelectorAll("[data-theme-btn]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.themeBtn === t)));
+  };
+  document.querySelectorAll("[data-theme-btn]").forEach(b => b.addEventListener("click", () => setTheme(b.dataset.themeBtn)));
+
+  const LOGS = {
+    happ: [
+      { t: "info", s: "2026-12-07 10:07:55 [happd] tun=happ-xray stack=system mtu=1500 auto_route=true strict_route=true" },
+      { t: "warn", s: "2026-12-07 10:08:11 [happd] dns query [ext-domain] -> timeout after 2000ms (WFP/NRPT interference suspected)" },
+      { t: "bad",  s: "2026-12-07 10:08:12 [happd] ERROR wintun session closed unexpectedly (code=0x000003e3), tearing down happ-xray" },
+      { t: "info", s: "2026-12-07 10:08:13 [happd] subscription check: https://[REDACTED] -> skipped (offline)" },
+      { t: "info", s: "2026-12-07 10:21:03 [happd] restart core xray.exe (pid=14920), adapter happ-xray UP" },
+    ],
+    ovpnc: [
+      { t: "info", s: "2026-12-07 10:08:10 [ovpnagent] IPHelper: add route 0.0.0.0/1 metric=10" },
+      { t: "warn", s: "2026-12-07 10:08:11 [ovpnagent] NRPT::ActionCreate pid=[17088] domains=[corp] id=[OpenVPNDNSRouting-17088]" },
+      { t: "bad",  s: "2026-12-07 10:08:11 [ovpnagent] WFP: block IPv4 DNS requests from other apps (enabled)" },
+      { t: "info", s: "2026-12-07 10:08:15 [ovpnagent] TUN CONFIRM ok; profile=[REDACTED]" },
+    ],
+    ovpng: [
+      { t: "info", s: "OpenVPN GUI на этой машине не установлен (реестр HKCU\\Software\\OpenVPN-GUI отсутствует)." },
+    ],
+  };
+
+  function renderLog(key) {
+    const box = document.getElementById("clientLogView");
+    box.replaceChildren();
+    (LOGS[key] || []).forEach(line => {
+      const div = document.createElement("div");
+      if (line.t === "bad") div.className = "dd-log-bad";
+      else if (line.t === "warn") div.className = "dd-log-warn";
+      div.textContent = line.s;
+      box.appendChild(div);
+    });
+    document.querySelectorAll("[data-clog]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.clog === key)));
+  }
+  document.querySelectorAll("[data-clog]").forEach(b => b.addEventListener("click", () => renderLog(b.dataset.clog)));
+  renderLog("happ");
+
+  // Подтабы #admin
+  const admPanels = { moment: "admMoment", events: "admEvents", logs: "admLogs" };
+  document.querySelectorAll("[data-admtab]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const k = btn.dataset.admtab;
+      document.querySelectorAll("[data-admtab]").forEach(b => b.setAttribute("aria-selected", String(b.dataset.admtab === k)));
+      Object.entries(admPanels).forEach(([key, id]) => { document.getElementById(id).hidden = key !== k; });
+    });
+  });
+
+  // Переключатели длительности и пресетов
+  let dur = "24 ч";
+  document.querySelectorAll("[data-dur]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll("[data-dur]").forEach(b => b.setAttribute("aria-pressed", String(b === btn)));
+      dur = btn.textContent;
+      if (currentSit === "off") document.getElementById("varABtn").textContent = dur === "До выкл." ? "Включить до выключения" : `Включить на ${dur}`;
+    });
+  });
+  document.querySelectorAll("[data-preset]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll("[data-preset]").forEach(b => b.setAttribute("aria-pressed", String(b === btn)));
+    });
+  });
+
+  // Ситуации из таблицы состояний
+  let currentSit = "off";
+  function setSituation(sit) {
+    currentSit = sit;
+    document.querySelectorAll("[data-sit]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.sit === sit)));
+    const pill = document.getElementById("sitPill");
+    const banner = document.getElementById("topBanner");
+    const bText = document.getElementById("topBannerText");
+    const score = document.getElementById("winScore");
+    const aSt = document.getElementById("varAStatus");
+    const bSt = document.getElementById("varBStatus");
+    const aBtn = document.getElementById("varABtn");
+    const bBtn = document.getElementById("varBBtn");
+    const dnsPill = document.getElementById("evDnsPill");
+
+    banner.className = "dd-banner";
+    score.className = "dd-badge-score";
+    score.textContent = "99";
+    dnsPill.className = "dd-pill idle";
+    dnsPill.textContent = "– DNS-Client/Operational: выключен в ОС";
+
+    if (sit === "off") {
+      pill.className = "dd-pill accent";
+      pill.textContent = "✓ Ситуация: обычный день (режим выключен)";
+      banner.hidden = true;
+      aSt.className = bSt.className = "dd-pill idle";
+      aSt.textContent = bSt.textContent = "– Выключено";
+      aBtn.className = bBtn.className = "dd-btn";
+      aBtn.textContent = dur === "До выкл." ? "Включить до выключения" : `Включить на ${dur}`;
+      bBtn.textContent = "Включить запись";
+    } else if (sit === "active") {
+      pill.className = "dd-pill good";
+      pill.textContent = "✓ Ситуация: запись активна (24 ч)";
+      banner.hidden = false;
+      bText.textContent = "Расширенная диагностика активна · осталось 21 ч 40 мин · поймано 2 события обрыва (48 КБ). После срока всё откатится само.";
+      aSt.className = bSt.className = "dd-pill good";
+      aSt.textContent = bSt.textContent = "✓ Активно · 21 ч 40 м";
+      aBtn.className = bBtn.className = "dd-btn danger";
+      aBtn.textContent = "Отключить и откатить";
+      bBtn.textContent = "Остановить запись";
+    } else if (sit === "conflict") {
+      pill.className = "dd-pill bad";
+      pill.textContent = "✕ Ситуация: конфликт Happ + OpenVPN Connect (NRPT)";
+      score.className = "dd-badge-score bad";
+      score.textContent = "!";
+      banner.hidden = false;
+      banner.className = "dd-banner bad";
+      bText.textContent = "Запущены Happ и OpenVPN Connect — правило DNS (OpenVPNDNSRouting-17088) конфликтует с туннелем. Закройте лишний VPN-клиент.";
+      aSt.className = bSt.className = "dd-pill good";
+      aSt.textContent = bSt.textContent = "✓ Снимок обрыва сохранён";
+      aBtn.className = bBtn.className = "dd-btn";
+      aBtn.textContent = "Создать заявку с записью";
+      bBtn.textContent = "Создать заявку с записью";
+    } else if (sit === "gpo") {
+      pill.className = "dd-pill warn";
+      pill.textContent = "! Ситуация: корпоративный GPO / частичный откат";
+      banner.hidden = false;
+      banner.className = "dd-banner warn";
+      bText.textContent = "Режим завершён по таймеру. OpenVPN GUI откачен (бэкап совпал). Канал System Event Log ограничен GPO (access_denied) — остальные данные собраны.";
+      aSt.className = bSt.className = "dd-pill warn";
+      aSt.textContent = bSt.textContent = "! Завершено · 1 канал GPO";
+      aBtn.className = bBtn.className = "dd-btn ghost";
+      aBtn.textContent = "Включить снова";
+      bBtn.textContent = "Включить снова";
+      dnsPill.className = "dd-pill warn";
+      dnsPill.textContent = "! System Event Log: access_denied (GPO)";
+    }
+  }
+  document.querySelectorAll("[data-sit]").forEach(b => b.addEventListener("click", () => setSituation(b.dataset.sit)));
+  document.getElementById("varABtn").addEventListener("click", () => setSituation(currentSit === "off" ? "active" : "off"));
+  document.getElementById("varBBtn").addEventListener("click", () => setSituation(currentSit === "off" ? "active" : "off"));
+  document.getElementById("bannerAction2").addEventListener("click", () => setSituation("off"));
+  document.getElementById("uacBtn").addEventListener("click", () => {
+    document.getElementById("uacToast").textContent = "✓ Запрос UAC → собрано: wfp_filters.xml (114 КБ), happ-diag.zip (86 КБ)";
+  });
+  setSituation("off");
+})();
+</script>
+</body>
+</html>
