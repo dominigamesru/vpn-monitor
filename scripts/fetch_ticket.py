@@ -257,6 +257,12 @@ def detect_flags(issue: dict, diag: dict | None, log_text: str) -> list[str]:
         if sec.get("status") in ("warn", "bad"):
             flags.append(f"Защита ПК ({sec.get('status')}): {sec.get('jira_line') or sec.get('title')}")
 
+        # Несколько одновременно запущенных VPN-клиентов
+        inst_vpns = ((env.get("vpn") or {}).get("installed")) or []
+        running_vpns = [v.get("name") for v in inst_vpns if v.get("running") and v.get("name")]
+        if len(running_vpns) >= 2:
+            flags.append(f"Одновременно запущены {len(running_vpns)} VPN-клиента: {', '.join(running_vpns)} (возможен конфликт маршрутов/Wintun)")
+
     if "io: unexpected end of file" in blob.lower() or "io: unexpected end of file" in log_text.lower():
         flags.append("Зафиксирована ошибка «io: unexpected end of file» (обрыв соединения при отправке в Jira)")
 

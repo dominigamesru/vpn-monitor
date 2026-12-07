@@ -564,6 +564,48 @@ pub fn analyze_red_flags(diag: &Value, log_text: &str) -> Vec<RedFlag> {
             });
         }
     }
+    if let Some(installed_vpns) = env["vpn"]["installed"].as_array() {
+        let running_vpns: Vec<&str> = installed_vpns
+            .iter()
+            .filter(|v| v["running"].as_bool() == Some(true))
+            .filter_map(|v| v["name"].as_str())
+            .collect();
+        if running_vpns.len() >= 2 {
+            flags.push(RedFlag {
+                level: "warn".into(),
+                title: format!(
+                    "Одновременно запущены {} VPN-клиента",
+                    running_vpns.len()
+                ),
+                detail: format!(
+                    "В фоне работают: {} — возможен конфликт TUN-драйверов и маршрутов Windows. Оставьте один.",
+                    running_vpns.join(", ")
+                ),
+            });
+        }
+    }
+    if let Some(sec) = diag.get("security").filter(|v| v.is_object()) {
+        let sst = sec["status"].as_str().unwrap_or("");
+        if sst == "bad" || sst == "warn" {
+            let line = sec["jira_line"]
+                .as_str()
+                .or_else(|| sec["subtitle"].as_str())
+                .or_else(|| sec["title"].as_str())
+                .unwrap_or("проверьте вкладку «Защита»");
+            flags.push(RedFlag {
+                level: sst.into(),
+                title: format!(
+                    "Защита ПК ({})",
+                    if sst == "bad" {
+                        "есть риск"
+                    } else {
+                        "внимание"
+                    }
+                ),
+                detail: line.to_string(),
+            });
+        }
+    }
     let net_cur = &env["network"]["current"];
     if net_cur["kind"].as_str() == Some("wifi")
         && let Some(sig) = net_cur["signal"].as_u64()

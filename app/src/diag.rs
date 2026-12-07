@@ -713,7 +713,9 @@ fn diag_url(
                     .map(str::to_string)
             };
             let who = h("X-AUSERNAME").filter(|u| u != "anonymous");
-            let cf_challenge = h("cf-mitigated").as_deref() == Some("challenge");
+            let cf_challenge = h("cf-mitigated").as_deref() == Some("challenge")
+                || h("x-amz-cf-id").is_some()
+                || h("Server").is_some_and(|s| s.to_ascii_lowercase().contains("cloudfront"));
             let mut info = format!("HTTP {status} за {ms} мс");
             if final_uri != net::sanitize_url(url) {
                 info += &format!(", перенаправило на {final_uri}");
