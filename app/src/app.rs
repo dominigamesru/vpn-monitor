@@ -372,6 +372,7 @@ pub fn run(replace: bool, first_run: bool, quiet: bool) {
     );
     spawn_security(shared.clone());
     spawn_admin_check(shared.clone());
+    spawn_deep_diag(dir.clone(), shared.clone());
     let api_url = lock(&shared).api_url.clone();
     // Для WebView2 всегда используем 127.0.0.1 (надежнее без DNS); браузер пользователя открывает красивый domini-vpn.localhost
     let flyout_url = api_url
@@ -1168,6 +1169,39 @@ fn spawn_checker(
             }
             // 0.9.10: проверка увидела зелёным то, что сторожилось с уведомлением, — снять и сообщить сразу
             settle_watches(&snap, &shared);
+            // 0.18.0: кольцевой снимок момента обрыва VPN (Уровень 1 — всегда без UAC)
+            if matches!(
+                snap.verdict.badge,
+                vpn_monitor::score::Badge::NoVpn | vpn_monitor::score::Badge::Score(_)
+            ) && (matches!(snap.verdict.badge, vpn_monitor::score::Badge::NoVpn)
+                || snap.verdict.color == Color::Red)
+                && !snap.waking
+            {
+                let d_dir = lock(&shared).dir.clone();
+                let reason = snap
+                    .route
+                    .as_ref()
+                    .and_then(|r| r.why)
+                    .unwrap_or("vpn_drop")
+                    .to_string();
+                let badge = if matches!(snap.verdict.badge, vpn_monitor::score::Badge::NoVpn) {
+                    "novpn".to_string()
+                } else {
+                    "red".to_string()
+                };
+                let cl = snap.client.as_ref().map(|c| c.name.clone());
+                std::thread::spawn(move || {
+                    let net_stack = vpn_monitor::deep_diag::collect_network_stack();
+                    vpn_monitor::deep_diag::record_incident_snapshot(
+                        &d_dir,
+                        &reason,
+                        &badge,
+                        cl,
+                        net_stack,
+                        vec![],
+                    );
+                });
+            }
             // уведомления: только о подтверждённой смене состояния и с лимитами (notify.rs)
             let (prefs, paused, tone, taskbar_anim_on, onboarded, visible_world_ids) = {
                 let sh = lock(&shared);
@@ -1589,6 +1623,90 @@ fn spawn_announce(base_url: String, dir: PathBuf, shared: SharedRef) {
                 }
             }
             std::thread::sleep(vpn_monitor::announce::PERIOD);
+        }
+    });
+}
+
+/// Фоновый цикл «Расширенной диагностики» (v0.18.0):
+/// - раз в 5 с при активном режиме снимает лёгкий Win32-снимок (PID VPN, адаптеры, маршрут 1.2.3.4, NRPT)
+///   и дописывает только дельты в `deep-trace.jsonl`;
+/// - по истечении срока (3 ч / 24 ч) автоматически выключает режим, откатывает настройки клиентов,
+///   отправляет пакет в Jira Service Desk (если включено) и показывает уведомление-бабл пользователю.
+fn spawn_deep_diag(dir: PathBuf, shared: SharedRef) {
+    std::thread::spawn(move || {
+        let mut prev_state: Option<vpn_monitor::deep_diag::NetworkStackSnapshot> = None;
+        loop {
+            let now = vpn_monitor::metrics::now_ms();
+            let (enabled, until_ms, auto_send, dur_h) = {
+                let sh = lock(&shared);
+                (
+                    sh.prefs.deep_diag.enabled,
+                    sh.prefs.deep_diag.until_ms,
+                    sh.prefs.deep_diag.auto_send_ticket,
+                    sh.prefs.deep_diag.duration_hours,
+                )
+            };
+            if !enabled {
+                prev_state = None;
+                vpn_monitor::deep_diag::prune_old_trace(&dir, now);
+                std::thread::sleep(Duration::from_secs(15));
+                continue;
+            }
+            if let Some(until) = until_ms
+                && now >= until
+            {
+                info!(
+                    "deep-diag",
+                    "срок расширенной диагностики истёк — останавливаю и откатываю"
+                );
+                let _ = crate::api::stop_deep_diag(&shared, false);
+                prev_state = None;
+                if auto_send {
+                    match crate::api::auto_send_deep_diag_ticket(&shared, dur_h) {
+                        Ok(created) => {
+                            {
+                                let mut sh = lock(&shared);
+                                sh.prefs.deep_diag.last_auto_ticket_key = Some(created.key.clone());
+                                sh.prefs.deep_diag.last_auto_ticket_url = Some(created.url.clone());
+                                let _ = sh.prefs.save(&dir);
+                            }
+                            let _ = win::toast(
+                                "Расширенная диагностика завершена",
+                                &format!(
+                                    "Отчёт автоматически отправлен в поддержку ({}). Ссылка на тикет появилась в меню трея.",
+                                    created.key
+                                ),
+                            );
+                        }
+                        Err(e) => {
+                            warn!("deep-diag", "авто-отправка тикета не удалась: {e}");
+                            let _ = win::toast(
+                                "Расширенная диагностика завершена",
+                                &format!(
+                                    "Запись остановлена, настройки откачены. Авто-отправка не прошла ({e}) — отправьте пакет из «Настроек»."
+                                ),
+                            );
+                        }
+                    }
+                } else {
+                    let _ = win::toast(
+                        "Расширенная диагностика завершена",
+                        "Запись остановлена, настройки VPN-клиентов возвращены в исходное состояние.",
+                    );
+                }
+                std::thread::sleep(Duration::from_secs(15));
+                continue;
+            }
+
+            let cur = vpn_monitor::deep_diag::collect_network_stack();
+            if let Some(prev) = &prev_state {
+                let deltas = vpn_monitor::deep_diag::diff_network_stacks(prev, &cur, now);
+                if !deltas.is_empty() {
+                    vpn_monitor::deep_diag::append_trace_deltas(&dir, &deltas);
+                }
+            }
+            prev_state = Some(cur);
+            std::thread::sleep(Duration::from_secs(5));
         }
     });
 }

@@ -299,6 +299,9 @@ pub struct Prefs {
     /// 0.13.0: клиент был удалён (история и тикеты сохранены, но при повторной установке обязательно запустить мастер).
     #[serde(default)]
     pub uninstalled: bool,
+    /// 0.18.0: режим «Расширенная диагностика» (таймер 3 ч / 24 ч, «чёрный ящик», авто-отправка и откат).
+    #[serde(default)]
+    pub deep_diag: crate::deep_diag::DeepDiagPrefs,
 }
 
 impl Default for Prefs {
@@ -327,6 +330,7 @@ impl Default for Prefs {
             security_tray_block: false,
             world_visible: None,
             uninstalled: false,
+            deep_diag: crate::deep_diag::DeepDiagPrefs::default(),
         }
     }
 }

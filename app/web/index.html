@@ -413,6 +413,36 @@ pre.log { background: var(--surface-2); border-radius: 10px; padding: 12px; over
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
   .news { margin: 6px 0 0; padding-left: 18px; color: var(--muted); }
   .news li { margin: 2px 0; }
+/* 0.18.0: Расширенная диагностика (Вариант A), запущенные службы, вкладка #admin «Сеть и клиенты», UAC */
+.dd-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 11px 14px; border-radius: 12px; background: color-mix(in srgb, var(--accent) 12%, var(--surface)); border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--line)); margin-bottom: 14px; font-size: 13px; }
+.dd-banner .dd-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--accent); flex: none; box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 22%, transparent); }
+.dd-opts { display: grid; gap: 8px; margin: 12px 0; }
+.dd-opt { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--line); font-size: 12.5px; cursor: pointer; }
+.dd-opt.warn { border-color: color-mix(in srgb, var(--warn) 45%, var(--line)); background: var(--warn-bg); }
+.dd-opt input[type="checkbox"] { margin-top: 2px; accent-color: var(--accent); width: 15px; height: 15px; flex: none; }
+.dd-opt b { display: block; font-size: 13px; color: var(--ink); }
+.dd-opt span { display: block; color: var(--muted); margin-top: 2px; }
+.dd-priv { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 10px 0 12px; font-size: 12px; }
+@media (max-width: 640px) { .dd-priv { grid-template-columns: 1fr; } }
+.dd-priv-box { padding: 10px 12px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--line); }
+.dd-priv-box b { display: block; margin-bottom: 4px; font-size: 12.5px; }
+.dd-priv-box.good b { color: var(--good); }
+.dd-priv-box.bad b { color: var(--bad); }
+.dd-priv-box ul { margin: 0; padding-left: 16px; color: var(--muted); display: grid; gap: 2px; }
+.dd-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+.dd-dur { display: inline-flex; gap: 5px; align-items: center; font-size: 12.5px; color: var(--muted); }
+.dd-dur button { border: 1px solid var(--line); background: var(--surface-2); color: var(--ink); font: inherit; font-size: 12px; padding: 5px 10px; border-radius: 8px; cursor: pointer; }
+.dd-dur button[aria-pressed="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--surface)); color: var(--accent); font-weight: 600; }
+.dd-uac { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; border-radius: 11px; background: var(--surface-2); border: 1px dashed var(--axis); margin-top: 12px; }
+.dd-tl { display: grid; gap: 6px; }
+.dd-tl-row { display: grid; grid-template-columns: 78px 115px 1fr; gap: 10px; align-items: baseline; padding: 7px 10px; border-radius: 8px; background: var(--surface-2); border-left: 3px solid var(--axis); font-size: 12.5px; }
+.dd-tl-row.bad { border-left-color: var(--bad); background: var(--bad-bg); }
+.dd-tl-row.warn { border-left-color: var(--warn); background: var(--warn-bg); }
+.dd-svc-box { grid-column: 1 / -1; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+.dd-svc-box summary { cursor: pointer; font-weight: 600; font-size: 13.5px; }
+.dd-svc-list { max-height: 220px; overflow: auto; margin-top: 8px; border: 1px solid var(--line); border-radius: 8px; font-size: 12px; }
+.dd-svc-list table { width: 100%; border-collapse: collapse; }
+.dd-svc-list th, .dd-svc-list td { padding: 5px 9px; border-bottom: 1px solid var(--line); text-align: left; }
 </style>
 </head>
 <body>
@@ -433,6 +463,10 @@ pre.log { background: var(--surface-2); border-radius: 10px; padding: 12px; over
   <div class="banner" id="updBanner" hidden><div id="updText"></div><button class="btn" id="updNow" type="button">Поставить сейчас</button></div>
   <div class="banner" id="newsBanner" hidden><div id="newsText"></div><button class="btn ghost" id="newsOk">Понятно</button></div>
   <div class="banner" id="loginBanner" hidden style="--c: var(--warn)"><p>Войдите с учётной записью AD, чтобы проверять Jira, Confluence и SVN.</p><a class="btn" href="#settings">Войти</a></div>
+  <div class="dd-banner" id="ddTopBanner" hidden>
+    <div class="row" style="gap:10px;min-width:0"><span class="dd-dot" aria-hidden="true"></span><span id="ddTopBannerText"></span></div>
+    <div class="row" style="gap:8px"><button class="btn ghost sm" type="button" id="ddTopSendBtn">Остановить и отправить в Jira</button><button class="btn danger sm" type="button" id="ddTopStopBtn">Отключить и откатить</button></div>
+  </div>
 
   <!-- СЕЙЧАС -->
   <section data-tab="now">
@@ -571,6 +605,63 @@ pre.log { background: var(--surface-2); border-radius: 10px; padding: 12px; over
       </div>
       <div class="banner" id="diagDiff" hidden style="margin:12px 0 0;--c:var(--warn)"><div id="diagDiffText"></div></div>
       <div class="diag" id="diag" style="margin-top:12px"></div>
+    </div>
+    <div class="card" id="deepDiagCard">
+      <div class="row" style="justify-content:space-between;align-items:flex-start;gap:10px">
+        <div>
+          <h2>Расширенная диагностика VPN <span class="badge idle" id="ddStatusPill">– Выключено</span></h2>
+          <p class="sub" style="margin:4px 0 0">Для плавающих обрывов Happ / OpenVPN: записывает локальный «чёрный ящик» на 3 ч или 24 ч, по окончании сам откатывает настройки клиентов и отправляет пакет в поддержку с уведомлением.</p>
+        </div>
+      </div>
+      <div class="dd-opts">
+        <label class="dd-opt">
+          <input type="checkbox" checked disabled>
+          <div><b>Чёрный ящик Windows (всегда в режиме, без прав админа)</b><span>Раз в 5 с фиксирует только изменения: смена маршрутов, падение VPN-адаптера, правила NRPT и перезапуск PID VPN-процессов.</span></div>
+        </label>
+        <label class="dd-opt">
+          <input type="checkbox" id="ddAutoSend" checked>
+          <div><b>Автоматически отправить отчёт в поддержку по окончании с уведомлением</b><span>По истечении таймера запись остановится, настройки откатятся, тикет улетит в Jira, а его номер появится в трее слева от иконки «?».</span></div>
+        </label>
+        <label class="dd-opt">
+          <input type="checkbox" id="ddOvpnGui" checked>
+          <div><b>OpenVPN GUI: сохранять историю лога и уровень verb 4</b><span>Ставит <code>log_append = 1</code> и <code>verb 4</code> с SHA-256 бэкапом <code>.ovpn</code>. После отключения всё вернётся в исходное состояние.</span></div>
+        </label>
+        <label class="dd-opt warn">
+          <input type="checkbox" id="ddHappDbg">
+          <div><b>Happ: расширенный debug-лог ядра (включать только под задачу)</b><span>⚠ Пишет десятки МБ/ч на диск и фиксирует обращения к доменам. При сборке пакета все внешние домены автоматически заменяются на <code>[ext-domain]</code>, ключи подписок не читаются.</span></div>
+        </label>
+      </div>
+      <div class="dd-priv">
+        <div class="dd-priv-box good">
+          <b>✓ Попадёт в пакет поддержки</b>
+          <ul>
+            <li>Снимки маршрутов, DNS, NRPT и PID в момент обрыва</li>
+            <li>События сна, крашей и сети Windows (48 ч) + запущенные службы</li>
+            <li>Очищенные хвосты <code>happd.log</code> / <code>agent.log</code> / <code>openvpn.log</code></li>
+          </ul>
+        </div>
+        <div class="dd-priv-box bad">
+          <b>✕ Никогда не собирается</b>
+          <ul>
+            <li>Пароли AD, токены, <code>subs.db</code> и ссылки подписок VPN</li>
+            <li>Приватные ключи и сертификаты из <code>.ovpn</code></li>
+            <li>История браузера и личные внешние домены</li>
+          </ul>
+        </div>
+      </div>
+      <div class="dd-foot">
+        <div class="dd-dur" role="group" aria-label="Срок расширенной диагностики">
+          <span>Срок:</span>
+          <button type="button" data-dd-dur="3" aria-pressed="true">3 ч</button>
+          <button type="button" data-dd-dur="24" aria-pressed="false">24 ч</button>
+          <button type="button" data-dd-dur="0" aria-pressed="false">До выкл.</button>
+        </div>
+        <div class="row" style="gap:8px">
+          <button class="btn ghost sm" type="button" id="ddStopSendBtn" hidden>Остановить и отправить сейчас</button>
+          <button class="btn" type="button" id="ddToggleBtn">Включить на 3 ч</button>
+        </div>
+      </div>
+      <p class="st" id="ddNote" style="margin:8px 0 0" hidden></p>
     </div>
     <div class="card" id="support">
       <div class="row" style="justify-content:space-between">
@@ -740,6 +831,16 @@ pre.log { background: var(--surface-2); border-radius: 10px; padding: 12px; over
             <small>Визуальная схема 5 фаз опроса, IP_UNICAST_IF, WinAPI, LDAPv3, потоки и границы безопасности</small>
           </a>
         </div>
+        <div class="dd-uac">
+          <div style="min-width:0;max-width:680px">
+            <b style="display:block;font-size:13.5px">Сисадминский снимок этой машины (потребуется UAC)</b>
+            <span class="sub" style="margin:2px 0 0">Разово собирает фильтры Windows Filtering Platform (<code>netsh wfp show filters</code>), статус <code>DNS-Client/Operational</code> и наличие <code>happ-diag.exe</code>. Результат сохраняется в <code>uac_snapshot.json</code> и попадёт в следующий пакет.</span>
+          </div>
+          <div class="row" style="gap:8px">
+            <span class="st" id="admUacStatus"></span>
+            <button class="btn ghost sm" id="admUacBtn" type="button">🛡 Снять UAC-снимок</button>
+          </div>
+        </div>
       </div>
 
       <div class="adm-subtabs" id="admSubTabs" role="tablist" aria-label="Разделы администрирования">
@@ -798,6 +899,7 @@ pre.log { background: var(--surface-2); border-radius: 10px; padding: 12px; over
     <div class="adm-tabs" id="admDlgTabs" role="tablist">
       <button type="button" role="tab" data-atab="overview" aria-selected="true">Обзор и обращение</button>
       <button type="button" role="tab" data-atab="env" aria-selected="false">Окружение и диагностика</button>
+      <button type="button" role="tab" data-atab="netclients" aria-selected="false">Сеть и клиенты</button>
       <button type="button" role="tab" data-atab="history" aria-selected="false">История</button>
       <button type="button" role="tab" data-atab="security" id="admSecTabBtn" aria-selected="false">Защита</button>
       <button type="button" role="tab" data-atab="log" aria-selected="false">Лог</button>
@@ -810,6 +912,7 @@ pre.log { background: var(--surface-2); border-radius: 10px; padding: 12px; over
   <form method="dialog" id="supForm" class="supform">
     <h2 id="supTitle">Запрос в Jira</h2>
     <p class="sub" id="supWho"></p>
+    <p class="sub" style="margin:0 0 8px">Если VPN отваливается случайно, можно сначала включить <a href="#settings/support" id="supDeepLink">расширенную диагностику на 3 ч или 24 ч</a> — по окончании отчёт улетит в Jira сам.</p>
     <label for="supSummary">Тема</label>
     <input id="supSummary" maxlength="250" required>
     <label for="supDesc">Описание</label>
@@ -2152,6 +2255,23 @@ function renderSecurityInto(hero, grid, priv, sec, opts = {}) {
       act,
     );
   }));
+  const runSvcs = sec.running_services || [];
+  if (runSvcs.length) {
+    const filterInp = el("input", { type: "text", placeholder: "Фильтр служб (например happ, openvpn, defender, dns…)", style: "margin-top:8px;width:100%;max-width:380px;padding:6px 10px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--ink);font:inherit;font-size:12.5px" });
+    const tbody = el("tbody");
+    const drawSvcs = () => {
+      const q = filterInp.value.trim().toLowerCase();
+      const rows = runSvcs.filter((s) => !q || (s.name || "").toLowerCase().includes(q) || (s.display_name || "").toLowerCase().includes(q));
+      tbody.replaceChildren(...rows.map((s) => el("tr", {}, el("td", { class: "mono", text: s.name }), el("td", { text: s.display_name || "—" }))));
+    };
+    filterInp.addEventListener("input", drawSvcs);
+    drawSvcs();
+    grid.append(el("details", { class: "dd-svc-box" },
+      el("summary", { text: `Запущенные службы Windows (${runSvcs.length})` }),
+      filterInp,
+      el("div", { class: "dd-svc-list" }, el("table", {}, el("thead", {}, el("tr", {}, el("th", { text: "Служба" }), el("th", { text: "Описание" }))), tbody)),
+    ));
+  }
   if (priv) {
     const summaryObj = {
       status: sec.status,
@@ -2161,6 +2281,7 @@ function renderSecurityInto(hero, grid, priv, sec, opts = {}) {
       bitlocker: (sec.bitlocker || []).map((d) => ({ drive: d.drive, code: d.code, status: d.status })),
       firewall: sec.firewall,
       updates: sec.updates,
+      running_services_count: runSvcs.length,
     };
     priv.textContent = `Строка в сводке Jira:\n${sec.jira_line}\n\nСтруктурированные данные (diagnostics.json → security):\n${JSON.stringify(summaryObj, null, 2)}`;
   }
@@ -2645,6 +2766,115 @@ function renderAdminPane() {
           el("ul", { class: "dsteps" }, ...(t.steps || []).map((s) => el("li", {}, el("span", { class: "n" }, el("span", { class: `dot ${DSTEP[s.status] || "idle"}` }), s.name), el("span", { text: s.detail })))),
         )))) : el("p", { class: "sub", text: "Пошаговая диагностика в пакете отсутствует." }),
     );
+  } else if (ADM_TAB === "netclients") {
+    const deep = b.deep_diag || {};
+    const ns = deep.network_stack || {};
+    const we = deep.windows_events || {};
+    const ring = Array.isArray(deep.incidents_ring) ? deep.incidents_ring : [];
+    const trace = Array.isArray(deep.deep_trace) ? deep.deep_trace : [];
+    const clogs = Array.isArray(deep.client_logs) ? deep.client_logs : [];
+    const cmeta = deep.clients_meta || {};
+    const uac = deep.uac_snapshot || null;
+    const parts = [];
+
+    if (trace.length) {
+      parts.push(el("div", {},
+        el("h3", { style: "margin:4px 0 8px;font-size:14px", text: `Хронология «чёрного ящика» (${trace.length} событий)` }),
+        el("div", { class: "dd-tl" }, ...trace.slice(-40).reverse().map((ev) => {
+          const sev = ev.severity || ev.level || "info";
+          return el("div", { class: `dd-tl-row ${sev === "bad" ? "bad" : sev === "warn" ? "warn" : ""}` },
+            el("span", { class: "mono", text: ev.at_ms ? new Date(ev.at_ms).toLocaleTimeString("ru-RU") : "—" }),
+            el("b", { text: ev.source || ev.kind || "event" }),
+            el("span", { text: ev.summary || "" }),
+          );
+        })),
+      ));
+    }
+
+    if (ring.length) {
+      parts.push(el("div", {},
+        el("h3", { style: "margin:8px 0 8px;font-size:14px", text: `Кольцевой снимок момента обрыва (${ring.length})` }),
+        ...ring.slice().reverse().map((m) => {
+          const mns = m.network_stack || {};
+          const nrptIds = (mns.nrpt_rules || m.nrpt_rules || []).map((r) => r.id || r.key).filter(Boolean);
+          const pids = (mns.vpn_processes || m.vpn_processes || []).map((p) => `${p.name}#${p.pid}`);
+          return el("div", { class: "card", style: "margin-bottom:8px;padding:12px" },
+            el("b", { text: `${m.at_ms ? when(m.at_ms) : "—"} · ${m.reason || "обрыв"} (${m.vpn_client || m.client || "без VPN"})` }),
+            el("p", { class: "sub", style: "margin:4px 0 0", text: `NRPT: ${nrptIds.length ? nrptIds.join(", ") : "нет"} · VPN-процессы: ${pids.length ? pids.join(", ") : "нет"}` }),
+          );
+        }),
+      ));
+    }
+
+    const routes = ns.routes || [], nrpts = ns.nrpt_rules || [], vprocs = ns.vpn_processes || [];
+    if (routes.length || nrpts.length || vprocs.length) {
+      parts.push(el("div", { class: "adm-kv" },
+        el("div", {}, el("small", { text: "Правила NRPT (DNS)" }), el("b", { text: nrpts.length ? nrpts.map((r) => `${r.id || r.key}${r.dns_servers?.length ? " (" + r.dns_servers.join(",") + ")" : ""}`).join("; ") : "нет" })),
+        el("div", {}, el("small", { text: "Процессы VPN (PID)" }), el("b", { text: vprocs.length ? vprocs.map((p) => `${p.name} #${p.pid}${p.started_at_ms ? " (с " + hhmm(p.started_at_ms) + ")" : ""}`).join("; ") : "нет" })),
+        cmeta.happ_dumps?.length ? el("div", {}, el("small", { text: "Краш-дампы Happ" }), el("b", { style: "color:var(--bad)", text: cmeta.happ_dumps.join(", ") })) : null,
+      ));
+      if (routes.length) {
+        parts.push(el("div", {},
+          el("h3", { style: "margin:8px 0 6px;font-size:14px", text: `Ключевые маршруты IPv4 (${routes.length})` }),
+          el("table", { style: "width:100%;font-size:12px" },
+            el("thead", {}, el("tr", {}, ...["Назначение", "Шлюз", "Интерфейс", "Метрика"].map((h) => el("th", { text: h })))),
+            el("tbody", {}, ...routes.slice(0, 25).map((r) => el("tr", {},
+              el("td", { class: "mono", text: r.prefix_len != null ? `${r.destination}/${r.prefix_len}` : (r.destination || "—") }),
+              el("td", { class: "mono", text: r.next_hop || "—" }),
+              el("td", { text: r.interface || "—" }),
+              el("td", { class: "num", text: String(r.metric ?? "—") }),
+            ))),
+          ),
+        ));
+      }
+    }
+
+    const weCh = Array.isArray(we.channels) ? we.channels : Object.entries(we.channels || {}).map(([channel, status]) => ({ channel, status }));
+    const weEv = we.events || [];
+    if (weCh.length || weEv.length) {
+      parts.push(el("div", {},
+        el("h3", { style: "margin:8px 0 6px;font-size:14px", text: `События Windows Event Log (${weEv.length})` }),
+        el("div", { class: "row", style: "margin-bottom:8px;flex-wrap:wrap;gap:6px" }, ...weCh.map((c) => badge(c.status === "ok" ? "good" : c.status === "access_denied" ? "warn" : "idle", `${String(c.channel).replace("Microsoft-Windows-", "")}: ${c.status}`))),
+        weEv.length ? el("table", { style: "width:100%;font-size:12px" },
+          el("thead", {}, el("tr", {}, ...["Время", "Канал", "Источник / ID", "Событие"].map((h) => el("th", { text: h })))),
+          el("tbody", {}, ...weEv.slice(0, 40).map((ev) => el("tr", {},
+            el("td", { class: "mono", text: ev.time || "—" }),
+            el("td", { text: String(ev.channel || "").replace("Microsoft-Windows-", "") }),
+            el("td", { class: "mono", text: `${ev.provider || "?"} / ${ev.event_id ?? ev.id ?? "?"}` }),
+            el("td", { text: ev.message || "" }),
+          ))),
+        ) : el("p", { class: "sub", text: "Значимых событий сна/крашей/сети за период не найдено." }),
+      ));
+    }
+
+    if (clogs.length) {
+      const logPre = el("pre", { class: "adm-pre", text: clogs[0]?.text || "" });
+      const logBtns = clogs.map((cl, idx) => {
+        const bt = el("button", { class: "btn ghost sm", type: "button", text: `${cl.filename} (${kb(cl.bytes)})`, style: idx === 0 ? "border-color:var(--accent);color:var(--accent)" : "" });
+        bt.addEventListener("click", () => {
+          logPre.textContent = cl.text || "";
+          logBtns.forEach((x) => { x.style.borderColor = x === bt ? "var(--accent)" : ""; x.style.color = x === bt ? "var(--accent)" : ""; });
+        });
+        return bt;
+      });
+      parts.push(el("div", {},
+        el("h3", { style: "margin:8px 0 6px;font-size:14px", text: `Санитизированные логи VPN-клиентов (${clogs.length})` }),
+        el("div", { class: "row", style: "margin-bottom:8px;flex-wrap:wrap;gap:6px" }, ...logBtns),
+        logPre,
+      ));
+    }
+
+    if (uac && typeof uac === "object") {
+      parts.push(el("div", {},
+        el("h3", { style: "margin:8px 0 6px;font-size:14px", text: "Сисадминский снимок (UAC · WFP / DNS / happ-diag)" }),
+        el("pre", { class: "adm-pre", text: JSON.stringify(uac, null, 2) }),
+      ));
+    }
+
+    if (!parts.length) {
+      parts.push(el("p", { class: "sub", text: "В этом пакете нет данных глубокой диагностики v0.18+ (пакет снят более старой версией приложения)." }));
+    }
+    host.replaceChildren(...parts.filter(Boolean));
   } else if (ADM_TAB === "history") {
     renderAdminHistoryTab(host, b, dg, env);
   } else if (ADM_TAB === "security") {
@@ -2694,6 +2924,104 @@ function renderAdminPane() {
     host.replaceChildren(el("div", { class: "adm-files" }, list, pre));
   }
 }
+
+// ---------- РАСШИРЕННАЯ ДИАГНОСТИКА VPN (v0.18.0, Вариант A) И UAC-СНИМОК ----------
+let DD_DUR = 3;
+function fmtRem(msLeft) {
+  if (msLeft == null) return "до выключения";
+  const m = Math.max(1, Math.ceil(msLeft / 60000));
+  return m < 60 ? `${m} мин` : `${Math.floor(m / 60)} ч ${String(m % 60).padStart(2, "0")} мин`;
+}
+function renderDeepDiag() {
+  const dd = S?.deep_diag;
+  const topB = $("#ddTopBanner"), topT = $("#ddTopBannerText");
+  const pill = $("#ddStatusPill"), btn = $("#ddToggleBtn"), stopSend = $("#ddStopSendBtn"), note = $("#ddNote");
+  if (!pill || !btn) return;
+  const on = !!dd?.enabled;
+  if (topB && topT) {
+    topB.hidden = !on;
+    if (on) {
+      const rem = fmtRem(dd.remaining_ms);
+      const ev = dd.trace_events || 0;
+      const autoTxt = dd.auto_send_ticket ? " · авто-отправка в Jira по окончании" : "";
+      topT.textContent = `Расширенная диагностика активна · осталось ${rem} · событий «чёрного ящика»: ${ev}${autoTxt}`;
+    }
+  }
+  pill.className = `badge ${on ? "good" : "idle"}`;
+  pill.textContent = on ? `✓ Активно · ${fmtRem(dd.remaining_ms)}` : "– Выключено";
+  btn.className = on ? "btn danger" : "btn";
+  btn.textContent = on ? "Отключить и откатить" : (DD_DUR === 0 ? "Включить до выключения" : `Включить на ${DD_DUR} ч`);
+  if (stopSend) stopSend.hidden = !on;
+  if (!on && dd) {
+    if ($("#ddAutoSend") && !$("#ddAutoSend").dataset.dirty) $("#ddAutoSend").checked = dd.auto_send_ticket !== false;
+    if ($("#ddOvpnGui") && !$("#ddOvpnGui").dataset.dirty) $("#ddOvpnGui").checked = dd.ovpn_gui_verbose !== false;
+    if ($("#ddHappDbg") && !$("#ddHappDbg").dataset.dirty) $("#ddHappDbg").checked = !!dd.happ_debug;
+  }
+  if (note) {
+    const bits = [];
+    if (dd?.last_auto_ticket) bits.push(`Последний авто-тикет: ${dd.last_auto_ticket}`);
+    if (dd?.last_rollback_note) bits.push(dd.last_rollback_note);
+    if (dd?.incidents_count) bits.push(`Снимков моментов обрывов в буфере: ${dd.incidents_count}`);
+    note.hidden = !bits.length;
+    note.textContent = bits.join(" · ");
+  }
+}
+document.querySelectorAll("[data-dd-dur]").forEach((b) => {
+  b.addEventListener("click", () => {
+    DD_DUR = Number(b.dataset.ddDur || 0);
+    document.querySelectorAll("[data-dd-dur]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+    renderDeepDiag();
+  });
+});
+["#ddAutoSend", "#ddOvpnGui", "#ddHappDbg"].forEach((sel) => {
+  $(sel)?.addEventListener("change", (e) => { e.target.dataset.dirty = "1"; });
+});
+async function ddStart() {
+  const body = {
+    duration_hours: DD_DUR,
+    auto_send_ticket: !!$("#ddAutoSend")?.checked,
+    ovpn_gui_verbose: !!$("#ddOvpnGui")?.checked,
+    happ_debug: !!$("#ddHappDbg")?.checked,
+    mask_external_domains: true,
+  };
+  const r = await api("/api/deep-diag/start", { method: "POST", body: JSON.stringify(body) }).catch(() => null);
+  if (r && S) { S.deep_diag = r; renderDeepDiag(); }
+}
+async function ddStop(sendNow) {
+  const r = await api("/api/deep-diag/stop", { method: "POST", body: JSON.stringify({ send_now: !!sendNow }) }).catch(() => null);
+  if (r && S) { S.deep_diag = r; renderDeepDiag(); }
+  if (sendNow) loadTickets();
+}
+$("#ddToggleBtn")?.addEventListener("click", () => (S?.deep_diag?.enabled ? ddStop(false) : ddStart()));
+$("#ddStopSendBtn")?.addEventListener("click", () => ddStop(true));
+$("#ddTopStopBtn")?.addEventListener("click", () => ddStop(false));
+$("#ddTopSendBtn")?.addEventListener("click", () => ddStop(true));
+$("#supDeepLink")?.addEventListener("click", (e) => {
+  e.preventDefault();
+  $("#supDlg")?.close();
+  location.hash = "#settings";
+  setTimeout(() => $("#deepDiagCard")?.scrollIntoView({ behavior: "smooth", block: "center" }), 120);
+});
+$("#admUacBtn")?.addEventListener("click", async () => {
+  const btn = $("#admUacBtn"), st = $("#admUacStatus");
+  if (!btn || !st) return;
+  btn.disabled = true;
+  st.textContent = "Ожидаю подтверждение UAC и собираю WFP / DNS…";
+  try {
+    const r = await api("/api/admin/uac-snapshot", { method: "POST", body: "{}" });
+    if (r?.ok) {
+      const cnt = r.snapshot?.wfp_matches?.length ?? 0;
+      const tot = r.snapshot?.wfp_total_filters ?? 0;
+      st.textContent = `✓ Готово: WFP-фильтров ${tot} (совпадений VPN/DNS: ${cnt}). Нажмите «Открыть мой снимок» для просмотра.`;
+    } else {
+      st.textContent = `✕ ${r?.error || "Не удалось снять UAC-снимок."}`;
+    }
+  } catch (e) {
+    st.textContent = `✕ ${e?.message || e}`;
+  } finally {
+    btn.disabled = false;
+  }
+});
 
 // ---------- вкладки и опрос ----------
 const TABS = ["now", "history", "security", "settings", "agent", "release-notes", "welcome", "admin"];
@@ -2768,7 +3096,7 @@ function renderAll(once) {
     renderHeader(); renderAnnounce(); renderPending(); renderCustomTargets(); renderWelcome(); renderNotifyBanner(); renderPassportLinks();
     const admTab = $("#adminTabLink"); if (admTab) admTab.hidden = !S?.is_admin;
     $("#loginBanner").hidden = !!S.login || !(S.snapshot?.targets || []).some((t) => t.note);
-    renderNow(); renderSecurity(); renderConn(); renderUpdate(); if (!once) news();
+    renderNow(); renderSecurity(); renderDeepDiag(); renderConn(); renderUpdate(); if (!once) news();
     const at = S.snapshot?.at || 0; if (at !== lastAt) { lastAt = at; if (!$("section[data-tab=history]").hidden) loadHistory(); }
     $("#jsErr").hidden = true;
   } catch (e) { pageError(e); } }

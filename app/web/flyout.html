@@ -168,9 +168,16 @@ svg.branchline path { fill: none; stroke-width: 2; }
 /* низ: под разделителем — строка уведомлений фиксированной высоты (текст появляется, ничего не скачет), под ней — учётная запись и иконки */
 .bottom { border-top: 1px solid var(--line); }
 .ft { display: flex; align-items: center; gap: 2px; padding: 2px 10px 8px 14px; }
-.user { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; background: none; border: 0; padding: 6px 8px; margin-left: -8px; border-radius: 8px; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.user { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; background: none; border: 0; padding: 6px 8px; margin-left: -8px; border-radius: 8px; max-width: 175px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .user:hover { background: var(--bg-2); }
 .ft .sp { flex: 1; }
+/* 0.18.0: ссылка на последний открытый тикет слева от иконки «?» в трее */
+.ft-ticket { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; font-weight: 600; color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent); border-radius: 7px; padding: 3px 7px; margin-right: 2px; text-decoration: none; white-space: nowrap; flex: none; }
+.ft-ticket:hover { background: color-mix(in srgb, var(--accent) 20%, transparent); text-decoration: underline; }
+.dd-mini { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 5px 9px; border-radius: 8px; background: color-mix(in srgb, var(--accent) 10%, var(--bg-2)); border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent); font-size: 11.5px; color: var(--ink); }
+.dd-mini b { color: var(--accent); font-weight: 650; }
+.dd-mini button { border: 0; background: none; color: var(--accent); font-size: 11.5px; font-weight: 600; padding: 0; }
+.dd-mini button:hover { text-decoration: underline; }
 /* строка уведомлений + новогодняя микро-сценка справа над разделителем */
 .toastbar { display: flex; align-items: flex-end; gap: 8px; padding: 4px 12px 2px 16px; min-height: 28px; }
 .toast { flex: 1; min-width: 0; font-size: 11.5px; line-height: 16px; min-height: 16px; color: var(--muted); padding: 4px 0 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -1162,12 +1169,29 @@ function footer() {
   const ib = (name, label, on, fn) => tip(h("button", { class: `ib${on ? " on" : ""}`, type: "button", "aria-label": label, onclick: fn }, icon(name)), () => tipBox(h("span", { text: label })));
   const pauseLabel = S?.paused ? (() => { const left = Math.max(0, S.prefs.pause_until_ms - Date.now()); const endOfDay = new Date(S.prefs.pause_until_ms).getHours() === 23 && new Date(S.prefs.pause_until_ms).getMinutes() === 59; return endOfDay ? "Пауза до конца дня — до 23:59. Нажмите — продолжить" : `Пауза: ещё ${Math.ceil(left / 60000)} мин, до ${hhmm(S.prefs.pause_until_ms)}. Нажмите — продолжить`; })() : "Пауза проверок: 30 минут, час или до конца дня";
   const pauseBtn = ib(S?.paused ? "play" : "pause", pauseLabel, !!S?.paused, (e) => S?.paused ? api("/api/pause", { method: "POST", body: JSON.stringify({ resume: true }) }).then(refresh) : openPop(e.currentTarget, pauseItems));
-  $("#ft").replaceChildren(user, h("span", { class: "sp" }),
+  const ot = S?.open_ticket;
+  const ticketLink = ot?.key && ot?.url ? tip(h("button", {
+    class: "ft-ticket",
+    type: "button",
+    text: ot.key,
+    "aria-label": `Открытый тикет в поддержке: ${ot.key}`,
+    onclick: () => toApp(`url:${ot.url}`),
+  }), () => tipBox(
+    h("div", { class: "big", text: `Открытый тикет ${ot.key}` }),
+    kv([
+      ot.status ? ["статус", ot.status] : null,
+      ot.summary ? ["тема", String(ot.summary).slice(0, 60)] : null,
+      ot.created_ms ? ["создан", day(ot.created_ms)] : null,
+    ]),
+    h("span", { class: "tm", text: "Нажмите — открыть заявку в браузере" }),
+  )) : null;
+  $("#ft").replaceChildren(...[user, h("span", { class: "sp" }),
     (() => { const b = ib("refresh", S?.checking ? "Проверяю…" : "Проверить сейчас", false, checkNow); if (S?.checking) { b.classList.add("busy"); b.disabled = true; } return b; })(), pauseBtn,
+    ticketLink,
     ib("help", "Поддержка в Jira: открыть запрос со сводкой, диагностикой и логом", false, () => toApp("open:settings/support")),
     ib("history", "История за сутки и неделю", false, () => toApp("open:history")),
     ib("gear", "Настройки: вид меню, уведомления, обновления, вход", false, () => toApp("open:settings")),
-    ib("power", "Автозапуск и выход из приложения", false, (e) => openPop(e.currentTarget, powerItems)));
+    ib("power", "Автозапуск и выход из приложения", false, (e) => openPop(e.currentTarget, powerItems))].filter(Boolean));
 }
 
 // ---------- панель «Пауза» вместо содержимого ----------
@@ -1451,6 +1475,7 @@ function renderSig() {
     S?.version, S?.latest, S?.installing, S?.login, S?.paused, S?.checking, S?.wizard,
     S?.country_code, S?.city, S?.vpn_country_code, S?.vpn_city,
     S?.prefs, S?.announce, S?.jobs, S?.security?.checked_at_ms, S?.security?.status,
+    S?.open_ticket?.key, S?.open_ticket?.status, S?.deep_diag?.enabled, S?.deep_diag?.trace_events,
     S?.snapshot, H.length ? H[H.length - 1]?.t : 0, H.length,
     phraseNonce, secDrawerOpen,
   ]);
@@ -1473,7 +1498,12 @@ function render(force = false) {
   view = S?.prefs?.view || "route";
   if (view === "gauge" || view === "panel") view = "dash";
   header();
-  $("#root").replaceChildren(...({ route: viewRoute, dash: viewDash, strip: viewStrip }[view] || viewRoute)().filter(Boolean));
+  const dd = S?.deep_diag;
+  const ddBanner = dd?.enabled ? h("div", { class: "dd-mini" },
+    h("span", {}, h("b", { text: "Запись сбоев" }), dd.remaining_ms != null ? ` · ост. ${dur(dd.remaining_ms / 60000)}` : " · вкл."),
+    h("button", { type: "button", text: "Открыть →", onclick: () => toApp("open:settings/support") }),
+  ) : null;
+  $("#root").replaceChildren(...[ddBanner, ...({ route: viewRoute, dash: viewDash, strip: viewStrip }[view] || viewRoute)()].filter(Boolean));
   // 0.9.5: ход проверки — моргают узлы, где сейчас идёт проба; шаг — в полосе микроуведомлений
   document.querySelectorAll("#root .hop[data-k]").forEach((x) => x.classList.toggle("chk", !!pg?.active?.includes(x.dataset.k)));
   progressToast(pg);

@@ -191,7 +191,14 @@ fn proxies(config: &serde_json::Value) -> Vec<&serde_json::Value> {
         .map(|a| {
             a.iter()
                 .filter(|o| {
-                    o.get("server").is_some()
+                    let server = o.get("server").and_then(|s| s.as_str()).unwrap_or("");
+                    let tag = o.get("tag").and_then(|t| t.as_str()).unwrap_or("");
+                    // Happ 4.8+ с ядром Xray кладёт в config.json sing-box TUN-обёртку с единственным
+                    // локальным outbound `socks · proxy · 127.0.0.1:10808` — это не имя реального профиля.
+                    let is_local_wrapper = matches!(server, "127.0.0.1" | "::1" | "localhost")
+                        && tag.eq_ignore_ascii_case("proxy");
+                    !server.is_empty()
+                        && !is_local_wrapper
                         && o.get("type")
                             .and_then(|t| t.as_str())
                             .is_none_or(|t| PROXY_TYPES.contains(&t))

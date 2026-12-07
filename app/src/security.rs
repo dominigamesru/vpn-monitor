@@ -168,6 +168,14 @@ pub struct CheckBlock {
     pub actions: Vec<(String, String)>,
 }
 
+/// Запущенная служба Windows (для точной диагностики VPN/антивирусов/фильтров без прав администратора).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunningService {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub display_name: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SecurityReport {
     pub checked_at_ms: i64,
@@ -183,6 +191,9 @@ pub struct SecurityReport {
     /// Установленные антивирусы с версиями, путями установки и статусами `active`/`running` (как `vpn_clients`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub antiviruses: Vec<InstalledAv>,
+    /// Список запущенных служб Windows (`Status == Running`) для диагностики (v0.18.0).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub running_services: Vec<RunningService>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub defender: Option<DefenderDetails>,
     pub ransomware_mode: String,
@@ -224,6 +235,8 @@ pub struct RawSecurity {
     pub defender_policy_disabled: bool,
     /// Запущен ли процесс `MsMpEng.exe`.
     pub defender_process_running: Option<bool>,
+    /// Запущенные службы Windows (`Status == Running`).
+    pub running_services: Vec<RunningService>,
 }
 
 /// Разбор 24-битной битовой маски `productState` из `root\SecurityCenter2`.
@@ -1265,6 +1278,7 @@ pub fn evaluate(raw: &RawSecurity, now_ms: i64) -> SecurityReport {
         blocks,
         av_products,
         antiviruses: vec![],
+        running_services: raw.running_services.clone(),
         defender: raw.defender.clone(),
         ransomware_mode: ransom_mode,
         bitlocker,
@@ -1585,7 +1599,14 @@ fn collect_raw() -> RawSecurity {
     // 6. Единый скрытый запрос WMI SecurityCenter2 + MSFT_MpComputerStatus + WinDefend + Shell BitLockerProtection + WU (без прав админа)
     let ps_script = r#"
 $ErrorActionPreference = 'SilentlyContinue'
-$out = @{ av = @(); fw = @(); def = $null; def_svc = $null; bl = @(); wu_days = $null; wu_date = $null; wu_kb = $null; wu_list = @() }
+$out = @{ av = @(); fw = @(); def = $null; def_svc = $null; bl = @(); wu_days = $null; wu_date = $null; wu_kb = $null; wu_list = @(); svcs = @() }
+try {
+  foreach ($s in @(Get-Service | Where-Object { $_.Status -eq 'Running' } | Sort-Object Name)) {
+    if ($s -and $s.Name) {
+      $out.svcs += @{ n = [string]$s.Name; d = [string]$s.DisplayName }
+    }
+  }
+} catch {}
 try {
   $svc = Get-Service -Name WinDefend -ErrorAction Stop
   $out.def_svc = ($svc.Status -eq 'Running')
@@ -1787,6 +1808,17 @@ $out | ConvertTo-Json -Depth 4 -Compress
                 }
             }
         }
+        if let Some(arr) = v["svcs"].as_array() {
+            for item in arr {
+                if let Some(name) = item["n"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                    let display_name = item["d"].as_str().map(str::trim).unwrap_or("").to_string();
+                    raw.running_services.push(RunningService {
+                        name: name.to_string(),
+                        display_name,
+                    });
+                }
+            }
+        }
     }
 
     if def.sig_version.is_some() || def.realtime.is_some() || def.running_mode.is_some() {
@@ -1839,6 +1871,7 @@ mod tests {
             defender_service_running: Some(true),
             defender_policy_disabled: false,
             defender_process_running: Some(true),
+            running_services: vec![],
         }
     }
 

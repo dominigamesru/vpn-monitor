@@ -360,6 +360,49 @@ fn handle(
         });
         return Ok(());
     }
+    if method == Method::Post && path == "/api/admin/uac-snapshot" {
+        if !lock(shared).admin.is_admin {
+            return req
+                .respond(json_resp(
+                    &json!({"ok": false, "no_permission": true, "error": "требуются права администратора"}),
+                    403,
+                ))
+                .map_err(|e| e.to_string());
+        }
+        let shared = shared.clone();
+        std::thread::spawn(move || {
+            let dir = lock(&shared).dir.clone();
+            let resp = match vpn_monitor::deep_diag::run_uac_snapshot(&dir) {
+                Ok(v) => json!({"ok": true, "snapshot": v}),
+                Err(e) => json!({"ok": false, "error": e}),
+            };
+            let _ = req.respond(json_resp(&resp, 200));
+        });
+        return Ok(());
+    }
+    if method == Method::Get && path == "/api/deep-diag" {
+        let st = deep_diag_state(shared);
+        return req.respond(json_resp(&st, 200)).map_err(|e| e.to_string());
+    }
+    if method == Method::Post && path == "/api/deep-diag/start" {
+        let shared = shared.clone();
+        std::thread::spawn(move || {
+            let v: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+            let st = start_deep_diag(&shared, &v);
+            let _ = req.respond(json_resp(&st, 200));
+        });
+        return Ok(());
+    }
+    if method == Method::Post && path == "/api/deep-diag/stop" {
+        let shared = shared.clone();
+        std::thread::spawn(move || {
+            let v: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+            let send_now = v["send_now"].as_bool().unwrap_or(false);
+            let st = stop_deep_diag(&shared, send_now);
+            let _ = req.respond(json_resp(&st, 200));
+        });
+        return Ok(());
+    }
     if method == Method::Post && path == "/api/tickets" {
         // обновить статусы заявок сейчас (сеть, до 20 с на заявку) — из своего потока
         let shared = shared.clone();
@@ -2180,9 +2223,13 @@ fn state(shared: &SharedRef) -> Value {
         .as_ref()
         .map(|r| r.antiviruses.clone())
         .unwrap_or_default();
+    let open_ticket_val = latest_open_ticket(&sh.dir);
+    let deep_diag_val = deep_diag_json(&sh.dir, &sh.prefs.deep_diag);
     if let Some(m) = out.as_object_mut() {
         m.insert("release_page_url".into(), json!(s.release_page_url));
         m.insert("vpn_clients".into(), json!(vpn_clients_list));
+        m.insert("open_ticket".into(), open_ticket_val);
+        m.insert("deep_diag".into(), deep_diag_val);
         m.insert("security_status".into(), json!(security_status));
         m.insert("antiviruses".into(), json!(antiviruses_list));
         m.insert("active_issue".into(), json!(issues_7d.active_issue));
@@ -3156,6 +3203,12 @@ fn support_bundle_zip(
             }
         }
     }
+    let mask_ext = lock(shared).prefs.deep_diag.mask_external_domains;
+    let extra_files = if want("diag", "diagnostics.json") || want("log", "vpn-monitor.log") {
+        vpn_monitor::deep_diag::collect_bundle_extra_files(&dir, mask_ext)
+    } else {
+        vec![]
+    };
     vpn_monitor::bundle::build_zip(vpn_monitor::bundle::BuildInput {
         title: &title,
         description: &description,
@@ -3166,7 +3219,198 @@ fn support_bundle_zip(
         diagnostics_json: diag_bytes.as_deref(),
         log_bytes: log_bytes.as_deref(),
         metrics,
+        extra_files,
     })
+}
+
+fn latest_open_ticket(dir: &Path) -> Value {
+    let all = vpn_monitor::jsm::load_tickets(dir);
+    let open = all
+        .into_iter()
+        .filter(|t| !vpn_monitor::jsm::is_ticket_closed(t))
+        .max_by_key(|t| t.created_ms);
+    match open {
+        Some(t) => json!({
+            "key": t.key,
+            "url": t.url,
+            "summary": t.summary,
+            "status": t.status,
+            "created_ms": t.created_ms,
+        }),
+        None => Value::Null,
+    }
+}
+
+fn deep_diag_json(dir: &Path, dd: &vpn_monitor::deep_diag::DeepDiagPrefs) -> Value {
+    let now = vpn_monitor::metrics::now_ms();
+    let remaining_ms = dd.until_ms.map(|u| (u - now).max(0));
+    let (trace_events, trace_bytes) = vpn_monitor::deep_diag::trace_stats(dir);
+    let incidents_count = vpn_monitor::deep_diag::load_incidents_ring(dir).len();
+    json!({
+        "enabled": dd.enabled,
+        "started_at_ms": dd.started_at_ms,
+        "until_ms": dd.until_ms,
+        "remaining_ms": remaining_ms,
+        "duration_hours": dd.duration_hours,
+        "auto_send_ticket": dd.auto_send_ticket,
+        "ovpn_gui_verbose": dd.ovpn_gui_verbose,
+        "happ_debug": dd.happ_debug,
+        "mask_external_domains": dd.mask_external_domains,
+        "trace_events": trace_events,
+        "trace_bytes": trace_bytes,
+        "incidents_count": incidents_count,
+        "last_auto_ticket": dd.last_auto_ticket_key,
+        "last_auto_ticket_url": dd.last_auto_ticket_url,
+        "last_rollback_note": dd.last_rollback_note,
+    })
+}
+
+fn deep_diag_state(shared: &SharedRef) -> Value {
+    let sh = lock(shared);
+    deep_diag_json(&sh.dir, &sh.prefs.deep_diag)
+}
+
+fn start_deep_diag(shared: &SharedRef, v: &Value) -> Value {
+    let now = vpn_monitor::metrics::now_ms();
+    let dur_h = v["duration_hours"]
+        .as_u64()
+        .map(|h| match h {
+            0 => 0u32,
+            1..=6 => 3u32,
+            _ => 24u32,
+        })
+        .unwrap_or(3);
+    let auto_send = v["auto_send_ticket"].as_bool().unwrap_or(true);
+    let ovpn_gui = v["ovpn_gui_verbose"].as_bool().unwrap_or(true);
+    let happ_dbg = v["happ_debug"].as_bool().unwrap_or(false);
+    let mask_ext = v["mask_external_domains"].as_bool().unwrap_or(true);
+    let until_ms = if dur_h == 0 {
+        None
+    } else {
+        Some(now + (dur_h as i64) * 3_600_000)
+    };
+    let (dir, next_cfg) = {
+        let mut sh = lock(shared);
+        sh.prefs.deep_diag.enabled = true;
+        sh.prefs.deep_diag.started_at_ms = now;
+        sh.prefs.deep_diag.until_ms = until_ms;
+        sh.prefs.deep_diag.duration_hours = dur_h;
+        sh.prefs.deep_diag.auto_send_ticket = auto_send;
+        sh.prefs.deep_diag.ovpn_gui_verbose = ovpn_gui;
+        sh.prefs.deep_diag.happ_debug = happ_dbg;
+        sh.prefs.deep_diag.mask_external_domains = mask_ext;
+        (sh.dir.clone(), sh.prefs.deep_diag.clone())
+    };
+    let notes = vpn_monitor::deep_diag::apply_client_overrides(&dir, &next_cfg);
+    let apply_note = if notes.is_empty() {
+        "Чёрный ящик Windows запущен (настройки VPN-клиентов не менялись)".into()
+    } else {
+        notes.join("; ")
+    };
+    info!(
+        "deep-diag",
+        "режим включён ({dur_h} ч, auto_send={auto_send}): {apply_note}"
+    );
+    vpn_monitor::deep_diag::append_trace_deltas(
+        &dir,
+        &[vpn_monitor::deep_diag::TraceDelta {
+            at_ms: now,
+            kind: "mode".into(),
+            severity: "info".into(),
+            source: "Режим".into(),
+            summary: format!("Расширенная диагностика включена ({dur_h} ч): {apply_note}"),
+        }],
+    );
+    let mut sh = lock(shared);
+    sh.prefs.deep_diag.last_rollback_note = Some(apply_note);
+    let _ = sh.prefs.save(&dir);
+    deep_diag_json(&dir, &sh.prefs.deep_diag)
+}
+
+pub fn stop_deep_diag(shared: &SharedRef, send_now: bool) -> Value {
+    let now = vpn_monitor::metrics::now_ms();
+    let (dir, dur_h) = {
+        let sh = lock(shared);
+        (sh.dir.clone(), sh.prefs.deep_diag.duration_hours)
+    };
+    let rb_note = vpn_monitor::deep_diag::rollback_client_overrides(&dir);
+    info!("deep-diag", "режим остановлен: {rb_note}");
+    vpn_monitor::deep_diag::append_trace_deltas(
+        &dir,
+        &[vpn_monitor::deep_diag::TraceDelta {
+            at_ms: now,
+            kind: "mode".into(),
+            severity: "info".into(),
+            source: "Режим".into(),
+            summary: format!("Расширенная диагностика остановлена: {rb_note}"),
+        }],
+    );
+    {
+        let mut sh = lock(shared);
+        sh.prefs.deep_diag.enabled = false;
+        sh.prefs.deep_diag.until_ms = None;
+        sh.prefs.deep_diag.last_rollback_note = Some(rb_note);
+        let _ = sh.prefs.save(&dir);
+    }
+    if send_now && let Ok(c) = auto_send_deep_diag_ticket(shared, dur_h) {
+        let mut sh = lock(shared);
+        sh.prefs.deep_diag.last_auto_ticket_key = Some(c.key);
+        sh.prefs.deep_diag.last_auto_ticket_url = Some(c.url);
+        let _ = sh.prefs.save(&dir);
+    }
+    deep_diag_state(shared)
+}
+
+/// Автоматическая отправка пакета расширенной диагностики в Jira Service Desk по истечении таймера (без открытия браузера).
+pub fn auto_send_deep_diag_ticket(
+    shared: &SharedRef,
+    hours: u32,
+) -> Result<vpn_monitor::jsm::Created, String> {
+    let url = lock(shared).settings.support_url.clone();
+    let portal = vpn_monitor::jsm::parse_portal(&url)
+        .ok_or("адрес поддержки — не портал Jira Service Desk")?;
+    let ad = vpn_monitor::creds::load_ad().ok_or("нет входа AD")?;
+    let dur_lbl = if hours == 0 {
+        "ручная сессия".to_string()
+    } else {
+        format!("{hours} ч")
+    };
+    let title = format!("VPN Monitor: Расширенная диагностика ({dur_lbl})");
+    let text = summary(shared);
+    let description = format!(
+        "Автоматическая отправка по завершении расширенной диагностики ({dur_lbl}).\n\n{text}"
+    );
+    let bundle_name =
+        vpn_monitor::bundle::make_bundle_filename(&ad.login, vpn_monitor::metrics::now_ms());
+    let want = ["diagnostics", "log", "metrics"];
+    let zip = support_bundle_zip(shared, Some(&title), Some(&description), &want);
+    let files = vec![(bundle_name, zip)];
+    let created = vpn_monitor::jsm::create(
+        &portal,
+        &ad.login,
+        &ad.password,
+        &title,
+        &description,
+        Some("Low"),
+        &files,
+    )?;
+    info!(
+        "deep-diag",
+        "автоматически создана заявка {} (вложений {} из {})",
+        created.key,
+        files.len() - created.attach_failed.len(),
+        files.len()
+    );
+    let dir = lock(shared).dir.clone();
+    let t = vpn_monitor::jsm::Ticket {
+        key: created.key.clone(),
+        url: created.url.clone(),
+        summary: title,
+        created_ms: vpn_monitor::metrics::now_ms(),
+        ..Default::default()
+    };
+    let _ = vpn_monitor::jsm::save_ticket(&dir, t);
+    Ok(created)
 }
 
 /// Первая строка описания заявки — сотрудник пишет под ней суть своими словами.
