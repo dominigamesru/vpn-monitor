@@ -9,16 +9,18 @@
      - «Критерии приёмки»
      - «Релиз и исправления»
      - «Запрос пользователя (as-is)» (с возможностью дозаписи новых цитат через `update --append-asis`)
-  3. Добавляет структурированные комментарии (`--kind decisions|docs|feedback|release|note`),
-     связывает родственные задачи (`link`) и защищает публичный репозиторий от случайной утечки
-     секретов, внутренних корпоративных URL/IP и сырых тикетов сотрудников.
+  3. Добавляет структурированные комментарии (`--kind decisions|docs|feedback|verification|release|note`),
+     связывает родственные задачи (`link`), контролирует заполнение критериев приёмки перед закрытием (`--close`)
+     и защищает публичный репозиторий от случайной утечки секретов, внутренних корпоративных URL/IP и сырых тикетов.
 
 Примеры запуска:
   python scripts/github_issues.py whoami
   python scripts/github_issues.py list
   python scripts/github_issues.py show 1
-  python scripts/github_issues.py create --title "Заголовок" --why "..." --context "..." --acceptance "- Пункт" --asis-file raw.txt
+  python scripts/github_issues.py create --title "Заголовок" --why "..." --context "..." --acceptance "- [ ] Пункт" --asis-file raw.txt
   python scripts/github_issues.py comment 1 --kind docs --body-file docs_note.md
+  python scripts/github_issues.py comment 1 --kind verification --body-file verification.md
+  python scripts/github_issues.py update 1 --acceptance-file acceptance_checked.md
   python scripts/github_issues.py update 1 --append-asis-file extra_quote.txt
   python scripts/github_issues.py update 1 --release-info "- Выпущено в релизе: v0.18.0" --close
   python scripts/github_issues.py link 2 --to 1 --kind relates
@@ -41,6 +43,7 @@ COMMENT_HEADINGS = {
     "decisions": "### Ключевые решения и находки",
     "docs": "### Новые и обновлённые документы",
     "feedback": "### Отработка замечаний пользователя",
+    "verification": "### Итоги проверки критериев приёмки",
     "release": "### Релиз и исправления",
     "note": "",
 }
@@ -119,6 +122,17 @@ def read_text_arg(inline: str, file_path: str, required: bool = False, label: st
     return val
 
 
+def normalize_acceptance_checkboxes(text: str) -> str:
+    """Превращает пункты верхнего уровня `- текст` без чекбокса в `- [ ] текст`."""
+    out: list[str] = []
+    for ln in normalize_newlines(text).splitlines():
+        if re.match(r"^[-*]\s+(?!\[[ xX]\])", ln):
+            out.append(re.sub(r"^([-*])\s+", r"\1 [ ] ", ln, count=1))
+        else:
+            out.append(ln)
+    return "\n".join(out).strip()
+
+
 def build_issue_body(
     why: str,
     context: str,
@@ -135,7 +149,7 @@ def build_issue_body(
         context.strip(),
         "",
         "## Критерии приёмки",
-        acceptance.strip(),
+        normalize_acceptance_checkboxes(acceptance),
         "",
     ]
     if materials:
@@ -167,15 +181,53 @@ def build_issue_body(
     return "\n".join(parts)
 
 
+def normalize_newlines(text: str) -> str:
+    return re.sub(r"\r+\n", "\n", text).replace("\r", "\n")
+
+
 def replace_section(body: str, heading: str, new_content: str) -> str:
-    pattern = re.compile(rf"(^## {re.escape(heading)}\r?\n)(.*?)(?=^## |\Z)", re.M | re.S)
+    """Заменяет секцию `## <heading>` (нормализуя переводы строк и удаляя возможные дубликаты секции)."""
+    body = normalize_newlines(body)
+    pattern = re.compile(rf"(^## {re.escape(heading)}\n)(.*?)(?=^## |\Z)", re.M | re.S)
     replacement = f"## {heading}\n{new_content.strip()}\n\n"
-    if pattern.search(body):
-        return pattern.sub(lambda _: replacement, body, count=1).rstrip() + "\n"
-    return body.rstrip() + "\n\n" + replacement.rstrip() + "\n"
+    matches = list(pattern.finditer(body))
+    if not matches:
+        return body.rstrip() + "\n\n" + replacement.rstrip() + "\n"
+    # Заменяем первое вхождение, а повторные дубликаты этой же секции вырезаем.
+    out_parts: list[str] = []
+    pos = 0
+    for idx, m in enumerate(matches):
+        out_parts.append(body[pos : m.start()])
+        if idx == 0:
+            out_parts.append(replacement)
+        pos = m.end()
+    out_parts.append(body[pos:])
+    return "".join(out_parts).rstrip() + "\n"
+
+
+def extract_section(body: str, heading: str) -> str:
+    body = normalize_newlines(body)
+    pattern = re.compile(rf"^## {re.escape(heading)}\n(.*?)(?=^## |\Z)", re.M | re.S)
+    m = pattern.search(body)
+    return m.group(1).strip() if m else ""
+
+
+def find_unchecked_acceptance(body: str) -> list[str]:
+    """Возвращает список незакрытых пунктов (`- [ ] ...` или `- ...` без `[x]`) в секции «Критерии приёмки»."""
+    sec = extract_section(body, "Критерии приёмки")
+    if not sec:
+        return []
+    unchecked: list[str] = []
+    for ln in sec.splitlines():
+        if re.match(r"^\s*[-*]\s+\[\s\]\s+", ln):
+            unchecked.append(ln.strip())
+        elif re.match(r"^[-*]\s+(?!\[[xX]\])", ln):
+            unchecked.append(ln.strip())
+    return unchecked
 
 
 def append_asis_quote(body: str, quote: str, note_label: str = "") -> str:
+    body = normalize_newlines(body)
     block_header = f"\n\n### Уточнение ({note_label})\n\n" if note_label else "\n\n### Уточнение по ходу задачи\n\n"
     addition = f"{block_header}```text\n{quote.strip()}\n```\n"
     if "## Запрос пользователя (as-is)" in body:
@@ -256,7 +308,7 @@ def cmd_create(args: argparse.Namespace) -> None:
         print(body)
         return
 
-    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".md", delete=False) as tf:
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", newline="\n", suffix=".md", delete=False) as tf:
         tf.write(body)
         body_file = Path(tf.name)
     try:
@@ -280,7 +332,7 @@ def cmd_comment(args: argparse.Namespace) -> None:
         print(full_body)
         return
 
-    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".md", delete=False) as tf:
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", newline="\n", suffix=".md", delete=False) as tf:
         tf.write(full_body)
         body_file = Path(tf.name)
     try:
@@ -293,8 +345,13 @@ def cmd_comment(args: argparse.Namespace) -> None:
 def cmd_update(args: argparse.Namespace) -> None:
     raw = run_gh(["issue", "view", str(args.number), "--repo", REPO, "--json", "body,state,url"])
     it = json.loads(raw)
-    body = it.get("body") or ""
+    body = normalize_newlines(it.get("body") or "")
     changed = False
+
+    acc = read_text_arg(args.acceptance, args.acceptance_file, required=False)
+    if acc:
+        body = replace_section(body, "Критерии приёмки", acc)
+        changed = True
 
     rel = read_text_arg(args.release_info, args.release_info_file, required=False)
     if rel:
@@ -306,13 +363,27 @@ def cmd_update(args: argparse.Namespace) -> None:
         body = append_asis_quote(body, extra_asis, note_label=args.quote_label)
         changed = True
 
+    if args.close:
+        unchecked = find_unchecked_acceptance(body)
+        if unchecked and not args.allow_unchecked:
+            lines = "\n".join(f"  {item}" for item in unchecked)
+            raise SystemExit(
+                f"Остановлено: в задаче #{args.number} остались непроставленные критерии приёмки ({len(unchecked)}):\n"
+                f"{lines}\n"
+                "Заполните секцию «Критерии приёмки» (--acceptance-file): отметьте [x] только реально проверенные пункты,\n"
+                "а для непроверенных/перенесённых/неактуальных оставьте доказательный комментарий (--kind verification)\n"
+                "с объяснением причины, замены или ссылкой на отдельную задачу #M, и закройте с флагом --allow-unchecked."
+            )
+        if unchecked and args.allow_unchecked:
+            warn(f"Закрытие #{args.number} с --allow-unchecked: осталось {len(unchecked)} незакрытых критериев приёмки.")
+
     if changed:
         check_privacy(body, allow_internal=args.allow_internal_refs)
         if args.dry_run:
             section(f"[dry-run] Обновление описания #{args.number}")
             print(body)
         else:
-            with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".md", delete=False) as tf:
+            with tempfile.NamedTemporaryFile("w", encoding="utf-8", newline="\n", suffix=".md", delete=False) as tf:
                 tf.write(body)
                 body_file = Path(tf.name)
             try:
@@ -335,7 +406,7 @@ def cmd_update(args: argparse.Namespace) -> None:
             ok(f"Задача #{args.number} переоткрыта.")
 
     if not changed and not args.close and not args.reopen:
-        warn("Не передано изменений (--release-info, --append-asis, --close или --reopen).")
+        warn("Не передано изменений (--acceptance, --release-info, --append-asis, --close или --reopen).")
 
 
 def cmd_link(args: argparse.Namespace) -> None:
@@ -397,21 +468,28 @@ def main() -> None:
         "--kind",
         choices=list(COMMENT_HEADINGS.keys()),
         default="decisions",
-        help="Тип комментария: decisions | docs | feedback | release | note",
+        help="Тип комментария: decisions | docs | feedback | verification | release | note",
     )
     p_comment.add_argument("--body", default="", help="Текст комментария")
     p_comment.add_argument("--body-file", default="", help="UTF-8 файл с текстом комментария")
     p_comment.add_argument("--allow-internal-refs", action="store_true", help="Разрешить внутренние ссылки (кроме секретов)")
     p_comment.add_argument("--dry-run", action="store_true", help="Показать комментарий без отправки")
 
-    p_upd = sub.add_parser("update", help="Обновить релизный блок, дописать цитату as-is или закрыть задачу")
+    p_upd = sub.add_parser("update", help="Обновить критерии приёмки, релизный блок, дописать цитату as-is или закрыть задачу")
     p_upd.add_argument("number", type=int, help="Номер GitHub Issue")
+    p_upd.add_argument("--acceptance", default="", help="Новое содержимое секции «Критерии приёмки»")
+    p_upd.add_argument("--acceptance-file", default="", help="UTF-8 файл для секции «Критерии приёмки»")
     p_upd.add_argument("--release-info", default="", help="Новое содержимое секции «Релиз и исправления»")
     p_upd.add_argument("--release-info-file", default="", help="Файл для секции «Релиз и исправления»")
     p_upd.add_argument("--append-asis", default="", help="Дописать новую цитату пользователя в конец секции as-is")
     p_upd.add_argument("--append-asis-file", default="", help="UTF-8 файл с новой цитатой пользователя")
     p_upd.add_argument("--quote-label", default="", help="Пометка для дописываемой цитаты (например дата/этап)")
-    p_upd.add_argument("--close", action="store_true", help="Закрыть задачу")
+    p_upd.add_argument("--close", action="store_true", help="Закрыть задачу (проверяет заполнение критериев приёмки)")
+    p_upd.add_argument(
+        "--allow-unchecked",
+        action="store_true",
+        help="Разрешить закрытие при наличии `- [ ]` в критериях приёмки (только после комментария --kind verification)",
+    )
     p_upd.add_argument("--reopen", action="store_true", help="Переоткрыть задачу")
     p_upd.add_argument("--allow-internal-refs", action="store_true", help="Разрешить внутренние ссылки (кроме секретов)")
     p_upd.add_argument("--dry-run", action="store_true", help="Показать изменения без записи в GitHub")
