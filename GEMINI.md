@@ -8,3 +8,5 @@
 @[Правила Rust](.claude/rules/rust.md)
 
 @[Правила Web UI](.claude/rules/web.md)
+
+@[Правила задач и релизов](.claude/rules/issues.md)

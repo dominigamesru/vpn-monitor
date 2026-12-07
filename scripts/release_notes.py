@@ -53,6 +53,13 @@ def sections(md):
     return res
 
 
+def strip_internal_refs(text):
+    """Страховка: вырезать случайные ссылки на внутренние Jira/приватный GitLab, сохранив публичные GitHub Issues/PR."""
+    text = re.sub(r"\s*\(\[[^\]]+\]\(https?://(?:jira\.corp\.dominigames\.com|gitlab\.dominigames\.com/devops)/[^)]+\)\)", "", text)
+    text = re.sub(r"\s*\[[^\]]+\]\(https?://(?:jira\.corp\.dominigames\.com|gitlab\.dominigames\.com/devops)/[^)]+\)", "", text)
+    return text
+
+
 def build(md, version, prev, asset):
     """Текст релиза: версия `version` и все невыпущенные между `prev` и ней."""
     all_ = sections(md)
@@ -65,11 +72,11 @@ def build(md, version, prev, asset):
     if not picked:
         raise SystemExit(f"в app/CHANGELOG.md нет раздела «## {version}» — допишите заметки и запустите снова")
     ver, title, user, _ = picked[0]
-    parts = [f"## {title}" if title else f"## Domini VPN Monitor {ver}", user]
+    parts = [f"## {title}" if title else f"## Domini VPN Monitor {ver}", strip_internal_refs(user)]
     for v, t, u, _ in picked[1:]:
         if u:
-            parts += [f"### Ещё в {v}" + (f" — {t}" if t else ""), u]
-    tech = [(v, name, txt) for v, _, _, ts in picked for name, txt in ts if txt]
+            parts += [f"### Ещё в {v}" + (f" — {t}" if t else ""), strip_internal_refs(u)]
+    tech = [(v, name, strip_internal_refs(txt)) for v, _, _, ts in picked for name, txt in ts if txt]
     if tech:
         body = "\n\n".join((f"**{v}**\n\n" if len(picked) > 1 else "") + txt for v, _, txt in tech)
         parts.append(f"<details>\n<summary>Технически — для разработчиков и админов</summary>\n\n{body}\n\n</details>")
