@@ -1,0 +1,129 @@
+# Проектный манифест Domini VPN Monitor
+# Справочник схемы: https://confluence.corp.dominigames.com/spaces/IT/pages/46499668
+# IT Стандарт: https://confluence.corp.dominigames.com/spaces/IT/pages/46499675
+
+schema_version = 1
+
+[project]
+name = "vpn-monitor"
+title = "Domini VPN Monitor"
+kind = "service"
+description = "Приложение в трее Windows (Rust + WebView2): мониторинг корпоративного VPN, офисных и внешних сервисов, глубокая диагностика клиентов VPN и пакеты для Service Desk."
+owners = ["devops"]
+roles = ["developer", "devops", "admin"]
+
+[tools]
+git = ">=2.40"
+python = ">=3.11"
+rust = ">=1.85"
+gh = "*"
+
+[skills]
+install = ["manage-issue", "servicedesk", "grill-with-docs"]
+recommended = ["bootstrap-project", "confluence", "jira"]
+
+[skills.profiles]
+servicedesk = "admin"
+
+[permissions]
+presets = ["developer-default"]
+
+[mcp]
+domini = true
+
+[issues]
+provider = "github"
+default_project = "dominigamesru/vpn-monitor"
+url = "https://github.com/dominigamesru/vpn-monitor/issues"
+
+[[issues.related_projects]]
+provider = "gitlab"
+key = "ai/ai-domini-skills"
+url = "https://gitlab.dominigames.com/ai/ai-domini-skills/-/issues"
+purpose = "Баги, изменения и улучшения корпоративных ИИ-скиллов (manage-issue, servicedesk, bootstrap-project)"
+task_types = ["skill-bug", "skill-improvement", "new-skill"]
+
+[[issues.related_projects]]
+provider = "gitlab"
+key = "devops/domini-cli"
+url = "https://gitlab.dominigames.com/devops/domini-cli/-/issues"
+purpose = "Доработки Domini CLI, MCP-сервера domini и единого модуля resolve_auth"
+task_types = ["cli-feature", "mcp-tool", "auth"]
+
+[[issues.related_projects]]
+provider = "jira"
+key = "ITS"
+url = "https://jira.corp.dominigames.com/projects/ITS"
+purpose = "Пользовательские обращения Service Desk и инциденты VPN сотрудников"
+task_types = ["support-bundle", "vpn-incident", "access"]
+
+[issues.template]
+issue_type = "Issue"
+default_status = "open"
+link_release = true
+require_asis_quote = true
+attach_artifacts = true
+track_docs_comments = true
+allowed_labels = ["feature", "bug", "docs", "refactor", "security", "ux", "dx"]
+commit_ref_style = "conventional"
+changelog_ref_format = "[#{id} — {title}]({url})"
+
+[[issues.template.sections]]
+id = "why"
+heading = "## Для чего (смысл)"
+required = true
+fill_with = "Какую боль сотрудника или администратора закрывает задача и какая польза ожидается"
+
+[[issues.template.sections]]
+id = "context"
+heading = "## Контекст (описание)"
+required = true
+fill_with = "Технический и продуктовый контекст, затрагиваемые модули, ограничения, ссылки на спеки/ADR/прототипы (строго обезличенно — публичный репо)"
+
+[[issues.template.sections]]
+id = "acceptance"
+heading = "## Критерии приёмки"
+required = true
+fill_with = "Проверяемый чек-лист (- [ ] ...); перед PR и закрытием — 4 канонических статуса и комментарий --kind verification"
+
+[[issues.template.sections]]
+id = "release"
+heading = "## Релиз и исправления"
+required = true
+fill_with = "Статус выпуска ('—' -> после релиза '- Выпущено в релизе: `vX.Y.Z`' и версии багфиксов)"
+
+[[issues.template.sections]]
+id = "asis"
+heading = "## Запрос пользователя (as-is)"
+required = true
+fill_with = "Дословный обезличенный запрос пользователя в блоке кода; новые уточнения дописываются через --append-asis без затирания"
+
+[servicedesk]
+portal_id = "1"
+project_key = "ITS"
+default_request_type = "18"
+queue_jql = 'project = ITS AND (labels = "vpn-monitor" OR text ~ "Domini VPN Monitor" OR text ~ "vpn-monitor-bundle" OR text ~ "domini_vpn_" OR summary ~ "VPN Monitor")'
+analyzer = "python scripts/analyze_ticket_bundle.py"
+collector = "python scripts/prepare_ticket_data.py"
+
+[checks]
+fmt = "cargo fmt --manifest-path app/Cargo.toml -- --check"
+test = "cargo test --manifest-path app/Cargo.toml"
+clippy = "cargo clippy --manifest-path app/Cargo.toml --all-targets -- -D warnings"
+screens = "python scripts/screens.py --check"
+
+[commands]
+test = "cargo test --manifest-path app/Cargo.toml"
+lint = "cargo clippy --manifest-path app/Cargo.toml --all-targets -- -D warnings"
+screens = "python scripts/screens.py"
+check_env = "python scripts/check_env.py"
+
+[links]
+repo = "https://github.com/dominigamesru/vpn-monitor"
+issues = "https://github.com/dominigamesru/vpn-monitor/issues"
+releases = "https://github.com/dominigamesru/vpn-monitor/releases"
+mirror = "https://gitlab.dominigames.com/vpn-monitor-public/releases"
+standard = "https://confluence.corp.dominigames.com/spaces/IT/pages/46499675"
+
+[clean]
+paths = ["app/target", "dist", "reports"]

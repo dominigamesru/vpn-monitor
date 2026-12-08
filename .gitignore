@@ -4,9 +4,22 @@ reports/
 # локальные инструменты
 /tools/
 
-# секреты
+# секреты и локальные настройки ИИ-агентов (НИКОГДА не коммитить)
 .env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa
+id_ed25519
 .claude/settings.local.json
+.agents/settings.local.json
+.codex/rules/*.local.rules
+.domini/
+graphify-out/
+scratch/
 
 # Python
 __pycache__/
