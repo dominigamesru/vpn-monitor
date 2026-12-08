@@ -53,15 +53,23 @@ vX.Y.Z»: `domini-vpn-monitor-X.Y.Z-windows-x64.exe`, то же exe как `domi
 релизе `latest` (бета — в `beta`); откат — workflow `promote`. Подробно — скилл `release`.
 
 ## Скиллы
+Проект использует `.domini.toml` (`domini up`) и комбинирует **корпоративные скиллы из `domini`** (`ai/ai-domini-skills`) с **кастомными скиллами `vpn-monitor`** (`.claude/skills/`):
+
+### Корпоративные скиллы (`domini`, объявлены в `.domini.toml`)
 | Скилл | Когда |
 |---|---|
-| `manage-issue` | старт, сопровождение, линкование и закрытие задач в GitHub Issues |
-| `triage-ticket` | разбор заявок Jira Service Desk, ответ сотруднику и закрытие тикетов |
+| `manage-issue` | старт, сопровождение, верификация (`--kind verification`), линкование и закрытие задач в GitHub Issues (встроенный `scripts/github_issues.py`) |
+| `servicedesk` (`profile: admin`) | транспорт Jira Service Desk (ITS): очередь, скачивание тикетов и вложений (`domini servicedesk fetch`), ответы, закрытие и создание заявок |
+| `grill-with-docs` (`grilling`, `domain-modeling`) | допрос плана, глоссарий (`GLOSSARY.md`) и ADR |
+| `bootstrap-project` | первичная настройка и аудит `.domini.toml`, `[permissions]`, гигиены репо |
+
+### Кастомные скиллы `vpn-monitor` (`.claude/skills/`)
+| Скилл | Когда |
+|---|---|
+| `triage-ticket` | доменный разбор заявок VPN Monitor поверх `servicedesk` (`scripts/analyze_ticket_bundle.py`, `scripts/prepare_ticket_data.py`, чек-лист Happ/OpenVPN/VisualSVN, Experience Loop) |
 | `ux-scenarios` | до любой пользовательской функции, текста, уведомления |
 | `web-ui` | всё, что в браузере: меню у иконки, окно, графики, HTML-доки |
 | `release` | выпуск версии, бета, откат |
 | `retro` | после выпуска, серии попыток, нового класса ошибки, перед компактом |
-| `grilling`, `/grill-with-docs` | допрос плана; с глоссарием и ADR |
-| `domain-modeling` | глоссарий и ADR |
 | `/setup-env` | окружение скриптов и `.env` |
 | `frontend-design` (плагин) | визуальное направление нового экрана; ставится из маркетплейса плагинов Claude |
