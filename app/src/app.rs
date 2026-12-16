@@ -1665,9 +1665,14 @@ fn observation(s: &Snapshot, visible_world_ids: &[String]) -> vpn_monitor::notif
             .map(|r| r.name.clone())
             .collect(),
         auth_failed: !unknown
-            && s.targets
-                .iter()
-                .any(|r| r.fail == Some(Fail::Auth) && r.auth_used.contains("AD")),
+            && s.route.as_ref().map_or_else(
+                || {
+                    s.targets
+                        .iter()
+                        .any(|r| r.fail == Some(Fail::Auth) && r.auth_used.contains("AD"))
+                },
+                |r| !r.auth_failed.is_empty(),
+            ),
         slow: s.verdict.color == Color::Yellow,
         client: s.client.as_ref().map(|c| c.name.clone()),
     }
@@ -2398,13 +2403,14 @@ fn fail_text(r: &ProbeResult) -> String {
         Some(Fail::Dns) => "недоступен (DNS)".into(),
         Some(Fail::Connect) => "недоступен (нет соединения)".into(),
         Some(Fail::Timeout) => "таймаут".into(),
-        Some(Fail::Auth) => "нет доступа — проверьте secrets.env".into(),
+        Some(Fail::Auth) if r.http_status == Some(403) => "нет прав доступа (HTTP 403)".into(),
+        Some(Fail::Auth) => "вход AD не принят — войдите заново".into(),
         Some(Fail::Http) => format!(
             "ошибка HTTP {}",
             r.http_status.map(|c| c.to_string()).unwrap_or_default()
         ),
         Some(Fail::Config) => "ошибка настроек".into(),
-        None if r.note.is_some() => "нет кредов в secrets.env".into(),
+        None if r.note.is_some() => "требуется вход AD".into(),
         None => "ошибка".into(),
     }
 }

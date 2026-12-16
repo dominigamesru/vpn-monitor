@@ -218,7 +218,7 @@ svg.branchline path { fill: none; stroke-width: 2; }
 .nico svg { width: 14px; height: 14px; } .nico.warn { color: var(--warn); background: var(--warn-bg); }
 .ctx { display: flex; flex-wrap: wrap; gap: 6px; }
 .cx { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; padding: 3px 8px 3px 6px; border-radius: 7px; background: var(--bg-2); color: var(--muted); cursor: help; }
-.cx svg { width: 14px; height: 14px; } .cx.warn { color: var(--warn); background: var(--warn-bg); } .cx.bad { color: var(--bad); background: var(--bad-bg); }
+.cx svg { width: 14px; height: 14px; } .cx.good { color: var(--good); background: var(--good-bg); font-weight: 600; } .cx.warn { color: var(--warn); background: var(--warn-bg); } .cx.bad { color: var(--bad); background: var(--bad-bg); }
 .ann { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; padding: 9px 6px 9px 12px; border-radius: 10px; background: var(--bg-2); border-left: 4px solid var(--accent); font-size: 12.5px; }
 .ann.warn { border-left-color: var(--warn); background: var(--warn-bg); } .ann.outage { border-left-color: var(--bad); background: var(--bad-bg); } .ann.resolved { border-left-color: var(--good); background: var(--good-bg); }
 .ann b { font-size: 13px; } .ann p { margin: 2px 0 0; } .ann a { color: var(--accent); font-size: 12px; }
@@ -467,6 +467,7 @@ const ICON = {
   wifi1: "M8.5 15.5a5 5 0 0 1 7 0M12 19h.01",
   phone: "M8 2h8a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1zM11 18h2",
   cable: "M7 3v4M17 3v4M5 7h14v4a7 7 0 0 1-14 0zM12 18v3",
+  office: "M3 21h18M5 21V7l7-4 7 4v14M9 9h.01M15 9h.01M9 13h.01M15 13h.01M10 21v-4h4v4",
   cam: "M3 7h11a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1zM15 10l6-3v10l-6-3",
   down: "M12 3v12M7 10l5 5 5-5M4 21h16",
 };
@@ -609,6 +610,7 @@ function verdict() {
   else if (r.cause === "office" && r.why === "svn_slow") { scene = "bulb"; title = pickPhrase("svn_slow", "Сервер SVN отвечает медленно"); const alt = corpAltTarget(); sub = alt ? `SVN ${mbps(r.svn.value)}, но ${alt.name} через VPN качает ${mbps(alt.mbps)} — туннель в порядке, медленный сервер SVN.` : `SVN ${mbps(r.svn.value)} при быстром туннеле VPN — проблема на стороне сервера SVN.`; }
   else if (r.cause === "office" && r.why === "auth") { scene = "bulb"; title = pickPhrase("auth", "Пароль AD не подошёл"); sub = `${list(r.auth_failed)} не приняли вход. Войдите заново.`; }
   else if (r.cause === "office") { scene = "bulb"; const bad = r.services.filter((x) => x.st !== "good" && !/^качает /.test(x.what || "")).map((x) => x.name); title = pickPhrase("svc_down", `${list(bad)} ${bad.length > 1 ? "не отвечают" : "не отвечает"}`, { svc: list(bad) }); sub = "Остальное работает."; }
+  else if (sn.in_office || r.in_office) { scene = sn.world_warning ? "tree" : "sleigh"; title = "Из офиса"; sub = r.svn.value != null ? `Напрямую без VPN · SVN ${mbps(r.svn.value)}` : "Офисная сеть напрямую, VPN не нужен"; if (sn.world_warning) sub = `Из офиса, но ${sn.world_warning}`; else if (worldDown.length) sub = `Из офиса, ${list(worldDown)} — ${worldDown.length > 1 ? "не открываются" : "не открывается"}`; }
   else { scene = sn.world_warning ? "tree" : "sleigh"; title = pickPhrase("good", "Можно работать"); sub = r.svn.value != null ? `SVN ${mbps(r.svn.value)} · VPN ${ms(r.vpn.value)}` : `VPN ${ms(r.vpn.value)}`; if (sn.world_warning) sub = `Офис работает, но ${sn.world_warning}`; else if (worldDown.length) sub = `Офис работает, ${list(worldDown)} — ${worldDown.length > 1 ? "не открываются" : "не открывается"}`; }
   if (down.length && r.cause !== "office" && r.why !== "off" && r.why !== "stall") sub += ` ${list(down)} ${down.length > 1 ? "не отвечают" : "не отвечает"}.`;
   return { st, idx, scene, title, sub };
@@ -872,10 +874,15 @@ function tipCall() {
     kv([["задержка скачет (мед.)", `на ${num(c.jitter_ms)} мс`], ["потери", `${num(c.loss_pct, 1)}%`], rawTxt ? ["8 замеров", rawTxt] : null]),
     h("span", { text: c.st === "warn" ? "Голос пойдёт, видео может подвисать — выключите камеру." : c.st === "bad" ? (onPhone ? "Связь нестабильна на мобильной сети — по возможности перейдите на Wi‑Fi или перенесите звонок." : "Связь рвётся: подключитесь с телефона или перенесите звонок.") : "Видео и экран пойдут." }));
 }
-// плашки — только несетевые предупреждения (звонок, долгий 1 ГБ); сеть и «новая сеть» — в компактном значке у «Интернета»
+function tipOffice() {
+  return tipBox(h("div", { class: "big", text: "Работа из офиса" }),
+    h("span", { text: "Корпоративные сервисы (Confluence, Jira, SVN) доступны напрямую из офисной сети без VPN. VPN нужен только для зарубежных сервисов мира." }));
+}
+// плашки — «Из офиса» и несетевые предупреждения (звонок, долгий 1 ГБ); сеть и «новая сеть» — в компактном значке у «Интернета»
 function ctxRow() {
   if (S?.paused || !S?.snapshot) return null; const c = S.snapshot.call, r = R(), out = [];
   const chip = (st, ic, text, fn) => tip(h("span", { class: `cx ${st}`, tabindex: "0" }, icon(ic), h("span", { text })), fn);
+  if (S.snapshot.in_office || r?.in_office) out.push(chip("good", "office", "Из офиса", tipOffice));
   if (c && c.st !== "good") out.push(chip(c.st, "cam", c.st === "warn" ? "лучше без видео" : "связь рвётся", tipCall));
   const now = r?.svn?.value, usual = S.snapshot.baseline?.speed_mbps;
   if (now && usual && !netNew() && gbMin(now) > 2 * gbMin(usual)) out.push(chip("warn", "down", `1 ГБ ≈ ${dur(gbMin(now))}`, tipSvn));

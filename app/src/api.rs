@@ -1522,6 +1522,12 @@ fn summary(shared: &SharedRef) -> String {
     {
         let state = if t.ok {
             "подключён".to_string()
+        } else if t.fail == Some(vpn_monitor::probe::Fail::Auth)
+            && t.http_status == Some(403)
+            && t.target_id == "svn"
+            && sn.targets.iter().any(|x| x.target_id != "svn" && x.ok)
+        {
+            "нет прав доступа (HTTP 403)".to_string()
         } else if t.fail == Some(vpn_monitor::probe::Fail::Auth) {
             "вход не принят".to_string()
         } else {
@@ -2167,6 +2173,7 @@ fn state(shared: &SharedRef) -> Value {
             "world_client": sn.world_client,
             "world_warning": sn.world_warning,
             "drops_hour": sn.drops_hour,
+            "in_office": sn.in_office,
             "waking": sn.waking, "lite": sn.lite,
             "internet_latency": sn.internet_latency_ms, "overhead": sn.overhead_ms, "share": sn.share,
             "route": sn.route, "full": sn.full, "took_ms": sn.took_ms,
@@ -3736,6 +3743,7 @@ fn public_status_summary(sn: &vpn_monitor::monitor::Snapshot) -> &'static str {
                     (Some("office"), Some("auth")) => "Требуется вход в учётную запись",
                     (Some("office"), _) => "Часть корпоративных сервисов недоступна",
                     _ => match sn.verdict.color {
+                        Color::Green if sn.in_office => "Из офиса — можно работать",
                         Color::Green => "VPN в норме",
                         Color::Yellow => "VPN работает с замедлением",
                         Color::Red => "Проблема с VPN",
@@ -3744,6 +3752,7 @@ fn public_status_summary(sn: &vpn_monitor::monitor::Snapshot) -> &'static str {
                 }
             } else {
                 match sn.verdict.color {
+                    Color::Green if sn.in_office => "Из офиса — можно работать",
                     Color::Green => "VPN в норме",
                     Color::Yellow => "VPN работает с замедлением",
                     Color::Red => "Проблема с VPN",
@@ -3781,6 +3790,7 @@ fn public_status_json(shared: &SharedRef) -> Value {
                 "latency_ms": latency_ms,
                 "speed_mbps": speed_mbps,
                 "summary": public_status_summary(sn),
+                "in_office": sn.in_office,
                 "checking": checking,
                 "updated_at_ms": ms(sn.at),
             })
@@ -3799,6 +3809,7 @@ fn public_status_json(shared: &SharedRef) -> Value {
                 "latency_ms": Value::Null,
                 "speed_mbps": Value::Null,
                 "summary": summary,
+                "in_office": false,
                 "checking": checking,
                 "updated_at_ms": Value::Null,
             })
@@ -4052,6 +4063,7 @@ mod tests {
             net: None,
             call: None,
             drops_hour: 0,
+            in_office: false,
         };
         let port = spawn_test_api(test_shared(Some(snap)));
         let url = format!("http://127.0.0.1:{port}/api/public/status");

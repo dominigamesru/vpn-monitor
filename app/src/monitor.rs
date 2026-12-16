@@ -44,6 +44,8 @@ pub struct Snapshot {
     pub call: Option<crate::netctx::Call>,
     /// 0.9.7: короткие обрывы туннеля за последний час — офис не ответил, а через 3 с ответил.
     pub drops_hour: u32,
+    /// v0.22: корпоративные сервисы доступны напрямую из офисной сети без VPN.
+    pub in_office: bool,
 }
 
 pub struct Monitor {
@@ -749,10 +751,15 @@ impl Monitor {
                 } else {
                     "не отвечают"
                 };
-                Some(format!(
-                    "{} {verb} через VPN — проверьте сервер Happ",
-                    down.join(", ")
-                ))
+                let vpn_hint = match world_client
+                    .as_ref()
+                    .or(client.as_ref())
+                    .map(|c| c.name.as_str())
+                {
+                    Some("Happ") | None => "проверьте сервер Happ".to_string(),
+                    Some(name) => format!("проверьте {name}"),
+                };
+                Some(format!("{} {verb} через VPN — {vpn_hint}", down.join(", ")))
             } else {
                 None
             }
@@ -807,13 +814,31 @@ impl Monitor {
                 self.settings.thresholds.svn_good_mbps,
             );
         }
+        let in_office = online
+            && targets.iter().any(|r| {
+                matches!(r.role, Some(Role::Light) | Some(Role::Speed))
+                    && r.reachable
+                    && r.via_vpn == Some(false)
+            })
+            && !targets.iter().any(|r| {
+                matches!(r.role, Some(Role::Light) | Some(Role::Speed))
+                    && r.reachable
+                    && r.via_vpn == Some(true)
+            });
+        let other_office_ok = targets
+            .iter()
+            .any(|r| matches!(r.role, Some(Role::Light)) && r.reachable && r.ok);
         let route = online.then(|| {
             let office: Vec<(String, crate::route::Svc, bool)> = targets
                 .iter()
                 .filter(|r| matches!(r.role, Some(Role::Light) | Some(Role::Speed)))
                 .map(|r| {
                     let st = if r.fail == Some(crate::probe::Fail::Auth) {
-                        crate::route::Svc::AuthFailed
+                        if r.target_id == "svn" && r.http_status == Some(403) && other_office_ok {
+                            crate::route::Svc::NoAccess
+                        } else {
+                            crate::route::Svc::AuthFailed
+                        }
                     } else if r.reachable && r.ok {
                         crate::route::Svc::Up
                     } else {
@@ -874,6 +899,7 @@ impl Monitor {
                 r.why = Some("stall");
                 r.because_office = Some("из‑за VPN");
             }
+            r.in_office = in_office;
             r
         });
         if let Some(r) = &route
@@ -923,9 +949,10 @@ impl Monitor {
         {
             let svn_now = route.as_ref().and_then(|r| r.svn.value);
             let usual = self.baseline.as_ref().and_then(|b| b.speed_mbps);
-            let list = crate::netctx::bubbles(&net, call.as_ref(), svn_now, usual);
+            let list = crate::netctx::bubbles(&net, call.as_ref(), svn_now, usual, in_office);
             let (sig, c) = (net.signal, call.clone());
             self.log_bubbles(list, &|k| match k {
+                "office" => "трафик офиса больше не идёт напрямую из офисной сети".into(),
                 "call" => match &c {
                     Some(c) => format!(
                         "звонок в норме — потери {:.1}%, разброс {:.0} мс",
@@ -962,6 +989,7 @@ impl Monitor {
             net: (!net.kind.is_empty() && net.kind != "unknown").then_some(net),
             call,
             drops_hour: drops_in_hour(&mut self.drops),
+            in_office,
         }
     }
 

@@ -1172,6 +1172,7 @@ function verdict() {
   else if (r.cause === "office" && r.why === "svn_slow") { title = pickPhrase("svn_slow", "Сервер SVN отвечает медленно"); const alt = corpAltTarget(); sub = alt ? `SVN ${mbps(r.svn.value)}, но ${alt.name} через VPN качает ${mbps(alt.mbps)} — туннель в порядке, медленный сервер SVN.` : `SVN ${mbps(r.svn.value)} при быстром туннеле VPN — проблема на стороне сервера SVN.`; }
   else if (r.cause === "office" && r.why === "auth") { title = pickPhrase("auth", "Пароль AD не подошёл"); sub = `${list(r.auth_failed)} не приняли вход. Войдите заново.`; }
   else if (r.cause === "office") { const bad = r.services.filter((x) => x.st !== "good" && !/^качает /.test(x.what || "")).map((x) => x.name); title = pickPhrase("svc_down", `${list(bad)} ${bad.length > 1 ? "не отвечают" : "не отвечает"}`, { svc: list(bad) }); sub = "Остальное работает."; }
+  else if (sn.in_office || r.in_office) { title = "Из офиса"; sub = r.svn.value != null ? `Напрямую без VPN · SVN ${mbps(r.svn.value)}` : "Офисная сеть напрямую, VPN не нужен"; if (sn.world_warning) sub = `Из офиса, но ${sn.world_warning}`; else if (worldDown.length) sub = `Из офиса, ${list(worldDown)} — ${worldDown.length > 1 ? "не открываются" : "не открывается"}`; }
   else { title = pickPhrase("good", "Можно работать"); sub = r.svn.value != null ? `SVN ${mbps(r.svn.value)} · VPN ${msf(r.vpn.value)}` : `VPN ${msf(r.vpn.value)}`; if (sn.world_warning) sub = `Офис работает, но ${sn.world_warning}`; else if (worldDown.length) sub = `Офис работает, ${list(worldDown)} — ${worldDown.length > 1 ? "не открываются" : "не открывается"}`; }
   if (down.length && r.cause !== "office" && r.why !== "off" && r.why !== "stall") sub += ` ${list(down)} ${down.length > 1 ? "не отвечают" : "не отвечает"}.`;
   return { st, idx, title, sub };
@@ -1196,7 +1197,7 @@ function renderHeader() {
       realPlace ? document.createTextNode(realPlace) : null,
       vpnOn ? el("span", { class: "arr", text: "→" }) : null,
       vpnOn ? vpnFlag : null,
-      vpnOn ? el("span", { class: "vpn-city", text: vpnPlace || "…" }) : el("span", { class: "off-lbl", text: "(без VPN)" }),
+      vpnOn ? el("span", { class: "vpn-city", text: vpnPlace || "…" }) : el("span", { class: "off-lbl", text: sn?.in_office ? "(Из офиса)" : "(без VPN)" }),
     ].filter(Boolean));
     locEl.title = `Локация без VPN: ${realPlace || "—"}${S.country_code && S.country_code !== realPlace ? ` (${S.country_code})` : ""}\nЛокация с VPN: ${vpnOn ? `${vpnPlace || "определяется…"}${S.vpn_country_code && S.vpn_country_code !== vpnPlace ? ` (${S.vpn_country_code})` : ""}` : "VPN выключен"}`;
   } else {

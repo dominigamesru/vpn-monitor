@@ -1198,10 +1198,15 @@ fn probe_url(
     }
 
     r.ok = (200..300).contains(&status);
-    if status == 401 || status == 403 {
+    if status == 401 {
         r = r.failed(
             Fail::Auth,
-            format!("нет доступа (HTTP {status}) — проверьте креды в secrets.env"),
+            "вход не принят (HTTP 401) — войдите логином AD заново в «Настройках»",
+        );
+    } else if status == 403 {
+        r = r.failed(
+            Fail::Auth,
+            "нет прав доступа (HTTP 403) — учётная запись не имеет доступа к этому ресурсу",
         );
     } else if !r.ok {
         r = r.failed(Fail::Http, format!("HTTP {status} ({final_uri})"));
