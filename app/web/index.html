@@ -682,23 +682,23 @@ pre.log { background: var(--surface-2); border-radius: 10px; padding: 12px; over
     </div>
   </section>
 
-  <!-- AI-АГЕНТ (v0.20.1): единый domini mcp + локальный HTTP API -->
+  <!-- AI-АГЕНТ (v0.21.0): промпты для domini mcp; блок установки только если MCP не установлен -->
   <section data-tab="agent" hidden>
     <div class="ag-bar">
       <div class="ag-subtabs" role="tablist" aria-label="Режим вкладки AI-агент">
-        <button type="button" role="tab" id="agSubSimple" data-agtab="simple" aria-selected="true">Быстрый старт и промпты</button>
-        <button type="button" role="tab" id="agSubTech" data-agtab="tech" aria-selected="false">domini mcp и HTTP API</button>
+        <button type="button" role="tab" id="agSubSimple" data-agtab="simple" aria-selected="true">Промпты для ИИ</button>
+        <button type="button" role="tab" id="agSubTech" data-agtab="tech" aria-selected="false">HTTP API и детали</button>
       </div>
-      <span class="ag-pill"><b>✓</b> Единый MCP: <code>domini mcp</code> · API <code id="agHostBadge">127.0.0.1:5151</code></span>
+      <span class="ag-pill" id="agStatusPill"><b>✓</b> <code>domini mcp</code> подключён · API <code id="agHostBadge">127.0.0.1:5151</code></span>
     </div>
 
-    <!-- ПОДТАБ 1: БЫСТРЫЙ СТАРТ И ПРИМЕРЫ ПРОМПТОВ -->
+    <!-- ПОДТАБ 1: ПРОМПТЫ (И БЛОК УСТАНОВКИ ТОЛЬКО ЕСЛИ DOMINI MCP НЕ УСТАНОВЛЕН) -->
     <div id="agTabSimple">
-      <div class="card ag-hero">
+      <div class="card ag-hero" id="agInstallCard" hidden>
         <div class="ag-hero-top">
           <div>
-            <h2>Подключите ИИ через единый <code>domini mcp</code></h2>
-            <p class="sub" style="margin:4px 0 0">Все инструменты VPN Monitor доступны внутри корпоративного <code>domini mcp</code> (ставится вместе с приложением). Отдельно прописывать URL и токены больше не нужно.</p>
+            <h2>Подключите <code>domini mcp</code></h2>
+            <p class="sub" id="agInstallSub" style="margin:4px 0 0">Похоже, <code>domini mcp</code> ещё не подключён к вашему ИИ-клиенту. Выполните команду ниже или отправьте этот короткий промпт агенту.</p>
           </div>
           <div class="ag-modes" role="group" aria-label="Тип вашего ИИ">
             <button type="button" class="ag-mode" data-agmode="agent" aria-pressed="true">Агент в IDE / терминале <small>domini mcp</small></button>
@@ -723,8 +723,13 @@ pre.log { background: var(--surface-2); border-radius: 10px; padding: 12px; over
       </div>
 
       <div class="card">
-        <h2>Что можно спрашивать у ИИ после подключения</h2>
-        <p class="sub" style="margin:4px 0 0">Нажмите «Скопировать» на любом примере и отправьте агенту — он сам проверит VPN, историю, защиту ПК и ответит понятным языком.</p>
+        <div class="ag-hero-top" style="margin-bottom:8px">
+          <div>
+            <h2>Что можно спрашивать у ИИ</h2>
+            <p class="sub" style="margin:4px 0 0">Скопируйте любой промпт и отправьте агенту (Claude, Antigravity, Gemini, Codex, Cursor) — все инструменты уже работают через <code>domini mcp</code>.</p>
+          </div>
+          <button type="button" class="btn ghost sm" id="agCopyWebSummary">Скопировать сводку для веб-чата</button>
+        </div>
         <div class="ag-ex-grid" id="agExamplesGrid"></div>
       </div>
     </div>
@@ -2006,13 +2011,13 @@ const AG_EXAMPLES = [
     title: "Почему сейчас тормозит?",
     tag: "Сейчас",
     why: "Назовёт виновника: интернет, VPN или сервер офиса",
-    text: "Проверь мой VPN через domini-vpn-monitor. Скажи прямо: можно ли сейчас работать, кто виноват (мой интернет, VPN или сервер офиса) и что мне сделать.",
+    text: "Проверь мой VPN через domini mcp (vpn_status). Скажи прямо: можно ли сейчас работать, кто виноват (мой интернет, VPN или сервер офиса) и что мне сделать.",
   },
   {
     title: "Что ломалось за последний месяц?",
     tag: "Типичные проблемы",
     why: "Соберёт повторяющиеся сбои и подскажет, нужен ли тикет",
-    text: "Посмотри мои критичные проблемы с VPN за последний месяц через vpn_issues. Выведи типичные проблемы по одной строчке и скажи, стоит ли сейчас заводить заявку в поддержку.",
+    text: "Посмотри мои критичные проблемы с VPN за последний месяц через vpn_issues. Выведи типичные проблемы по одной строчке и скажи, стоит ли сейчас заводить заявку в Service Desk.",
   },
   {
     title: "Сравни Happ и OpenVPN у меня",
@@ -2024,7 +2029,7 @@ const AG_EXAMPLES = [
     title: "Не открывается рабочий сайт или порт",
     tag: "Диагностика хоста",
     why: "Проверит DNS, маршрут, адаптер и TLS без прав админа",
-    text: "Проверь доступность nexus.corp.dominigames.com через vpn_probe_host: через какой DNS и адаптер он идёт, отвечает ли порт и нужно ли добавить его в мой мониторинг.",
+    text: "Проверь доступность нужного мне рабочего сайта или порта через vpn_probe_host: через какой DNS и адаптер он идёт, отвечает ли порт и стоит ли добавить его в мониторинг.",
   },
   {
     title: "Всё ли в порядке с защитой ПК?",
@@ -2033,10 +2038,10 @@ const AG_EXAMPLES = [
     text: "Проверь статус защиты моего компьютера через vpn_security. Если есть риски (антивирус, BitLocker, обновления, конфликт двух антивирусов) — объясни простыми словами, как исправить.",
   },
   {
-    title: "Подготовь текст заявки сисадминам",
-    tag: "Поддержка Jira",
-    why: "Соберёт точные цифры, маршрут и время сбоев без паролей",
-    text: "Собери полную сводку и свежую диагностику моего VPN (vpn_report и vpn_diagnostics) и напиши короткое понятное сообщение для сисадминов в Jira с фактами.",
+    title: "Оформи заявку в Service Desk",
+    tag: "Поддержка ITS",
+    why: "Соберёт сводку, диагностику и черновик заявки без паролей",
+    text: "Собери сводку и свежую диагностику моего VPN (vpn_report и vpn_diagnostics) и помоги оформить заявку в Service Desk (servicedesk_suggest / servicedesk_create) с точными фактами.",
   },
 ];
 let agSubtab = "simple", agMode = "agent", agSummaryCache = "";
@@ -2074,7 +2079,23 @@ function agFlashCopy(btn, orig) {
 }
 function renderAgent() {
   const base = agBase();
-  $("#agHostBadge").textContent = location.host || "127.0.0.1:5151";
+  const mcpReady = !!(S?.domini_installed && S?.domini_mcp_installed);
+  const instCard = $("#agInstallCard");
+  if (instCard) instCard.hidden = mcpReady;
+  const pill = $("#agStatusPill");
+  if (pill) {
+    pill.replaceChildren(
+      el("b", { text: mcpReady ? "✓" : "!" }),
+      document.createTextNode(mcpReady ? " domini mcp подключён · API " : " domini mcp не подключён · API "),
+      el("code", { id: "agHostBadge", text: location.host || "127.0.0.1:5151" }),
+    );
+  }
+  const instSub = $("#agInstallSub");
+  if (instSub && !mcpReady) {
+    instSub.textContent = !S?.domini_installed
+      ? "Domini CLI ещё не установлен (или ставится в фоне при наличии VPN). После установки выполните domini mcp install."
+      : "Domini CLI установлен, но domini mcp ещё не подключён к вашим ИИ-клиентам. Выполните команду ниже или отправьте промпт агенту.";
+  }
   $("#cmdDominiMcp").textContent = `# 1. Подключить единый domini mcp ко всем ИИ-клиентам (Claude, Antigravity, Gemini, Codex, Cursor):\ndomini mcp install\n\n# 2. Проверить статус подключения:\ndomini mcp status`;
   $("#cmdDominiStdio").textContent = JSON.stringify({
     mcpServers: {
@@ -2115,6 +2136,13 @@ document.querySelectorAll("[data-agmode]").forEach((b) => b.addEventListener("cl
   agRenderPromptArea();
 }));
 $("#agIncludeTok")?.addEventListener("change", agRenderPromptArea);
+$("#agCopyWebSummary")?.addEventListener("click", async (e) => {
+  const btn = e.currentTarget, orig = btn.textContent;
+  await agRefreshSummary();
+  const txt = `Помоги разобраться с моим рабочим VPN по свежей диагностике с моего компьютера. Скажи простыми словами: есть ли сейчас проблема, кто виноват (интернет, VPN, сервис или защита ПК) и что мне лучше сделать.\n\n--- Данные из Domini VPN Monitor (без паролей) ---\n${agSummaryCache || "Нет данных"}`;
+  try { await navigator.clipboard.writeText(txt); } catch {}
+  agFlashCopy(btn, orig);
+});
 $("#agCopyPrompt").addEventListener("click", async (e) => {
   const btn = e.currentTarget;
   const orig = btn.textContent;

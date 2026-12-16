@@ -132,6 +132,113 @@ pub fn is_installed() -> bool {
     find_binary().is_some()
 }
 
+/// Кэш статуса подключения `domini mcp` (обновляется в `spawn_domini_sync` без задержки `/api/state`).
+static MCP_INSTALLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Возвращает кэшированный статус подключения `domini mcp` (быстро, < 1 мкс, для `/api/state`).
+pub fn is_mcp_installed() -> bool {
+    MCP_INSTALLED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Статус `domini mcp status --json` (v0.30+).
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+pub struct McpStatus {
+    #[serde(default)]
+    pub ok: bool,
+    #[serde(default)]
+    pub server: McpServerStatus,
+    #[serde(default)]
+    pub clients: Vec<McpClientStatus>,
+}
+
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+pub struct McpServerStatus {
+    #[serde(default)]
+    pub deployed: bool,
+    #[serde(default)]
+    pub ready: bool,
+}
+
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+pub struct McpClientStatus {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub installed: bool,
+    #[serde(default)]
+    pub registered: bool,
+}
+
+/// Определяет по ответу `domini mcp status --json`, подключён ли `domini mcp` ко всем найденным ИИ-клиентам.
+pub fn is_mcp_status_ready(st: &McpStatus) -> bool {
+    if !st.ok || !st.server.ready {
+        return false;
+    }
+    let installed_clients: Vec<&McpClientStatus> =
+        st.clients.iter().filter(|c| c.installed).collect();
+    if installed_clients.is_empty() {
+        // Нет установленных IDE/CLI-клиентов на машине — сам сервер готов.
+        return true;
+    }
+    installed_clients.iter().all(|c| c.registered)
+}
+
+/// Проверяет статус `domini mcp` (`domini mcp status --json`).
+pub fn mcp_status() -> Option<McpStatus> {
+    let bin = find_binary()?;
+    let out = bin
+        .command(&["mcp", "status", "--json"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let stdout = String::from_utf8(out.stdout).ok()?;
+    let st = serde_json::from_str::<McpStatus>(stdout.trim()).ok()?;
+    MCP_INSTALLED.store(
+        is_mcp_status_ready(&st),
+        std::sync::atomic::Ordering::Relaxed,
+    );
+    Some(st)
+}
+
+/// Автоматически подключает `domini mcp` (`domini mcp install --json`), если он ещё не подключён ко всем ИИ-клиентам (#70).
+pub fn ensure_mcp_installed() -> Result<bool, String> {
+    if std::env::var_os("VPN_MONITOR_SKIP_DOMINI_INSTALL").is_some() {
+        return Ok(false);
+    }
+    let Some(bin) = find_binary() else {
+        MCP_INSTALLED.store(false, std::sync::atomic::Ordering::Relaxed);
+        return Err("domini не установлен".into());
+    };
+    if let Some(st) = mcp_status()
+        && is_mcp_status_ready(&st)
+    {
+        return Ok(false);
+    }
+    let out = bin
+        .command(&["mcp", "install", "--json"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|e| format!("domini mcp install: {e}"))?;
+    if !out.status.success() {
+        MCP_INSTALLED.store(false, std::sync::atomic::Ordering::Relaxed);
+        return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+    }
+    let ready = mcp_status().is_some_and(|s| is_mcp_status_ready(&s));
+    MCP_INSTALLED.store(ready, std::sync::atomic::Ordering::Relaxed);
+    info!(
+        "domini",
+        "domini mcp install выполнен автоматически (ready={ready})"
+    );
+    Ok(true)
+}
+
 /// Кэш загруженных `corp`-секретов (30 с) — чтобы не запускать подпроцесс на каждый запрос API.
 static CORP_CACHE: Mutex<Option<(Instant, HashMap<String, String>)>> = Mutex::new(None);
 const CORP_CACHE_TTL: Duration = Duration::from_secs(30);
@@ -669,6 +776,27 @@ mod tests {
         assert_eq!(st.ad_login.as_deref(), Some("ivanov_ivan"));
         assert_eq!(st.corp_keys, vec!["JIRA_TOKEN"]);
         assert_eq!(st.corp_consumers, vec!["vpn-monitor"]);
+    }
+
+    #[test]
+    fn mcp_status_ready_checks_server_and_installed_clients() {
+        let ready: McpStatus = serde_json::from_str(
+            r#"{"ok":true,"server":{"deployed":true,"ready":true},"clients":[{"id":"claude","installed":true,"registered":true},{"id":"cursor","installed":false,"registered":false}]}"#,
+        )
+        .unwrap();
+        assert!(is_mcp_status_ready(&ready));
+
+        let missing: McpStatus = serde_json::from_str(
+            r#"{"ok":true,"server":{"deployed":true,"ready":true},"clients":[{"id":"claude","installed":true,"registered":false}]}"#,
+        )
+        .unwrap();
+        assert!(!is_mcp_status_ready(&missing));
+
+        let not_ready: McpStatus = serde_json::from_str(
+            r#"{"ok":true,"server":{"deployed":false,"ready":false},"clients":[]}"#,
+        )
+        .unwrap();
+        assert!(!is_mcp_status_ready(&not_ready));
     }
 
     #[test]

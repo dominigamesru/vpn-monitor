@@ -209,6 +209,8 @@ pub fn run(mode: StartMode, replace: bool, first_run: bool, quiet: bool) {
         }
         return;
     };
+    let _global_machine_lock = win::try_global_machine_lock();
+    win::write_install_owner(&dir);
     // Переход на постоянный путь: версии до 0.5.4 ставят обновление в `vpn-monitor-X.Y.Z.exe`. Запущены из папки
     // установки под таким именем — копируем себя в `vpn-monitor.exe`, переносим автозапуск и перезапускаемся оттуда
     // (иконка в трее у Windows привязана к пути exe).
@@ -898,11 +900,17 @@ fn spawn_domini_sync(install_url: String, secrets_env: PathBuf) {
         loop {
             if vpn_monitor::domini::is_installed() {
                 let _ = vpn_monitor::domini::migrate_secrets_to_corp(&secrets_env);
+                if let Err(e) = vpn_monitor::domini::ensure_mcp_installed() {
+                    warn!("domini", "автоподключение domini mcp: {e}");
+                }
                 break;
             }
             match vpn_monitor::domini::install_silent(&install_url) {
                 Ok(true) => {
                     let _ = vpn_monitor::domini::migrate_secrets_to_corp(&secrets_env);
+                    if let Err(e) = vpn_monitor::domini::ensure_mcp_installed() {
+                        warn!("domini", "автоподключение domini mcp: {e}");
+                    }
                     break;
                 }
                 Ok(false) => {
