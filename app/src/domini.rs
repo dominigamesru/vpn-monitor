@@ -33,6 +33,7 @@ pub enum DominiBin {
 
 impl DominiBin {
     fn command(&self, args: &[&str]) -> Command {
+        #[allow(unused_mut)]
         let mut cmd = match self {
             DominiBin::Exe(p) => {
                 let mut c = Command::new(p);
