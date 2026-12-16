@@ -16,6 +16,14 @@ use vpn_monitor::score::{Badge, Color};
 use vpn_monitor::settings::{Role, Settings};
 use vpn_monitor::{VERSION, error, icon, info, log, update, warn};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartMode {
+    /// Фоновый user-mode сервис без иконки в трее (всегда работает и автообновляется).
+    Service,
+    /// Запуск с иконкой в трее (или показ иконки поверх уже работающего сервиса).
+    Tray,
+}
+
 enum UserEvent {
     Tray(TrayIconEvent),
     Menu(MenuEvent),
@@ -24,6 +32,11 @@ enum UserEvent {
     LatestVersion(String),
     UpdateError(String),
     RestartInto(PathBuf),
+    /// Показать иконку в трее (при сигнале от `--open` или `--tray` поверх работающего сервиса).
+    ShowTray,
+    /// Скрыть только иконку в трее (фоновый сервис продолжает работать).
+    HideTray,
+    /// Полное завершение процесса (обновление `--replace`, переустановка, `--uninstall`).
     Quit,
     /// Сообщение страницы меню (`h:520`, `hide`, `history`, `quit`), v0.5.
     FlyoutIpc(String),
@@ -145,12 +158,20 @@ struct Ui {
     update_error: Option<String>,
 }
 
-pub fn run(replace: bool, first_run: bool, quiet: bool) {
+pub fn run(mode: StartMode, replace: bool, first_run: bool, quiet: bool) {
     let embedded = Settings::embedded();
     let dir = embedded.install_dir();
     log::init(&dir.join("vpn-monitor.log"), false);
     let (base_settings, src) = Settings::load(&dir);
-    crate::log_start("трей", &dir, &src);
+    crate::log_start(
+        if mode == StartMode::Service {
+            "сервис"
+        } else {
+            "трей"
+        },
+        &dir,
+        &src,
+    );
     // удалённые настройки (v0.7): последняя скачанная копия office.json — сразу, до сети
     let (settings, office_keys) = match std::fs::read_to_string(dir.join(vpn_monitor::office::FILE))
     {
@@ -177,7 +198,15 @@ pub fn run(replace: bool, first_run: bool, quiet: bool) {
         win::try_single_instance()
     };
     let Some(_instance) = instance else {
-        info!("tray", "уже запущена другая копия — выхожу");
+        if mode == StartMode::Tray {
+            let shown = win::signal_show_tray();
+            info!(
+                "tray",
+                "фоновый сервис уже запущен — сигнал показать иконку в трее ({shown})"
+            );
+        } else {
+            info!("service", "фоновый сервис уже запущен — выхожу");
+        }
         return;
     };
     // Переход на постоянный путь: версии до 0.5.4 ставят обновление в `vpn-monitor-X.Y.Z.exe`. Запущены из папки
@@ -213,6 +242,10 @@ pub fn run(replace: bool, first_run: bool, quiet: bool) {
             }
         }
         crate::install::cleanup_old_exes(&dir, &me);
+        // Поддерживаем автозапуск фонового сервиса (и после автообновления со старых версий ≤ 0.18.1).
+        if let Err(e) = win::service_autostart_set(&me) {
+            warn!("service", "автозапуск фонового сервиса: {e}");
+        }
         // Поддерживаем актуальную запись в «Установка и удаление программ» (и после автообновления тоже).
         if let Err(e) = win::register_uninstall(&me, &dir, VERSION) {
             warn!("tray", "запись в «Установка и удаление программ»: {e}");
@@ -233,6 +266,14 @@ pub fn run(replace: bool, first_run: bool, quiet: bool) {
         let p = proxy.clone();
         win::watch_quit(move || {
             let _ = p.send_event(UserEvent::Quit);
+        });
+        let p = proxy.clone();
+        win::watch_show_tray(move || {
+            let _ = p.send_event(UserEvent::ShowTray);
+        });
+        let p = proxy.clone();
+        win::watch_hide_tray(move || {
+            let _ = p.send_event(UserEvent::HideTray);
         });
     }
 
@@ -373,6 +414,10 @@ pub fn run(replace: bool, first_run: bool, quiet: bool) {
     spawn_security(shared.clone());
     spawn_admin_check(shared.clone());
     spawn_deep_diag(dir.clone(), shared.clone());
+    spawn_domini_sync(
+        settings.domini_install_url.clone(),
+        crate::secrets_path(&dir),
+    );
     let api_url = lock(&shared).api_url.clone();
     // Для WebView2 всегда используем 127.0.0.1 (надежнее без DNS); браузер пользователя открывает красивый domini-vpn.localhost
     let flyout_url = api_url
@@ -382,6 +427,10 @@ pub fn run(replace: bool, first_run: bool, quiet: bool) {
     const FLYOUT_IDLE_UNLOAD: Duration = Duration::from_secs(30);
     let ci_show_flyout = std::env::var_os("VPN_MONITOR_SHOW_FLYOUT").is_some();
     let mut ui: Option<Ui> = None;
+    let mut last_snapshot: Option<Snapshot> = None;
+    let mut last_checking = false;
+    let mut last_latest: Option<String> = None;
+    let mut last_update_error: Option<String> = None;
     let mut flyout: Option<crate::flyout::Flyout> = None;
     let mut flyout_supported = api_url.is_some();
     let mut pending_click_rect: Option<tray_icon::Rect> = None;
@@ -434,13 +483,193 @@ pub fn run(replace: bool, first_run: bool, quiet: bool) {
         }
         match event {
             Event::NewEvents(StartCause::Init) => {
-                match build_ui(&settings, api_url.is_some(), wizard_initial) {
-                    Ok(u) => {
-                        // 0.13.0: в обычном режиме не держим 6 процессов WebView2 (~115 МБ) в памяти со старта —
-                        // поднимаем меню лениво по клику и выгружаем через 30 с после закрытия.
-                        // Для мастера первого запуска и CI (VPN_MONITOR_SHOW_FLYOUT) создаём сразу.
-                        if let Some(url) = &flyout_url {
-                            if (wizard_initial && !quiet) || ci_show_flyout {
+                if mode == StartMode::Service && !ci_show_flyout {
+                    info!(
+                        "service",
+                        "фоновый сервис запущен без иконки в трее (автообновление включено)"
+                    );
+                } else {
+                    match build_ui(&settings, api_url.is_some(), wizard_initial) {
+                        Ok(u) => {
+                            // 0.13.0: в обычном режиме не держим 6 процессов WebView2 (~115 МБ) в памяти со старта —
+                            // поднимаем меню лениво по клику и выгружаем через 30 с после закрытия.
+                            // Для мастера первого запуска и CI (VPN_MONITOR_SHOW_FLYOUT) создаём сразу.
+                            if let Some(url) = &flyout_url {
+                                if (wizard_initial && !quiet) || ci_show_flyout {
+                                    match crate::flyout::Flyout::new(
+                                        target,
+                                        url,
+                                        dir.join("WebView2"),
+                                        fly_proxy.clone(),
+                                        UserEvent::FlyoutIpc,
+                                    ) {
+                                        Ok(mut f) => {
+                                            info!("tray", "меню у иконки — WebView2");
+                                            u.tray.set_show_menu_on_right_click(false);
+                                            if ci_show_flyout {
+                                                info!(
+                                                    "flyout",
+                                                    "VPN_MONITOR_SHOW_FLYOUT — открываю меню"
+                                                );
+                                                auto_show_pending = false;
+                                                f.toggle(tray_icon::Rect {
+                                                    position: tao::dpi::PhysicalPosition::new(
+                                                        1200.0, 1040.0,
+                                                    ),
+                                                    size: tao::dpi::PhysicalSize::new(24, 24),
+                                                });
+                                            }
+                                            flyout = Some(f);
+                                        }
+                                        Err(e) => {
+                                            warn!(
+                                                "tray",
+                                                "меню на WebView2 не создано ({e}) — системное меню, повторю через 10 с"
+                                            );
+                                            flyout_supported = false;
+                                            fly_last_err = e.to_string();
+                                            fly_retry = Some(std::time::Instant::now());
+                                            if first_run && wizard_initial && !quiet {
+                                                win::open_url(&format!("{url}#welcome"));
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    u.tray.set_show_menu_on_right_click(false);
+                                    info!(
+                                        "tray",
+                                        "меню у иконки — WebView2 по клику (в фоне 0 процессов WebView2)"
+                                    );
+                                }
+                            }
+                            ui = Some(u);
+                        }
+                        Err(e) => {
+                            error!("tray", "не создать иконку в трее: {e}");
+                            *flow = ControlFlow::Exit;
+                        }
+                    }
+                }
+            }
+            Event::UserEvent(ev) => match ev {
+                UserEvent::Checking => {
+                    last_checking = true;
+                    if let Some(u) = ui.as_mut() {
+                        u.checking = true;
+                        u.wizard = !lock(&shared).prefs.onboarded;
+                        refresh(u);
+                    }
+                }
+                UserEvent::Snapshot(s) => {
+                    last_checking = false;
+                    last_snapshot = Some(*s);
+                    if let Some(u) = ui.as_mut() {
+                        u.checking = false;
+                        u.wizard = !lock(&shared).prefs.onboarded;
+                        u.last = last_snapshot.clone();
+                        refresh(u);
+                    }
+                }
+                UserEvent::LatestVersion(v) => {
+                    last_latest = Some(v);
+                    last_update_error = None;
+                    if let Some(u) = ui.as_mut() {
+                        u.latest = last_latest.clone();
+                        u.update_error = None;
+                        refresh(u);
+                    }
+                }
+                UserEvent::UpdateError(e) => {
+                    last_update_error = Some(e);
+                    if let Some(u) = ui.as_mut() {
+                        u.update_error = last_update_error.clone();
+                        refresh(u);
+                    }
+                }
+                UserEvent::ShowTray => {
+                    if ui.is_none() {
+                        let (paused, wizard) = {
+                            let sh = lock(&shared);
+                            (
+                                sh.prefs.paused(vpn_monitor::metrics::now_ms()),
+                                !sh.prefs.onboarded,
+                            )
+                        };
+                        match build_ui(&settings, api_url.is_some(), wizard) {
+                            Ok(mut u) => {
+                                u.checking = last_checking;
+                                u.paused = paused;
+                                u.wizard = wizard;
+                                u.last = last_snapshot.clone();
+                                u.latest = last_latest.clone();
+                                u.update_error = last_update_error.clone();
+                                if flyout_supported {
+                                    u.tray.set_show_menu_on_right_click(false);
+                                }
+                                refresh(&mut u);
+                                ui = Some(u);
+                                info!("tray", "иконка в трее показана по запросу");
+                            }
+                            Err(e) => {
+                                error!("tray", "не создать иконку в трее по запросу: {e}");
+                            }
+                        }
+                    } else {
+                        info!("tray", "иконка в трее уже показана");
+                    }
+                }
+                UserEvent::HideTray => {
+                    if ui.is_some() || flyout.is_some() {
+                        info!(
+                            "tray",
+                            "иконка в трее скрыта (фоновый сервис продолжает работать)"
+                        );
+                        flyout = None;
+                        ui = None;
+                    }
+                }
+                UserEvent::RestartInto(exe) => {
+                    info!("update", "перезапуск в {}", exe.display());
+                    if let Err(e) = win::service_autostart_set(&exe) {
+                        error!("update", "автозапуск сервиса: {e}");
+                    }
+                    if win::autostart_get().is_some()
+                        && let Err(e) = win::autostart_set(&exe)
+                    {
+                        error!("update", "{e}");
+                    }
+                    let next_args: &[&str] = if ui.is_some() {
+                        &["--tray", "--replace"]
+                    } else {
+                        &["--service", "--replace"]
+                    };
+                    match win::spawn_detached(&exe, next_args) {
+                        Ok(()) => *flow = ControlFlow::Exit,
+                        Err(e) => error!("update", "{e}"),
+                    }
+                }
+                UserEvent::Quit => {
+                    info!("service", "полная остановка процесса (обновление, переустановка или удаление)");
+                    flyout = None;
+                    ui = None;
+                    *flow = ControlFlow::Exit;
+                }
+                other => {
+                    let Some(u) = ui.as_mut() else { return };
+                    match other {
+                        UserEvent::Tray(TrayIconEvent::Click {
+                            button,
+                            button_state: MouseButtonState::Up,
+                            rect,
+                            ..
+                        }) if flyout_supported
+                            && matches!(button, MouseButton::Left | MouseButton::Right) =>
+                        {
+                            if let Some(f) = flyout.as_mut() {
+                                pending_click_rect = None;
+                                f.toggle(rect);
+                            } else if let Some(url) = &flyout_url {
+                                info!("flyout", "клик по иконке — поднимаю WebView2");
                                 match crate::flyout::Flyout::new(
                                     target,
                                     url,
@@ -448,249 +677,178 @@ pub fn run(replace: bool, first_run: bool, quiet: bool) {
                                     fly_proxy.clone(),
                                     UserEvent::FlyoutIpc,
                                 ) {
-                                    Ok(mut f) => {
-                                        info!("tray", "меню у иконки — WebView2");
-                                        u.tray.set_show_menu_on_right_click(false);
-                                        if ci_show_flyout {
-                                            info!("flyout", "VPN_MONITOR_SHOW_FLYOUT — открываю меню");
-                                            auto_show_pending = false;
-                                            f.toggle(tray_icon::Rect {
-                                                position: tao::dpi::PhysicalPosition::new(1200.0, 1040.0),
-                                                size: tao::dpi::PhysicalSize::new(24, 24),
-                                            });
-                                        }
+                                    Ok(f) => {
+                                        pending_click_rect = Some(rect);
                                         flyout = Some(f);
                                     }
                                     Err(e) => {
-                                        warn!("tray", "меню на WebView2 не создано ({e}) — системное меню, повторю через 10 с");
+                                        warn!(
+                                            "tray",
+                                            "меню на WebView2 не создано по клику ({e}) — переключаюсь на системное меню"
+                                        );
                                         flyout_supported = false;
-                                        fly_last_err = e.to_string();
-                                        fly_retry = Some(std::time::Instant::now());
-                                        if first_run && wizard_initial && !quiet {
-                                            win::open_url(&format!("{url}#welcome"));
+                                        u.tray.set_show_menu_on_right_click(true);
+                                        if let Some(browser_url) = &api_url {
+                                            win::open_url(browser_url);
                                         }
                                     }
                                 }
+                            }
+                        }
+                        UserEvent::Tray(TrayIconEvent::Click {
+                            button: MouseButton::Left,
+                            button_state: MouseButtonState::Up,
+                            ..
+                        }) => {
+                            if u.checking {
+                                info!("tray", "клик во время проверки — игнорирую");
                             } else {
-                                u.tray.set_show_menu_on_right_click(false);
-                                info!("tray", "меню у иконки — WebView2 по клику (в фоне 0 процессов WebView2)");
+                                info!("tray", "левый клик — проверка сейчас");
+                                let _ = cmd_tx.send(Cmd::CheckNow);
                             }
                         }
-                        ui = Some(u);
-                    }
-                    Err(e) => {
-                        error!("tray", "не создать иконку в трее: {e}");
-                        *flow = ControlFlow::Exit;
-                    }
-                }
-            }
-            Event::UserEvent(ev) => {
-                let Some(u) = ui.as_mut() else { return };
-                match ev {
-                    UserEvent::Tray(TrayIconEvent::Click {
-                        button,
-                        button_state: MouseButtonState::Up,
-                        rect,
-                        ..
-                    }) if flyout_supported
-                        && matches!(button, MouseButton::Left | MouseButton::Right) =>
-                    {
-                        if let Some(f) = flyout.as_mut() {
-                            pending_click_rect = None;
-                            f.toggle(rect);
-                        } else if let Some(url) = &flyout_url {
-                            info!("flyout", "клик по иконке — поднимаю WebView2");
-                            match crate::flyout::Flyout::new(
-                                target,
-                                url,
-                                dir.join("WebView2"),
-                                fly_proxy.clone(),
-                                UserEvent::FlyoutIpc,
-                            ) {
-                                Ok(f) => {
-                                    pending_click_rect = Some(rect);
-                                    flyout = Some(f);
-                                }
-                                Err(e) => {
-                                    warn!("tray", "меню на WebView2 не создано по клику ({e}) — переключаюсь на системное меню");
-                                    flyout_supported = false;
-                                    u.tray.set_show_menu_on_right_click(true);
-                                    if let Some(browser_url) = &api_url {
-                                        win::open_url(browser_url);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    UserEvent::Tray(TrayIconEvent::Click {
-                        button: MouseButton::Left,
-                        button_state: MouseButtonState::Up,
-                        ..
-                    }) => {
-                        if u.checking {
-                            info!("tray", "клик во время проверки — игнорирую");
-                        } else {
-                            info!("tray", "левый клик — проверка сейчас");
-                            let _ = cmd_tx.send(Cmd::CheckNow);
-                        }
-                    }
-                    UserEvent::Tray(TrayIconEvent::DoubleClick {
-                        button: MouseButton::Left,
-                        ..
-                    }) if !flyout_supported => {
-                        if let Some(url) = &api_url {
-                            info!("tray", "двойной клик — открываю окно");
-                            win::open_url(url);
-                        }
-                    }
-                    UserEvent::Tray(_) => {}
-                    UserEvent::Menu(m) => {
-                        if m.id == *u.check_now.id() && !u.checking {
-                            let _ = cmd_tx.send(Cmd::CheckNow);
-                        } else if m.id == *u.open_window.id() {
+                        UserEvent::Tray(TrayIconEvent::DoubleClick {
+                            button: MouseButton::Left,
+                            ..
+                        }) if !flyout_supported => {
                             if let Some(url) = &api_url {
+                                info!("tray", "двойной клик — открываю окно");
                                 win::open_url(url);
                             }
-                        } else if m.id == *u.open_log.id() {
-                            if let Some(p) = log::path() {
-                                win::open_in_notepad(&p);
-                            }
-                        } else if m.id == *u.open_dir.id() {
-                            win::open(&dir);
-                        } else if m.id == *u.autostart.id() {
-                            toggle_autostart(u);
-                        } else if m.id == *u.quit.id() {
-                            info!("tray", "выход по меню");
-                            *flow = ControlFlow::Exit;
                         }
-                    }
-                    UserEvent::FlyoutIpc(msg) => {
-                        static FIRST: std::sync::Once = std::sync::Once::new();
-                        if msg != "loaded" && msg != "probe" {
-                            FIRST.call_once(|| {
-                                let m: String = msg.chars().take(40).collect();
-                                info!("flyout", "страница меню на связи (первое сообщение: {m})");
-                            });
+                        UserEvent::Tray(_) => {}
+                        UserEvent::Menu(m) => {
+                            if m.id == *u.check_now.id() && !u.checking {
+                                let _ = cmd_tx.send(Cmd::CheckNow);
+                            } else if m.id == *u.open_window.id() {
+                                if let Some(url) = &api_url {
+                                    win::open_url(url);
+                                }
+                            } else if m.id == *u.open_log.id() {
+                                if let Some(p) = log::path() {
+                                    win::open_in_notepad(&p);
+                                }
+                            } else if m.id == *u.open_dir.id() {
+                                win::open(&dir);
+                            } else if m.id == *u.autostart.id() {
+                                toggle_autostart(u);
+                            } else if m.id == *u.quit.id() {
+                                info!(
+                                    "tray",
+                                    "скрываю иконку в трее по меню (фоновый сервис продолжает работать)"
+                                );
+                                flyout = None;
+                                ui = None;
+                            }
                         }
-                        if let Some(h) = msg.strip_prefix("h:").and_then(|v| v.parse::<f64>().ok())
-                        {
-                            static DRAWN: std::sync::Once = std::sync::Once::new();
-                            DRAWN.call_once(|| {
-                                info!("flyout", "страница меню нарисована: высота {h}");
-                            });
-                            if let Some(f) = flyout.as_mut() {
-                                f.resize(h);
+                        UserEvent::FlyoutIpc(msg) => {
+                            static FIRST: std::sync::Once = std::sync::Once::new();
+                            if msg != "loaded" && msg != "probe" {
+                                FIRST.call_once(|| {
+                                    let m: String = msg.chars().take(40).collect();
+                                    info!(
+                                        "flyout",
+                                        "страница меню на связи (первое сообщение: {m})"
+                                    );
+                                });
                             }
-                        } else if msg == "ready" {
-                            if let Some(rect) = pending_click_rect.take() {
+                            if let Some(h) =
+                                msg.strip_prefix("h:").and_then(|v| v.parse::<f64>().ok())
+                            {
+                                static DRAWN: std::sync::Once = std::sync::Once::new();
+                                DRAWN.call_once(|| {
+                                    info!("flyout", "страница меню нарисована: высота {h}");
+                                });
                                 if let Some(f) = flyout.as_mut() {
-                                    f.show_at(rect);
+                                    f.resize(h);
                                 }
-                            } else if auto_show_pending {
-                                auto_show_pending = false;
-                                if let Some(f) = flyout.as_mut() {
-                                    info!("flyout", "автопоказ окна трея после запуска");
-                                    f.show_near_tray();
+                            } else if msg == "ready" {
+                                if let Some(rect) = pending_click_rect.take() {
+                                    if let Some(f) = flyout.as_mut() {
+                                        f.show_at(rect);
+                                    }
+                                } else if auto_show_pending {
+                                    auto_show_pending = false;
+                                    if let Some(f) = flyout.as_mut() {
+                                        info!("flyout", "автопоказ окна трея после запуска");
+                                        f.show_near_tray();
+                                    }
                                 }
-                            }
-                        } else if msg == "wizard:done" {
-                            info!("tray", "мастер настройки завершён — переключаю иконку на светофор");
-                            u.wizard = false;
-                            refresh(u);
-                        } else if msg == "loaded" {
-                            if let Some(rect) = pending_click_rect.take() {
-                                if let Some(f) = flyout.as_mut() {
-                                    f.show_at(rect);
+                            } else if msg == "wizard:done" {
+                                info!(
+                                    "tray",
+                                    "мастер настройки завершён — переключаю иконку на светофор"
+                                );
+                                u.wizard = false;
+                                refresh(u);
+                            } else if msg == "loaded" {
+                                if let Some(rect) = pending_click_rect.take() {
+                                    if let Some(f) = flyout.as_mut() {
+                                        f.show_at(rect);
+                                    }
+                                } else if auto_show_pending {
+                                    auto_show_pending = false;
+                                    if let Some(f) = flyout.as_mut() {
+                                        info!("flyout", "автопоказ окна трея после загрузки");
+                                        f.show_near_tray();
+                                    }
                                 }
-                            } else if auto_show_pending {
-                                auto_show_pending = false;
-                                if let Some(f) = flyout.as_mut() {
-                                    info!("flyout", "автопоказ окна трея после загрузки");
-                                    f.show_near_tray();
+                                // страница загрузилась — через 0 с и ещё раз, когда скрипт точно отработал
+                                if let Some(f) = flyout.as_ref() {
+                                    f.probe();
                                 }
-                            }
-                            // страница загрузилась — через 0 с и ещё раз, когда скрипт точно отработал
-                            if let Some(f) = flyout.as_ref() {
-                                f.probe();
-                            }
-                            let p = fly_proxy.clone();
-                            std::thread::spawn(move || {
-                                std::thread::sleep(Duration::from_secs(5));
-                                let _ = p.send_event(UserEvent::FlyoutIpc("probe".into()));
-                            });
-                        } else if msg == "probe" {
-                            if let Some(f) = flyout.as_ref() {
-                                f.probe();
-                            }
-                        } else if let Some(e) = msg.strip_prefix("err:") {
-                            let e: String = e.chars().take(300).collect();
-                            warn!("flyout", "ошибка на странице меню: {e}");
-                            vpn_monitor::telemetry::capture_error("flyout", "js", "error", &e);
-                        } else if msg == "hide" {
-                            if let Some(f) = flyout.as_mut() {
-                                f.hide();
-                            }
-                        } else if let Some(u) = msg.strip_prefix("url:") {
-                            // ссылка из сообщения админов (v0.9) — только https
-                            if u.starts_with("https://") {
+                                let p = fly_proxy.clone();
+                                std::thread::spawn(move || {
+                                    std::thread::sleep(Duration::from_secs(5));
+                                    let _ = p.send_event(UserEvent::FlyoutIpc("probe".into()));
+                                });
+                            } else if msg == "probe" {
+                                if let Some(f) = flyout.as_ref() {
+                                    f.probe();
+                                }
+                            } else if let Some(e) = msg.strip_prefix("err:") {
+                                let e: String = e.chars().take(300).collect();
+                                warn!("flyout", "ошибка на странице меню: {e}");
+                                vpn_monitor::telemetry::capture_error("flyout", "js", "error", &e);
+                            } else if msg == "hide" {
                                 if let Some(f) = flyout.as_mut() {
                                     f.hide();
                                 }
-                                win::open_url(u);
+                            } else if let Some(u) = msg.strip_prefix("url:") {
+                                // ссылка из сообщения админов (v0.9) — только https
+                                if u.starts_with("https://") {
+                                    if let Some(f) = flyout.as_mut() {
+                                        f.hide();
+                                    }
+                                    win::open_url(u);
+                                }
+                            } else if let Some(tab) = msg.strip_prefix("open:") {
+                                // окно в браузере на нужной вкладке и разделе: history, settings, settings/diagnostics
+                                if let Some(f) = flyout.as_mut() {
+                                    f.hide();
+                                }
+                                if let Some(url) = &api_url {
+                                    let tab: String = tab
+                                        .chars()
+                                        .filter(|c| {
+                                            c.is_ascii_alphanumeric() || *c == '/' || *c == '-'
+                                        })
+                                        .collect();
+                                    win::open_url(&format!("{url}#{tab}"));
+                                }
+                            } else if msg == "quit" {
+                                info!(
+                                    "tray",
+                                    "скрываю иконку в трее из меню (фоновый сервис продолжает работать)"
+                                );
+                                flyout = None;
+                                ui = None;
                             }
-                        } else if let Some(tab) = msg.strip_prefix("open:") {
-                            // окно в браузере на нужной вкладке и разделе: history, settings, settings/diagnostics
-                            if let Some(f) = flyout.as_mut() {
-                                f.hide();
-                            }
-                            if let Some(url) = &api_url {
-                                let tab: String = tab
-                                    .chars()
-                                    .filter(|c| c.is_ascii_alphanumeric() || *c == '/' || *c == '-')
-                                    .collect();
-                                win::open_url(&format!("{url}#{tab}"));
-                            }
-                        } else if msg == "quit" {
-                            info!("tray", "выход из меню");
-                            *flow = ControlFlow::Exit;
                         }
-                    }
-                    UserEvent::Checking => {
-                        u.checking = true;
-                        u.wizard = !lock(&shared).prefs.onboarded;
-                        refresh(u);
-                    }
-                    UserEvent::Snapshot(s) => {
-                        u.checking = false;
-                        u.wizard = !lock(&shared).prefs.onboarded;
-                        u.last = Some(*s);
-                        refresh(u);
-                    }
-                    UserEvent::LatestVersion(v) => {
-                        u.latest = Some(v);
-                        u.update_error = None;
-                        refresh(u);
-                    }
-                    UserEvent::UpdateError(e) => {
-                        u.update_error = Some(e);
-                        refresh(u);
-                    }
-                    UserEvent::RestartInto(exe) => {
-                        info!("update", "перезапуск в {}", exe.display());
-                        if let Err(e) = win::autostart_set(&exe) {
-                            error!("update", "{e}");
-                        }
-                        match win::spawn_detached(&exe, &["--tray", "--replace"]) {
-                            Ok(()) => *flow = ControlFlow::Exit,
-                            Err(e) => error!("update", "{e}"),
-                        }
-                    }
-                    UserEvent::Quit => {
-                        info!("tray", "попросили закрыться (обновление или установка)");
-                        *flow = ControlFlow::Exit;
+                        _ => {}
                     }
                 }
-            }
+            },
             // Focused(false) приходит и когда фокус уходит внутрь WebView2 — по нему не прячем (см. lost_to_other_window)
             Event::NewEvents(StartCause::ResumeTimeReached { .. }) => {
                 let (paused, wizard) = {
@@ -724,6 +882,37 @@ pub fn run(replace: bool, first_run: bool, quiet: bool) {
                 info!("tray", "==== выход ====");
             }
             _ => {}
+        }
+    });
+}
+
+/// Автоустановка Domini CLI (без интерактивного `domini install`) и перенос секретов в `domini secrets` (`corp`, #65).
+fn spawn_domini_sync(install_url: String, secrets_env: PathBuf) {
+    std::thread::spawn(move || {
+        // Не мешаем старту сервиса/трея — ждём 10 с, затем проверяем/ставим domini и мигрируем секреты в corp.
+        std::thread::sleep(Duration::from_secs(10));
+        loop {
+            if vpn_monitor::domini::is_installed() {
+                let _ = vpn_monitor::domini::migrate_secrets_to_corp(&secrets_env);
+                break;
+            }
+            match vpn_monitor::domini::install_silent(&install_url) {
+                Ok(true) => {
+                    let _ = vpn_monitor::domini::migrate_secrets_to_corp(&secrets_env);
+                    break;
+                }
+                Ok(false) => {
+                    // Пропущено (например, VPN_MONITOR_SKIP_DOMINI_INSTALL)
+                    break;
+                }
+                Err(e) => {
+                    warn!(
+                        "domini",
+                        "отложенная установка Domini CLI ({e}) — повторю через 1 ч"
+                    );
+                }
+            }
+            std::thread::sleep(Duration::from_secs(3600));
         }
     });
 }
@@ -1946,9 +2135,14 @@ fn build_ui(settings: &Settings, api_ok: bool, wizard: bool) -> Result<Ui, Strin
     );
     let open_log = MenuItem::new("Открыть лог", true, None);
     let open_dir = MenuItem::new("Открыть папку (секреты, настройки)", true, None);
-    let autostart = CheckMenuItem::new("Автозапуск", true, win::autostart_get().is_some(), None);
+    let autostart = CheckMenuItem::new(
+        "Значок в трее при входе",
+        true,
+        win::autostart_get().is_some(),
+        None,
+    );
     let version = item(&format!("Версия {VERSION}"));
-    let quit = MenuItem::new("Выйти", true, None);
+    let quit = MenuItem::new("Скрыть значок в трее", true, None);
 
     let sep = PredefinedMenuItem::separator;
     let add = |m: &dyn tray_icon::menu::IsMenuItem| menu.append(m).map_err(|e| e.to_string());

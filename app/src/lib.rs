@@ -7,6 +7,7 @@ pub mod bundle;
 pub mod creds;
 pub mod deep_diag;
 pub mod diag;
+pub mod domini;
 pub mod gitlab;
 pub mod icon;
 pub mod issues;

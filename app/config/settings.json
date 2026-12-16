@@ -22,6 +22,7 @@
     "http://127.0.0.1:*",
     "http://*.localhost:*"
   ],
+  "domini_install_url": "https://gitlab.dominigames.com/api/v4/projects/220/packages/generic/domini-cli/latest/install.ps1",
   "thresholds": {
     "latency_good_ms": 150,
     "latency_bad_ms": 500,

@@ -446,6 +446,33 @@ fn handle(
         });
         return Ok(());
     }
+    if method == Method::Post && path == "/api/credentials/prompt" {
+        // Вызов нативного системного окна ОС через `domini ad login --prompt --json` (#65)
+        let shared = shared.clone();
+        let cmd = cmd.clone();
+        std::thread::spawn(move || {
+            let resp = match vpn_monitor::domini::prompt_ad_login() {
+                Ok(r) => {
+                    if r.saved {
+                        os_facts_reset();
+                        lock(&shared).store.set_login(&r.login);
+                        let _ = cmd.send(Cmd::CheckNow);
+                        let sh_adm = shared.clone();
+                        std::thread::spawn(move || {
+                            crate::app::run_admin_ldap_check(&sh_adm);
+                        });
+                    }
+                    json_resp(&serde_json::to_value(&r).unwrap_or(Value::Null), 200)
+                }
+                Err(e) => json_resp(
+                    &json!({"saved": false, "cancelled": false, "error_code": "prompt_unavailable", "login": "", "message": e}),
+                    200,
+                ),
+            };
+            let _ = req.respond(resp);
+        });
+        return Ok(());
+    }
     if method == Method::Post && path == "/api/credentials" {
         // проверка логина на сервисах — до ~15 с; отвечаем из своего потока, чтобы окно не замирало
         let shared = shared.clone();
@@ -755,19 +782,24 @@ fn handle(
             Response::from_string(summary(shared)).with_header(ctype("text/plain; charset=utf-8"))
         }
         (Method::Post, "/api/quit") => {
-            info!("api", "выход из приложения по запросу из окна");
-            win::signal_quit();
-            json_resp(&json!({"ok": true}), 200)
+            info!(
+                "api",
+                "скрытие иконки в трее по запросу из окна (фоновый сервис продолжает работать)"
+            );
+            win::signal_hide_tray();
+            json_resp(&json!({"ok": true, "service_running": true}), 200)
         }
         (Method::Post, "/api/uninstall") => {
-            // убрать автозапуск, запись Add/Remove Programs, вход AD, ярлык и exe; историю и тикеты сохранить,
+            // убрать автозапуск сервиса и трея, запись Add/Remove Programs, вход AD, ярлык и exe; историю и тикеты сохранить,
             // но пометить uninstalled=true, чтобы при повторной установке запустился мастер настройки
             let dir = lock(shared).dir.clone();
             info!(
                 "api",
                 "удаление VPN Monitor с этого компьютера (история и тикеты сохранены)"
             );
+            let _ = win::service_autostart_remove();
             let _ = win::autostart_remove();
+            let _ = vpn_monitor::domini::unregister_consumer();
             let _ = win::desktop_shortcut_remove();
             let _ = vpn_monitor::creds::delete_ad();
             let _ = win::unregister_uninstall();
@@ -910,6 +942,7 @@ fn handle(
         (Method::Delete, "/api/credentials") => match vpn_monitor::creds::delete_ad() {
             Ok(()) => {
                 os_facts_reset();
+                vpn_monitor::domini::reset_cache();
                 info!("login", "вход AD удалён из Диспетчера учётных данных");
                 {
                     let mut sh = lock(shared);
@@ -1367,6 +1400,7 @@ fn environment_json(shared: &SharedRef) -> Value {
             "channel": channel,
             "dir": dir,
             "autostart": os.autostart,
+        "service_enabled": win::service_autostart_get().is_some(),
             "notify_blocked": os.notify_blocked,
             "office_overrides": office_keys,
             "sentry_enabled": vpn_monitor::telemetry::enabled(),
@@ -2231,6 +2265,14 @@ fn state(shared: &SharedRef) -> Value {
     let open_ticket_val = latest_open_ticket(&sh.dir);
     let deep_diag_val = deep_diag_json(&sh.dir, &sh.prefs.deep_diag);
     if let Some(m) = out.as_object_mut() {
+        m.insert(
+            "service_enabled".into(),
+            json!(win::service_autostart_get().is_some()),
+        );
+        m.insert(
+            "domini_installed".into(),
+            json!(vpn_monitor::domini::is_installed()),
+        );
         m.insert("release_page_url".into(), json!(s.release_page_url));
         m.insert("vpn_clients".into(), json!(vpn_clients_list));
         m.insert("open_ticket".into(), open_ticket_val);

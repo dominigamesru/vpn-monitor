@@ -28,6 +28,8 @@ pub const KNOWN_KEYS: &[&str] = &[
 #[derive(Default, Clone)]
 pub struct Secrets {
     file: HashMap<String, String>,
+    /// Секреты корпоративной секции `corp`, загруженные в память процесса через `domini secrets load --scope corp` (#65).
+    domini_corp: HashMap<String, String>,
     ad: Option<crate::creds::AdCreds>,
     gitlab_oauth: Option<String>,
     confluence_pat: Option<String>,
@@ -39,6 +41,9 @@ pub struct Secrets {
 impl Drop for Secrets {
     fn drop(&mut self) {
         for v in self.file.values_mut() {
+            v.zeroize();
+        }
+        for v in self.domini_corp.values_mut() {
             v.zeroize();
         }
         if let Some(t) = &mut self.gitlab_oauth {
@@ -62,14 +67,25 @@ impl std::fmt::Debug for Secrets {
 impl Secrets {
     pub fn load(path: &Path) -> Self {
         let text = std::fs::read_to_string(path).unwrap_or_default();
+        let domini_corp = crate::domini::load_corp_secrets().unwrap_or_default();
         let gitlab_oauth = crate::creds::load_gitlab()
             .filter(|t| {
                 t.expires_at == 0 || t.expires_at > crate::metrics::now_ms() as u64 / 1000 + 60
             })
-            .map(|t| t.access_token.clone());
+            .map(|t| t.access_token.clone())
+            .or_else(|| domini_corp.get("GITLAB_TOKEN").cloned());
+        let ad = crate::creds::load_ad().or_else(|| {
+            let u = domini_corp.get("AD_USERNAME")?;
+            let p = domini_corp.get("AD_PASSWORD")?;
+            (!u.is_empty() && !p.is_empty()).then(|| crate::creds::AdCreds {
+                login: u.clone(),
+                password: p.clone(),
+            })
+        });
         Self {
             file: parse_env(&text),
-            ad: crate::creds::load_ad(),
+            domini_corp,
+            ad,
             gitlab_oauth,
             confluence_pat: crate::creds::load_confluence_pat(),
             jira_pat: crate::creds::load_jira_pat(),
@@ -81,6 +97,7 @@ impl Secrets {
     pub fn from_text(text: &str) -> Self {
         Self {
             file: parse_env(text),
+            domini_corp: HashMap::new(),
             ad: None,
             gitlab_oauth: None,
             confluence_pat: None,
@@ -116,10 +133,28 @@ impl Secrets {
         }
     }
 
-    /// Откуда значение: `окружение`, `secrets.env`, `PAT (AD)`, `AD` — для диагностики (без самого значения).
+    fn domini_corp_value(&self, key: &str) -> Option<String> {
+        if let Some(v) = self.domini_corp.get(key).filter(|s| !s.is_empty()) {
+            return Some(v.clone());
+        }
+        match key {
+            "CONFLUENCE_USER" | "JIRA_USER" | "SVN_USER" => {
+                self.domini_corp.get("AD_USERNAME").cloned()
+            }
+            "CONFLUENCE_PASSWORD" | "JIRA_PASSWORD" | "SVN_PASSWORD" => {
+                self.domini_corp.get("AD_PASSWORD").cloned()
+            }
+            _ => None,
+        }
+    }
+
+    /// Откуда значение: `окружение`, `domini:corp`, `secrets.env`, `PAT`, `AD` — для диагностики (без самого значения).
     pub fn source(&self, key: &str) -> Option<&'static str> {
         if !self.ignore_env && std::env::var(key).is_ok_and(|v| !v.trim().is_empty()) {
             return Some("окружение");
+        }
+        if self.domini_corp_value(key).is_some() {
+            return Some("domini:corp");
         }
         if self.file.get(key).is_some_and(|v| !v.is_empty()) {
             return Some("secrets.env");
@@ -139,7 +174,7 @@ impl Secrets {
         }
     }
 
-    /// Непустое значение: окружение → файл → PAT из Диспетчера → AD.
+    /// Непустое значение: окружение → `domini secrets` (`corp`) → файл → PAT из Диспетчера → AD.
     pub fn get(&self, key: &str) -> Option<String> {
         if !self.ignore_env
             && let Ok(v) = std::env::var(key)
@@ -147,10 +182,8 @@ impl Secrets {
         {
             return Some(v.trim().to_string());
         }
-        self.file
-            .get(key)
-            .filter(|v| !v.is_empty())
-            .cloned()
+        self.domini_corp_value(key)
+            .or_else(|| self.file.get(key).filter(|v| !v.is_empty()).cloned())
             .or_else(|| self.pat_value(key))
             .or_else(|| self.ad_value(key))
     }
@@ -191,6 +224,10 @@ impl Secrets {
         ));
         parts.join(", ")
     }
+}
+
+pub(crate) fn parse_env_map(text: &str) -> HashMap<String, String> {
+    parse_env(text)
 }
 
 fn parse_env(text: &str) -> HashMap<String, String> {

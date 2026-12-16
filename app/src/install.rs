@@ -83,14 +83,18 @@ pub fn install_files_only(dir: &Path) -> Result<PathBuf, String> {
     if let Err(e) = win::desktop_shortcut(&target) {
         warn!("install", "ярлык на рабочем столе: {e}");
     }
+    if let Err(e) = win::service_autostart_set(&target) {
+        warn!("install", "автозапуск фонового сервиса: {e}");
+    }
     win::autostart_set(&target)?;
     if let Err(e) = win::register_uninstall(&target, dir, VERSION) {
         warn!("install", "запись в «Установка и удаление программ»: {e}");
     }
     info!(
         "install",
-        "автозапуск: {}",
-        win::autostart_get().unwrap_or_default()
+        "автозапуск трея: {}; сервис: {}",
+        win::autostart_get().unwrap_or_default(),
+        win::service_autostart_get().unwrap_or_default()
     );
     Ok(target)
 }
@@ -132,7 +136,9 @@ pub fn uninstall_cli(quiet: bool) {
             std::thread::sleep(Duration::from_millis(200));
         }
     }
+    let _ = win::service_autostart_remove();
     let _ = win::autostart_remove();
+    let _ = vpn_monitor::domini::unregister_consumer();
     let _ = win::desktop_shortcut_remove();
     let _ = vpn_monitor::creds::delete_ad();
     let _ = std::fs::remove_file(dir.join(vpn_monitor::creds::API_TOKEN_FILE));

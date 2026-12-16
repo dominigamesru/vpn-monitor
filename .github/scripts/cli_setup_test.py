@@ -257,7 +257,25 @@ def check_quiet_install_and_tray_in_ci(src_exe: pathlib.Path) -> None:
             assert "страница меню нарисована" not in log_text, (
                 f"в --quiet режиме окно мастера не должно само открываться; лог:\n{log_text[-1500:]}"
             )
-            print("OK [CI 2/3]: --tray --first-run --quiet поднял защищённый Bearer API/MCP без всплывающего мастера")
+            # Проверяем #64: POST /api/quit скрывает только трей, фоновый сервис остаётся жить и отвечать по API
+            quit_req = urllib.request.Request(
+                f"http://127.0.0.1:{api_port}/api/quit",
+                data=b"{}",
+                method="POST",
+                headers={"Content-Type": "application/json", "Authorization": f"Bearer {api_token}"},
+            )
+            with urllib.request.urlopen(quit_req, timeout=5) as resp:
+                q_body = json.loads(resp.read().decode("utf-8"))
+                assert q_body.get("ok") is True and q_body.get("service_running") is True, q_body
+            time.sleep(1.5)
+            st_req = urllib.request.Request(
+                f"http://127.0.0.1:{api_port}/api/state",
+                headers={"Authorization": f"Bearer {api_token}"},
+            )
+            with urllib.request.urlopen(st_req, timeout=5) as resp:
+                st_after = json.loads(resp.read().decode("utf-8"))
+                assert st_after.get("version") and st_after.get("service_enabled") is True, st_after
+            print("OK [CI 2/3]: --tray --first-run --quiet поднял защищённый Bearer API/MCP; POST /api/quit скрыл трей, сервис продолжил работать")
         finally:
             proc.terminate()
             subprocess.run(["taskkill", "/F", "/IM", "domini-vpn-monitor.exe"], capture_output=True)
