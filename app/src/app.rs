@@ -246,6 +246,10 @@ pub fn run(mode: StartMode, replace: bool, first_run: bool, quiet: bool) {
         if let Err(e) = win::service_autostart_set(&me) {
             warn!("service", "автозапуск фонового сервиса: {e}");
         }
+        // Поддерживаем ярлык в меню Пуск для поиска Windows (в т. ч. после автообновления, #68).
+        if let Err(e) = win::start_menu_shortcut(&me) {
+            warn!("tray", "ярлык в меню Пуск: {e}");
+        }
         // Поддерживаем актуальную запись в «Установка и удаление программ» (и после автообновления тоже).
         if let Err(e) = win::register_uninstall(&me, &dir, VERSION) {
             warn!("tray", "запись в «Установка и удаление программ»: {e}");
@@ -2142,7 +2146,7 @@ fn build_ui(settings: &Settings, api_ok: bool, wizard: bool) -> Result<Ui, Strin
         None,
     );
     let version = item(&format!("Версия {VERSION}"));
-    let quit = MenuItem::new("Скрыть значок в трее", true, None);
+    let quit = MenuItem::new("Закрыть", true, None);
 
     let sep = PredefinedMenuItem::separator;
     let add = |m: &dyn tray_icon::menu::IsMenuItem| menu.append(m).map_err(|e| e.to_string());

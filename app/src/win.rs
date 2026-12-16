@@ -460,6 +460,8 @@ pub fn spawn_detached(exe: &Path, args: &[&str]) -> Result<(), String> {
 }
 
 const SHORTCUT: &str = "Domini VPN Monitor.lnk";
+/// Ярлык в меню Пуск Windows (Programs): индексируется поиском Windows по `domini`, `vpn`, `впн`, `монитор` (#68).
+const START_MENU_SHORTCUT: &str = "Domini VPN Monitor (ВПН Монитор).lnk";
 
 /// PowerShell-строка в одинарных кавычках.
 fn ps_quote(s: &str) -> String {
@@ -508,6 +510,34 @@ pub fn desktop_shortcut_remove() -> Result<(), String> {
     powershell(&format!(
         "$p=Join-Path ([Environment]::GetFolderPath('Desktop')) {}; if (Test-Path $p) {{ Remove-Item $p }}",
         ps_quote(SHORTCUT)
+    ))
+}
+
+/// Ярлык в меню Пуск (`%APPDATA%\Microsoft\Windows\Start Menu\Programs`), чтобы приложение находилось
+/// в поиске Windows по `domini`, `vpn`, `monitor`, `впн`, `монитор` и `домини` (#68).
+pub fn start_menu_shortcut(exe: &Path) -> Result<(), String> {
+    let exe_s = exe.display().to_string();
+    let dir = exe
+        .parent()
+        .map(|d| d.display().to_string())
+        .unwrap_or_default();
+    let script = format!(
+        "$d=[Environment]::GetFolderPath('Programs'); \
+         $s=(New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $d {lnk})); \
+         $s.TargetPath={exe}; $s.Arguments='--open'; $s.WorkingDirectory={dir}; \
+         $s.IconLocation={icon}; $s.Description='Domini VPN Monitor — ВПН Монитор Домини: состояние VPN в офис и в мир'; $s.Save()",
+        lnk = ps_quote(START_MENU_SHORTCUT),
+        exe = ps_quote(&exe_s),
+        dir = ps_quote(&dir),
+        icon = ps_quote(&format!("{exe_s},0")),
+    );
+    powershell(&script)
+}
+
+pub fn start_menu_shortcut_remove() -> Result<(), String> {
+    powershell(&format!(
+        "$p=Join-Path ([Environment]::GetFolderPath('Programs')) {}; if (Test-Path $p) {{ Remove-Item $p }}",
+        ps_quote(START_MENU_SHORTCUT)
     ))
 }
 
