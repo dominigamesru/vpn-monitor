@@ -284,7 +284,7 @@ def check_quiet_install_and_tray_in_ci(src_exe: pathlib.Path) -> None:
                 st_after = json.loads(resp.read().decode("utf-8"))
                 assert st_after.get("version") and st_after.get("service_enabled") is True, st_after
                 assert st_after.get("tray_visible") is False, st_after
-            run_cli(exe, ["--tray", "--quiet"], env, timeout=15)
+            run_cli(installed_exe, ["--tray", "--quiet"], env, timeout=15)
             time.sleep(1.5)
             with urllib.request.urlopen(st_req, timeout=5) as resp:
                 st_restored = json.loads(resp.read().decode("utf-8"))
