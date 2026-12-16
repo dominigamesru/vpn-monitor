@@ -2,6 +2,12 @@
 
 Паспорт приложения в Confluence: https://confluence.corp.dominigames.com/spaces/IT/pages/46499140/IT+%D0%A2%D1%80%D0%B5%D0%B9+%D0%BF%D1%80%D0%B8%D0%BB%D0%BE%D0%B6%D0%B5%D0%BD%D0%B8%D0%B5+Domini+VPN+Monitor
 
+## 0.22.1 (2026-12-16) — Точная диагностика состояния иконки в трее (`tray_visible`)
+- **Точное определение иконки в трее для `domini-cli`.** Локальный API `GET /api/state` теперь явно отдаёт флаг `tray_visible` (`true`, когда иконка в трее активна, и `false`, когда работает только фоновый сервис), благодаря чему `domini doctor` и `domini vpn status` безошибочно отличают скрытый трей от активного ([#74 — Добавить поле tray_visible в GET /api/state](https://github.com/dominigamesru/vpn-monitor/issues/74)).
+
+### Технически
+- `app.rs` / `api.rs` / `web/api-help.md` / `.github/scripts/cli_setup_test.py` ([#74](https://github.com/dominigamesru/vpn-monitor/issues/74)): добавлено поле `Shared.tray_visible`, синхронизируемое при старте (`StartCause::Init`), показе (`UserEvent::ShowTray`) и всех путях скрытия/выхода (`UserEvent::HideTray`, `UserEvent::Quit`, системное меню и flyout IPC); отдаётся в `GET /api/state` и `diagnostics.app.tray_visible`; добавлены unit-тест `state_endpoint_exposes_tray_visible_toggle` и E2E-проверка в Windows CI.
+
 ## 0.22.0 (2026-12-16) — Состояние «Из офиса» с баблом в трее и более точная диагностика
 - **Состояние «Из офиса» и бабл в трее.** Когда вы работаете из офисной сети напрямую без VPN, приложение теперь явно показывает заголовок «Из офиса» и зелёный бабл «Из офиса» в меню трея (а также «(Из офиса)» в шапке окна), чтобы сразу отличать работу из офиса от работы через VPN ([#72 — Состояние «Из офиса» с баблом в трее и исправление 4 багов диагностики](https://github.com/dominigamesru/vpn-monitor/issues/72)).
 - **Нет ложной тревоги по SVN без прав доступа.** Если у сотрудника нет прав на репозитории SVN (`HTTP 403`), но Confluence и Jira работают, приложение больше не снижает оценку и не просит перевводить пароль AD ([#72 — Состояние «Из офиса» с баблом в трее и исправление 4 багов диагностики](https://github.com/dominigamesru/vpn-monitor/issues/72)).

@@ -114,6 +114,8 @@ pub struct Shared {
     pub admin: AdminStatus,
     /// 0.14.0: разобранные пакеты диагностики в текущей сессии `#admin` (только в памяти, до 20 штук).
     pub admin_bundles: Vec<vpn_monitor::bundle::ParsedBundle>,
+    /// Активна ли сейчас иконка в системном трее (`false` в headless `--service` режиме).
+    pub tray_visible: bool,
 }
 
 pub type SharedRef = Arc<Mutex<Shared>>;
@@ -383,6 +385,7 @@ pub fn run(mode: StartMode, replace: bool, first_run: bool, quiet: bool) {
         degraded_for_min: 0,
         admin: AdminStatus::default(),
         admin_bundles: Vec::new(),
+        tray_visible: false,
     }));
 
     let (cmd_tx, cmd_rx) = mpsc::channel::<Cmd>();
@@ -549,6 +552,7 @@ pub fn run(mode: StartMode, replace: bool, first_run: bool, quiet: bool) {
                                 }
                             }
                             ui = Some(u);
+                            lock(&shared).tray_visible = true;
                         }
                         Err(e) => {
                             error!("tray", "не создать иконку в трее: {e}");
@@ -614,6 +618,7 @@ pub fn run(mode: StartMode, replace: bool, first_run: bool, quiet: bool) {
                                 }
                                 refresh(&mut u);
                                 ui = Some(u);
+                                lock(&shared).tray_visible = true;
                                 info!("tray", "иконка в трее показана по запросу");
                             }
                             Err(e) => {
@@ -632,6 +637,7 @@ pub fn run(mode: StartMode, replace: bool, first_run: bool, quiet: bool) {
                         );
                         flyout = None;
                         ui = None;
+                        lock(&shared).tray_visible = false;
                     }
                 }
                 UserEvent::RestartInto(exe) => {
@@ -658,6 +664,7 @@ pub fn run(mode: StartMode, replace: bool, first_run: bool, quiet: bool) {
                     info!("service", "полная остановка процесса (обновление, переустановка или удаление)");
                     flyout = None;
                     ui = None;
+                    lock(&shared).tray_visible = false;
                     *flow = ControlFlow::Exit;
                 }
                 other => {
@@ -745,6 +752,7 @@ pub fn run(mode: StartMode, replace: bool, first_run: bool, quiet: bool) {
                                 );
                                 flyout = None;
                                 ui = None;
+                                lock(&shared).tray_visible = false;
                             }
                         }
                         UserEvent::FlyoutIpc(msg) => {
@@ -849,6 +857,7 @@ pub fn run(mode: StartMode, replace: bool, first_run: bool, quiet: bool) {
                                 );
                                 flyout = None;
                                 ui = None;
+                                lock(&shared).tray_visible = false;
                             }
                         }
                         _ => {}

@@ -32,7 +32,7 @@ Authorization: Bearer <token>
 
 | Метод | Адрес | Что делает |
 |---|---|---|
-| GET | `/api/state` | текущее состояние: светофор, оценка VPN, задержка, скорость, стабильность, срез по целям, установленные клиенты VPN (`vpn_clients`), статус защиты ПК (`security_status`, `security`) и антивирусы (`antiviruses`), активная критичная проблема (`active_issue`, `ticket_recommendation`), версия, пороги |
+| GET | `/api/state` | текущее состояние: светофор, оценка VPN, задержка, скорость, стабильность, срез по целям, установленные клиенты VPN (`vpn_clients`), статус защиты ПК (`security_status`, `security`) и антивирусы (`antiviruses`), активная критичная проблема (`active_issue`, `ticket_recommendation`), режим сервиса и трея (`service_enabled`, `tray_visible`), версия, пороги |
 | GET | `/api/vpn-clients` | установленные на ПК клиенты VPN (топ-25 из настроек + автопоиск в «Установке и удалении программ» Windows), их версии, пути установки и статус `running` / `active` |
 | GET | `/api/security` | полная диагностика защиты ПК (антивирусы, CFA, BitLocker, брандмауэр, обновления Windows); `?fresh=true` — перепроверить сейчас |
 | GET | `/api/antiviruses` | установленные на ПК антивирусы (SecurityCenter2 + реестр программ Windows + процессы), их версии, пути установки и статус `active` / `running` |
