@@ -600,6 +600,7 @@ function verdict() {
   if (r.cause === "inet" && r.why === "lat") { scene = "tree"; title = pickPhrase("inet_lat", "Интернет отвечает с задержкой"); sub = `${ms(r.inet_ms.value)} до интернета — VPN и офис медленные из‑за этого. VPN не виноват.`; }
   else if (r.cause === "inet" && r.why === "wifi") { scene = "storm"; const n = NET() || {}; title = pickPhrase("wifi", "Слабый Wi‑Fi — VPN не виноват"); sub = `Сигнал ${n.signal ?? "—"}%${n.band ? " на " + n.band : ""}. Подойдите к роутеру${n.band === "2,4 ГГц" ? " или переключитесь на 5 ГГц" : ""}.`; }
   else if (r.cause === "inet") { scene = "tree"; title = pickPhrase("inet_slow", "Медленный интернет"); sub = `${mbps(r.inet.value)} — SVN упирается в него. VPN в порядке.`; }
+  else if (!S?.login && (r.cause === "office" || (sn.targets || []).some((t) => t.note))) { scene = "bulb"; title = "Требуется учётная запись AD"; sub = "Войдите с учёткой AD, чтобы проверять Jira, Confluence и SVN."; return { st: "warn", idx: "!", scene, title, sub }; }
   else if (r.cause === "vpn" && r.why === "off") { scene = "fix"; title = pickPhrase("vpn_off", "VPN выключен"); sub = `Включите ${clientName()} — Confluence, Jira и SVN без него недоступны.`; }
   // 0.9.7: туннель поднят, а офис молчит — переподключить или сменить сервер, а не «включить»
   else if (r.cause === "vpn" && r.why === "stall") { scene = "fix"; title = pickPhrase("vpn_stall", `${clientName()} включён, но не пропускает трафик`, { vpn: clientName() }); sub = "Офис не отвечает через туннель. Обычно проходит за минуту; если нет — переподключите VPN или выберите другой сервер."; }
@@ -948,10 +949,13 @@ function viewRoute() {
       h("div", { class: "svc" }, ...wt.map((t) => worldChip(t, wMixed))),
     ),
   ) : null;
+  const officeHop = !S?.login
+    ? hop("office", "warn", "Офис", h("div", { class: "ds", text: "требуется учётная запись AD" }), "—", "нажмите «Войти»", () => tipBox(h("div", { class: "big", text: "Требуется учётная запись AD" }), h("span", { class: "tm", text: "Войдите через системное окно Windows, чтобы проверять Jira, Confluence и SVN." })))
+    : hop("office", P(r?.st_office), "Офис", h("div", { class: "svc" }, ...office().map(svcChip)), r?.svn.value == null ? "—" : `↓${mbps(r.svn.value)}`, r?.svn.value == null ? "" : B()?.speed_mbps != null ? `SVN · обычно ${num(B().speed_mbps, 1)}` : `SVN · комфортно от ${num(TH().svn_good_mbps)}`, tipSvn, r?.because_office);
   return [...annBlocks(), verdictBlock(), ...notes(), h("div", { class: "route" },
     hop("inet", P(r?.st_inet), "Интернет", h("div", { class: "ds", text: latBad ? `задержка ${ms(r.inet_ms.value)}` : S?.snapshot?.internet?.physical_bound ? "напрямую (физ. канал)" : "без VPN" }), inetVal, r ? (latBad ? "медленно отвечает" : `задержка ${ms(r.inet_ms.value)}`) : "", tipInet),
     hop("vpn", P(r?.st_vpn), "VPN", clientFull() ? h("div", { class: "ds", text: clientFull(), title: clientFull() }) : null, r?.vpn.value == null ? "нет" : ms(r.vpn.value), r?.vpn.value == null ? (r?.why === "stall" ? "не пропускает" : "не подключён") : r?.cause === "vpn" && r?.why === "speed" ? "режет скорость" : B()?.latency_ms != null ? `обычно ${ms(B().latency_ms)}` : `норма до ${ms(TH().vpn_good_ms)}`, tipVpn, r?.because_vpn),
-    hop("office", P(r?.st_office), "Офис", h("div", { class: "svc" }, ...office().map(svcChip)), r?.svn.value == null ? "—" : `↓${mbps(r.svn.value)}`, r?.svn.value == null ? "" : B()?.speed_mbps != null ? `SVN · обычно ${num(B().speed_mbps, 1)}` : `SVN · комфортно от ${num(TH().svn_good_mbps)}`, tipSvn, r?.because_office),
+    officeHop,
     worldHop)];
 }
 function viewDash() {
@@ -1001,9 +1005,28 @@ function viewStrip() {
 }
 // 1 раз, 2 раза, 5 раз; 11–14 — «раз»
 function plural(n, one, few, many) { const m10 = n % 10, m100 = n % 100; return m10 === 1 && m100 !== 11 ? one : m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14) ? few : many; }
+let promptBusy = false;
+async function triggerPromptLogin() {
+  if (promptBusy) return;
+  promptBusy = true;
+  toast("Открываю системное окно входа Windows…");
+  try {
+    const r = await api("/api/credentials/prompt", { method: "POST", body: "{}" });
+    if (r?.saved) {
+      if (S) S.login = r.login || S.login;
+      toast(`Вошли как ${r.login || "AD"}`);
+      refresh();
+    } else if (!r?.cancelled) {
+      toast(r?.message || "Не удалось выполнить вход");
+    }
+  } catch {
+    toast("Приложение не ответило");
+  }
+  promptBusy = false;
+}
 function notes() {
   const out = [], sn = S?.snapshot;
-  if (!S?.login && (sn?.targets || []).some((t) => t.note)) out.push(h("div", { class: "note" }, "Войдите с учётной записью AD, чтобы проверять Jira, Confluence и SVN", h("button", { type: "button", text: "Войти", onclick: () => toApp("open:settings") })));
+  if (!S?.login) out.push(h("div", { class: "note" }, "Требуется учётная запись AD для проверки Jira, Confluence и SVN", h("button", { type: "button", text: "Войти", onclick: triggerPromptLogin })));
   if (!S?.paused && sn?.world_warning) out.push(h("div", { class: "note advice", text: `Мир: ${sn.world_warning}` }));
   if (sn?.lite) out.push(h("div", { class: "note", text: `${sn.lite[0].toUpperCase()}${sn.lite.slice(1)} — проверяю без скачивания` }));
   // совет по известной причине (v0.7) — что сделать самому до обращения в поддержку
@@ -1156,16 +1179,16 @@ function powerItems(m) {
       toast(S.autostart ? "Значок в трее включён при входе" : "При входе запустится только фоновая служба");
       closePop();
     } }, h("span", { text: "Запускать при входе в Windows" }), h("span", { class: `pill${autoOn ? " on" : ""}`, text: autoOn ? "вкл" : "выкл" })),
-    h("button", { class: "danger", type: "button", onclick: () => { closePop(); toApp("quit"); } }, h("span", { text: "Скрыть значок в трее" })),
+    h("button", { class: "danger", type: "button", onclick: () => { closePop(); toApp("quit"); } }, h("span", { text: "Закрыть" })),
   );
 }
 function footer() {
   const r = R(), login = S?.login;
   const ust = !login ? "warn" : r ? r.st_user : "good";
-  const user = tip(h("button", { class: "user", type: "button", onclick: () => toApp("open:settings") }, h("span", { class: `dot d-${ust}` }), h("span", { text: login || "Войти" })), () =>
-    tipBox(h("div", { class: "big", text: login ? `Учётная запись AD: ${login}` : "Вход не выполнен" }),
-      ...office().map((t) => { const bad = (r?.auth_failed || []).includes(t.name); return h("div", { class: "row" }, h("span", { class: `dot d-${bad ? "bad" : t.ok ? "good" : "idle"}` }), h("span", { text: `${t.name} — ${bad ? "вход не принят" : t.ok ? "вход принят" : "не отвечает"}` })); }),
-      h("span", { class: "tm", text: "Нажмите — посмотреть расширенный статус" })));
+  const user = tip(h("button", { class: "user", type: "button", onclick: () => (login ? toApp("open:settings") : triggerPromptLogin()) }, h("span", { class: `dot d-${ust}` }), h("span", { text: login || "Войти" })), () =>
+    tipBox(h("div", { class: "big", text: login ? `Учётная запись AD: ${login}` : "Вход AD не выполнен" }),
+      ...(login ? office().map((t) => { const bad = (r?.auth_failed || []).includes(t.name); return h("div", { class: "row" }, h("span", { class: `dot d-${bad ? "bad" : t.ok ? "good" : "idle"}` }), h("span", { text: `${t.name} — ${bad ? "вход не принят" : t.ok ? "вход принят" : "не отвечает"}` })); }) : []),
+      h("span", { class: "tm", text: login ? "Нажмите — посмотреть расширенный статус" : "Нажмите — открыть системное окно входа Windows" })));
   const ib = (name, label, on, fn) => tip(h("button", { class: `ib${on ? " on" : ""}`, type: "button", "aria-label": label, onclick: fn }, icon(name)), () => tipBox(h("span", { text: label })));
   const pauseLabel = S?.paused ? (() => { const left = Math.max(0, S.prefs.pause_until_ms - Date.now()); const endOfDay = new Date(S.prefs.pause_until_ms).getHours() === 23 && new Date(S.prefs.pause_until_ms).getMinutes() === 59; return endOfDay ? "Пауза до конца дня — до 23:59. Нажмите — продолжить" : `Пауза: ещё ${Math.ceil(left / 60000)} мин, до ${hhmm(S.prefs.pause_until_ms)}. Нажмите — продолжить`; })() : "Пауза проверок: 30 минут, час или до конца дня";
   const pauseBtn = ib(S?.paused ? "play" : "pause", pauseLabel, !!S?.paused, (e) => S?.paused ? api("/api/pause", { method: "POST", body: JSON.stringify({ resume: true }) }).then(refresh) : openPop(e.currentTarget, pauseItems));
@@ -1279,7 +1302,7 @@ function wzFooter() {
     h("span", { class: "wz-ft-l", text: `Шаг ${WZ.step} из 4` }),
     h("span", { class: "sp" }),
     h("span", { class: "wz-ft-r", text: "Мастер настройки" }),
-    h("button", { class: "wz-quit", type: "button", title: "Скрыть значок в трее (фоновая служба продолжит работать)", text: "Скрыть", onclick: () => toApp("quit") }),
+    h("button", { class: "wz-quit", type: "button", title: "Закрыть окно трея (фоновая служба продолжит работать)", text: "Закрыть", onclick: () => toApp("quit") }),
   );
 }
 async function wzPromptLogin() {
@@ -1293,22 +1316,6 @@ async function wzPromptLogin() {
     WZ.res = { saved: false, message: "Не удалось открыть системное окно входа — попробуйте ещё раз.", checks: [] };
   }
   WZ.busy = false; WZ.key = ""; render();
-}
-async function wzSubmitLogin(e) {
-  if (e) e.preventDefault();
-  const login = (WZ.login || "").trim(), password = WZ.pass || "";
-  if (!login && !password && S?.domini_installed) return wzPromptLogin();
-  if (!login || !password || WZ.busy) return;
-  WZ.busy = true; WZ.res = null; WZ.key = ""; render();
-  try {
-    const r = await api("/api/credentials", { method: "POST", body: JSON.stringify({ login, password }) });
-    WZ.res = r;
-    if (r?.saved) { WZ.pass = ""; S.login = r.login || login; }
-  } catch {
-    WZ.res = { saved: false, message: "Приложение не ответило — попробуйте ещё раз.", checks: [] };
-  } finally {
-    WZ.busy = false; WZ.key = ""; render();
-  }
 }
 async function wzFinish() {
   if (WZ.busy) return;
@@ -1352,50 +1359,25 @@ function renderWizard() {
     wrap.append(
       h("div", { class: "wz-head" },
         h("h2", { text: "Войдите с учётной записью AD" }),
-        h("p", { text: "Нужно один раз, чтобы проверять Jira, Confluence и SVN. Пароль хранится только в Диспетчере учётных данных Windows." }),
+        h("p", { text: "Нужно один раз, чтобы проверять Jira, Confluence и SVN. Пароль вводится в системном окне Windows и хранится только в Диспетчере учётных данных." }),
       ),
     );
-    const loginInp = h("input", { type: "text", autocomplete: "username", placeholder: "i.ivanov", value: WZ.login, disabled: WZ.busy ? "" : null, oninput: (e) => { WZ.login = e.target.value; } });
-    const passInp = h("input", { type: "password", autocomplete: "current-password", placeholder: "••••••••", value: WZ.pass, disabled: WZ.busy ? "" : null, oninput: (e) => { WZ.pass = e.target.value; } });
-    if (WZ.showPass) passInp.type = "text";
-    const form = h("form", { class: "wz-form", onsubmit: wzSubmitLogin },
-      h("label", { class: "wz-f" }, "Логин AD", loginInp),
-      h("label", { class: "wz-f" }, "Пароль AD",
-        h("div", { class: "wz-inp-wrap" },
-          passInp,
-          h("button", { class: "wz-eye", type: "button", text: WZ.showPass ? "Скрыть" : "Показать", onclick: () => { WZ.showPass = !WZ.showPass; WZ.key = ""; render(); } }),
-        ),
-      ),
-    );
-    const checks = WZ.res?.checks || [];
-    const chipRow = checks.length ? h("div", { class: "wz-checks" }, ...checks.map((c) => {
-      const st = c.result === "ok" ? "good" : c.result === "denied" ? "bad" : "warn";
-      const wd = c.result === "ok" ? "✓" : c.result === "denied" ? "не принят" : "не ответил";
-      return h("span", { class: "wz-chip" }, h("span", { class: `dot d-${st}` }), `${c.service}: ${wd}`);
-    })) : null;
+    const box = h("div", { class: "wz-form" });
     if (verified) {
-      form.append(h("div", { class: "wz-note good" },
-        h("b", { text: `Вход принят (${S?.login || WZ.login}) — проверяю офис в фоне` }),
-        chipRow,
+      box.append(h("div", { class: "wz-note good" },
+        h("b", { text: `Вход принят (${S?.login || WZ.res?.login || "AD"}) — проверяю офис в фоне` }),
       ));
-    } else if (WZ.res) {
-      const allUnreach = checks.length > 0 && checks.every((c) => c.result === "unreachable");
-      const anyDenied = checks.some((c) => c.result === "denied");
-      form.append(h("div", { class: `wz-note ${anyDenied ? "bad" : "warn"}` },
-        h("b", { text: anyDenied ? "Логин или пароль AD не подошли" : allUnreach ? "Офисные сервисы не ответили — проверьте VPN" : (WZ.res.message || "Не удалось проверить вход") }),
-        chipRow,
-        h("span", { text: anyDenied ? "Проверьте раскладку и пароль от компьютера / почты, затем попробуйте снова." : allUnreach ? "Включите Happ или OpenVPN Connect и нажмите «Проверить вход снова»." : (WZ.res.message || "") }),
+    } else if (WZ.res && !WZ.res.cancelled) {
+      const isBad = WZ.res.error_code === "invalid_credentials";
+      box.append(h("div", { class: `wz-note ${isBad ? "bad" : "warn"}` },
+        h("b", { text: WZ.res.message || "Не удалось выполнить вход" }),
       ));
     }
-    const allUnreach = checks.length > 0 && checks.every((c) => c.result === "unreachable");
-    const promptBtn = !verified && S?.domini_installed
-      ? h("button", { class: "wz-btn ghost", type: "button", disabled: WZ.busy ? "" : null, title: "Системное окно Windows (domini ad login --prompt)", text: "Окно входа Windows", onclick: wzPromptLogin })
-      : h("span");
     const primary = verified
       ? h("button", { class: "wz-btn", type: "button", text: "Далее →", onclick: () => { WZ.step = 2; WZ.key = ""; render(); } })
-      : h("button", { class: "wz-btn", type: "submit", disabled: WZ.busy ? "" : null, text: WZ.busy ? "Проверяю вход…" : allUnreach ? "Проверить вход снова" : "Войти и проверить" });
-    form.append(h("div", { class: "wz-actions" }, promptBtn, primary));
-    wrap.append(form);
+      : h("button", { class: "wz-btn", type: "button", disabled: WZ.busy ? "" : null, text: WZ.busy ? "Жду окно входа Windows…" : "Войти", onclick: wzPromptLogin });
+    box.append(h("div", { class: "wz-actions" }, h("span"), primary));
+    wrap.append(box);
   } else if (WZ.step === 2) {
     const cat = aiCat.length ? aiCat : [
       { id: "chatgpt", name: "ChatGPT" }, { id: "claude", name: "Claude" }, { id: "luma", name: "Luma" },

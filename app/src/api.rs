@@ -801,6 +801,7 @@ fn handle(
             let _ = win::autostart_remove();
             let _ = vpn_monitor::domini::unregister_consumer();
             let _ = win::desktop_shortcut_remove();
+            let _ = win::start_menu_shortcut_remove();
             let _ = vpn_monitor::creds::delete_ad();
             let _ = win::unregister_uninstall();
             let _ = win::unregister_notifications();

@@ -541,14 +541,8 @@ pre.log { background: var(--surface-2); border-radius: 10px; padding: 12px; over
       <div class="adgrid">
         <div>
           <h2>Учётная запись AD</h2>
-          <p class="sub">Один вход для Jira, Confluence, SVN и GitLab. Пароль хранится в Диспетчере учётных данных Windows; приложение только читает.</p>
+          <p class="sub">Один вход для Jira, Confluence, SVN и GitLab. Пароль вводится в системном окне Windows и хранится только в Диспетчере учётных данных.</p>
           <div id="loginState"></div>
-          <form class="login" id="loginForm" autocomplete="off" hidden>
-            <label class="f">Логин<input type="text" id="loginInput" autocomplete="off" placeholder="i.ivanov" required></label>
-            <label class="f">Пароль<input type="password" id="passInput" autocomplete="new-password" required></label>
-            <button class="btn" type="submit" id="loginBtn">Войти</button>
-            <button class="btn ghost" type="button" id="loginPromptBtn" hidden title="Системное окно Windows (domini ad login --prompt)">Окно входа Windows</button>
-          </form>
           <div class="diag" id="loginChecks" style="margin-top:10px"></div>
         </div>
         <div class="svcstate" id="svcState" aria-label="Подключение по сервисам"></div>
@@ -683,19 +677,19 @@ pre.log { background: var(--surface-2); border-radius: 10px; padding: 12px; over
     <div class="card">
       <div class="row" style="justify-content:space-between">
         <div><h2>Управление приложением</h2><p class="sub" style="margin:0">Закрыть иконку в трее до следующего запуска или удалить программу (автозапуск, ярлык, вход AD и запись в Windows; история проверок и список заявок сохранятся на случай повторной установки).</p></div>
-        <div class="row"><button class="btn ghost" id="quitBtn" type="button">Закрыть приложение</button><button class="btn danger" id="unBtn" type="button">Удалить</button><button class="btn danger" id="unYes" type="button" hidden>Да, удалить</button></div>
+        <div class="row"><button class="btn ghost" id="quitBtn" type="button">Закрыть</button><button class="btn danger" id="unBtn" type="button">Удалить</button><button class="btn danger" id="unYes" type="button" hidden>Да, удалить</button></div>
       </div>
     </div>
   </section>
 
-  <!-- AI-АГЕНТ (v0.16.6): 2 подтаба — «Быстрый старт и промпты» для всех и «Технические детали» для ручной настройки -->
+  <!-- AI-АГЕНТ (v0.20.1): единый domini mcp + локальный HTTP API -->
   <section data-tab="agent" hidden>
     <div class="ag-bar">
       <div class="ag-subtabs" role="tablist" aria-label="Режим вкладки AI-агент">
         <button type="button" role="tab" id="agSubSimple" data-agtab="simple" aria-selected="true">Быстрый старт и промпты</button>
-        <button type="button" role="tab" id="agSubTech" data-agtab="tech" aria-selected="false">Технические детали (MCP / API)</button>
+        <button type="button" role="tab" id="agSubTech" data-agtab="tech" aria-selected="false">domini mcp и HTTP API</button>
       </div>
-      <span class="ag-pill"><b>✓</b> Локально · <code id="agHostBadge">127.0.0.1:5151</code> · защищён токеном</span>
+      <span class="ag-pill"><b>✓</b> Единый MCP: <code>domini mcp</code> · API <code id="agHostBadge">127.0.0.1:5151</code></span>
     </div>
 
     <!-- ПОДТАБ 1: БЫСТРЫЙ СТАРТ И ПРИМЕРЫ ПРОМПТОВ -->
@@ -703,11 +697,11 @@ pre.log { background: var(--surface-2); border-radius: 10px; padding: 12px; over
       <div class="card ag-hero">
         <div class="ag-hero-top">
           <div>
-            <h2>Подключите свой ИИ за 10 секунд</h2>
-            <p class="sub" style="margin:4px 0 0">Не нужно править файлы и искать команды — скопируйте короткий промпт ниже и отправьте его своему ИИ. Все инструкции под разные программы он сам прочитает из <code>/llms.txt</code>.</p>
+            <h2>Подключите ИИ через единый <code>domini mcp</code></h2>
+            <p class="sub" style="margin:4px 0 0">Все инструменты VPN Monitor доступны внутри корпоративного <code>domini mcp</code> (ставится вместе с приложением). Отдельно прописывать URL и токены больше не нужно.</p>
           </div>
           <div class="ag-modes" role="group" aria-label="Тип вашего ИИ">
-            <button type="button" class="ag-mode" data-agmode="agent" aria-pressed="true">Агент в IDE / терминале <small>MCP</small></button>
+            <button type="button" class="ag-mode" data-agmode="agent" aria-pressed="true">Агент в IDE / терминале <small>domini mcp</small></button>
             <button type="button" class="ag-mode" data-agmode="webchat" aria-pressed="false">Обычный чат в браузере <small>без MCP</small></button>
           </div>
         </div>
@@ -716,16 +710,13 @@ pre.log { background: var(--surface-2); border-radius: 10px; padding: 12px; over
 
         <div class="ag-webnote" id="agWebNote" hidden>
           <b>Почему в обычном веб-чате по-другому:</b>
-          <span>Чат на сайтах <code>chatgpt.com</code>, <code>claude.ai</code> и <code>gemini.google.com</code> работает в облаке и физически не может подключиться к вашему компьютеру (<code>127.0.0.1</code>). Зато вы можете скопировать готовую свежую сводку в один клик — ИИ сразу разберёт вашу ситуацию.</span>
+          <span>Чат на сайтах <code>chatgpt.com</code>, <code>claude.ai</code> и <code>gemini.google.com</code> работает в облаке и физически не может подключиться к вашему компьютеру. Зато вы можете скопировать готовую свежую сводку в один клик — ИИ сразу разберёт вашу ситуацию.</span>
         </div>
 
         <div class="ag-pbox">
           <pre class="ag-ptext" id="agPromptText"></pre>
           <div class="ag-pfoot">
-            <label class="ag-chk" id="agTokWrap">
-              <input type="checkbox" id="agIncludeTok">
-              <span>Подставить мой токен прямо в промпт (если ИИ не умеет читать файлы на ПК)</span>
-            </label>
+            <span class="sub" id="agTokWrap" style="margin:0">Команда для терминала: <code>domini mcp install</code></span>
             <button type="button" class="btn" id="agCopyPrompt">Скопировать промпт подключения</button>
           </div>
         </div>
@@ -738,33 +729,25 @@ pre.log { background: var(--surface-2); border-radius: 10px; padding: 12px; over
       </div>
     </div>
 
-    <!-- ПОДТАБ 2: ТЕХНИЧЕСКИЕ ДЕТАЛИ (РУЧНОЕ ПОДКЛЮЧЕНИЕ MCP, HTTP API, ИНСТРУМЕНТЫ) -->
+    <!-- ПОДТАБ 2: ТЕХНИЧЕСКИЕ ДЕТАЛИ (DOMINI MCP И ЛОКАЛЬНЫЙ HTTP API) -->
     <div id="agTabTech" hidden>
       <div class="card">
-        <h2>Ручное подключение MCP</h2>
-        <p class="sub">Сервер слушает строго <code>127.0.0.1</code>; весь API и MCP защищены постоянным пользовательским Bearer-токеном из <code>%LOCALAPPDATA%\DominiVPNMonitor\api.token</code> (в команды ниже он уже подставлен).</p>
+        <h2>Подключение единого <code>domini mcp</code></h2>
+        <p class="sub">MCP-инструменты VPN Monitor перенесены в единый корпоративный сервер <code>domini mcp</code>. Одна команда автоматически подключает его ко всем найденным ИИ-клиентам (Claude Code, Antigravity, Gemini CLI, Codex, Cursor, Claude Desktop) без ручной работы с токенами.</p>
         <div class="agent">
           <div>
-            <h3>Claude Code (терминал, VS Code)</h3>
-            <div class="codebox"><pre class="code" id="cmdCode"></pre><button class="copyi" type="button" data-copy="cmdCode" aria-label="Скопировать команду" title="Скопировать"></button></div>
-            <h3 style="margin-top:16px">Gemini CLI (<code>~/.gemini/settings.json</code>)</h3>
-            <div class="codebox"><pre class="code" id="cmdGeminiCli"></pre><button class="copyi" type="button" data-copy="cmdGeminiCli" aria-label="Скопировать команду" title="Скопировать"></button></div>
-            <h3 style="margin-top:16px">Google Antigravity IDE (<code>~/.gemini/config/mcp_config.json</code>)</h3>
-            <div class="codebox"><pre class="code" id="cmdAntigravity"></pre><button class="copyi" type="button" data-copy="cmdAntigravity" aria-label="Скопировать настройки" title="Скопировать"></button></div>
+            <h3>Автонастройка всех ИИ-клиентов</h3>
+            <div class="codebox"><pre class="code" id="cmdDominiMcp"></pre><button class="copyi" type="button" data-copy="cmdDominiMcp" aria-label="Скопировать команду" title="Скопировать"></button></div>
           </div>
           <div>
-            <h3>Claude Desktop и другие MCP-клиенты</h3>
-            <div class="codebox"><pre class="code" id="cmdDesktop"></pre><button class="copyi" type="button" data-copy="cmdDesktop" aria-label="Скопировать настройки" title="Скопировать"></button></div>
-            <h3 style="margin-top:16px">ChatGPT — Codex (приложение, терминал, VS Code)</h3>
-            <div class="codebox"><pre class="code" id="cmdCodex"></pre><button class="copyi" type="button" data-copy="cmdCodex" aria-label="Скопировать команду" title="Скопировать"></button></div>
-            <p class="sub" style="margin:6px 0 0">Или в <code>~/.codex/config.toml</code>:</p>
-            <div class="codebox"><pre class="code" id="cmdCodexToml"></pre><button class="copyi" type="button" data-copy="cmdCodexToml" aria-label="Скопировать настройки" title="Скопировать"></button></div>
+            <h3>Ручной stdio-конфиг (если клиент не определился)</h3>
+            <div class="codebox"><pre class="code" id="cmdDominiStdio"></pre><button class="copyi" type="button" data-copy="cmdDominiStdio" aria-label="Скопировать настройки" title="Скопировать"></button></div>
           </div>
         </div>
       </div>
       <div class="grid2">
         <div class="card">
-          <h2>Что умеет агент</h2>
+          <h2>Инструменты VPN в <code>domini mcp</code></h2>
           <ul class="tools">
             <li><b>vpn_status</b> — состояние, маршрут (DL/UL), окружение (сеть, прокси, адаптеры, токены), статус защиты ПК, объявления админов и пользовательские сервисы</li>
             <li><b>vpn_issues</b> — накопленные критичные и типичные проблемы за неделю/месяц/90 дней одной строкой + рекомендация тикета</li>
@@ -778,11 +761,11 @@ pre.log { background: var(--surface-2); border-radius: 10px; padding: 12px; over
             <li><b>vpn_report</b> — полная сводка с окружением для запроса в поддержку</li>
             <li><b>vpn_notify</b> — показать вам уведомление Windows (заголовок, текст, доверенная ссылка)</li>
           </ul>
-          <p class="sub">Также доступны готовые MCP-промпты (<code>diagnose-corp-network</code>, <code>compare-vpn-clients</code>, <code>prepare-support-ticket</code>) и ресурсы <code>vpn://llms.txt</code>, <code>vpn://environment.json</code>.</p>
+          <p class="sub">Через тот же <code>domini mcp</code> доступны Service Desk (<code>servicedesk_*</code>), диагностика окружения (<code>doctor</code>, <code>env_show</code>) и корпоративные скиллы.</p>
         </div>
         <div class="card">
-          <h2>API для скриптов и /llms.txt</h2>
-          <p class="sub">Карта для любых AI-агентов: <a id="llmsLink" href="/llms.txt" target="_blank" rel="noopener">/llms.txt</a> · справка HTTP API: <a id="apiHelp" href="/api/help" target="_blank" rel="noopener">/api/help</a> (открываются без токена). Все остальные <code>/api/*</code> и <code>POST /mcp</code> требуют <code>Authorization: Bearer &lt;token&gt;</code> из <code>%LOCALAPPDATA%\DominiVPNMonitor\api.token</code>.</p>
+          <h2>Локальный HTTP API (для скриптов и веб-приложений)</h2>
+          <p class="sub">Справка HTTP API: <a id="apiHelp" href="/api/help" target="_blank" rel="noopener">/api/help</a> · публичный read-only статус для доверенных веб-приложений: <code>GET /api/public/status</code> (без токена, с CORS). Остальные <code>/api/*</code> требуют <code>Authorization: Bearer &lt;token&gt;</code> из <code>%LOCALAPPDATA%\DominiVPNMonitor\api.token</code>.</p>
           <div class="codebox"><pre class="code" id="cmdCurl"></pre><button class="copyi" type="button" data-copy="cmdCurl" aria-label="Скопировать команды" title="Скопировать"></button></div>
         </div>
       </div>
@@ -1712,19 +1695,35 @@ function syncChoice(host, items, onPick) {
     if (b.textContent !== it.label) b.textContent = it.label;
   });
 }
+async function runOsPromptLogin(btn) {
+  const box = $("#loginChecks");
+  const prevText = btn ? btn.textContent : "";
+  if (btn) { btn.disabled = true; btn.textContent = "Жду окно Windows…"; }
+  box.replaceChildren();
+  try {
+    const r = await api("/api/credentials/prompt", { method: "POST", body: "{}" });
+    if (r?.message && !r?.cancelled) box.append(el("p", { class: "sub", style: "margin:6px 0 0", text: r.message }));
+    if (r?.saved) { S.login = r.login || S.login; }
+  } catch { box.append(el("p", { class: "sub", text: "Приложение не ответило." })); }
+  if (btn) { btn.disabled = false; btn.textContent = prevText; }
+  poll(true);
+}
 function renderConn() {
-  const lpBtn = $("#loginPromptBtn"); if (lpBtn) lpBtn.hidden = !S.domini_installed;
-  const host = $("#loginState"), form = $("#loginForm");
-  const loginKey = `${S.login || ""}|${editing ? 1 : 0}`;
+  const host = $("#loginState");
+  const loginKey = `${S.login || ""}`;
   if (host.dataset.lkey !== loginKey) {
     host.dataset.lkey = loginKey;
     host.replaceChildren();
-    if (S.login && !editing) { form.hidden = true;
+    if (S.login) {
       const ch = el("button", { class: "btn ghost", type: "button", text: "Сменить" }), out = el("button", { class: "btn ghost", type: "button", text: "Выйти" });
-      ch.addEventListener("click", () => { editing = true; $("#loginInput").value = S.login; renderConn(); $("#passInput").focus(); });
-      out.addEventListener("click", async () => { out.disabled = true; await api("/api/credentials", { method: "DELETE" }); try { localStorage.removeItem("vpnmon.state"); } catch {} S.login = null; editing = false; $("#loginInput").value = ""; $("#passInput").value = ""; renderConn(); poll(true); });
+      ch.addEventListener("click", () => runOsPromptLogin(ch));
+      out.addEventListener("click", async () => { out.disabled = true; await api("/api/credentials", { method: "DELETE" }); try { localStorage.removeItem("vpnmon.state"); } catch {} S.login = null; renderConn(); poll(true); });
       host.append(el("div", { class: "row" }, badge("good", `Вошли как ${S.login}`), ch, out));
-    } else { form.hidden = false; if (!S.login) host.append(el("p", { class: "sub", text: "Вход не выполнен." })); }
+    } else {
+      const go = el("button", { class: "btn", type: "button", text: "Войти" });
+      go.addEventListener("click", () => runOsPromptLogin(go));
+      host.append(el("div", { class: "row" }, badge("warn", "Вход AD не выполнен"), go));
+    }
   }
   // справа — по каждому сервису: каким входом проверяем и когда последний раз ответил (история за 7 дней)
   const ago = (t) => { if (!t) return "ни разу за неделю"; const m = Math.round((Date.now() - t) / 60000); return m < 2 ? "только что" : m < 60 ? `${m} мин назад` : new Date(t).toDateString() === new Date().toDateString() ? `сегодня в ${hhmm(t)}` : when(t); };
@@ -1845,19 +1844,6 @@ function renderConn() {
     if (wc) $("#diagDiffText").replaceChildren(el("b", { text: "Что изменилось: " }), document.createTextNode(`${wc.summary} ${wc.action}`));
   }
 }
-const RES = { ok: ["good", "вход принят"], denied: ["bad", "не принят"], unreachable: ["warn", "не ответил"] };
-$("#loginPromptBtn")?.addEventListener("click", async () => { const btn = $("#loginPromptBtn"), box = $("#loginChecks"); btn.disabled = true; btn.textContent = "Жду окно Windows…"; box.replaceChildren();
-  try { const r = await api("/api/credentials/prompt", { method: "POST", body: "{}" });
-    box.append(el("p", { class: "sub", style: "margin:6px 0 0", text: r.message || "" })); if (r.saved) { editing = false; S.login = r.login || S.login; }
-  } catch { box.append(el("p", { class: "sub", text: "Приложение не ответило." })); }
-  btn.disabled = false; btn.textContent = "Окно входа Windows"; poll(true); });
-$("#loginForm").addEventListener("submit", async (e) => { e.preventDefault(); const btn = $("#loginBtn"), box = $("#loginChecks"); btn.disabled = true; btn.textContent = "Проверяю…"; box.replaceChildren();
-  try { const r = await api("/api/credentials", { method: "POST", body: JSON.stringify({ login: $("#loginInput").value, password: $("#passInput").value }) });
-    for (const c of r.checks || []) { const [st, l] = RES[c.result] || ["idle", c.result]; box.append(el("div", { class: "row" }, badge(st, `${c.service}: ${l}`), el("span", { class: "st", text: c.detail }))); }
-    box.append(el("p", { class: "sub", style: "margin:6px 0 0", text: r.message || "" })); if (r.saved) { editing = false; }
-  } catch { box.append(el("p", { class: "sub", text: "Приложение не ответило." })); }
-  finally { $("#passInput").value = ""; }
-  btn.disabled = false; btn.textContent = "Войти"; poll(true); });
 const DSTEP = { ok: "good", warn: "warn", fail: "bad", skip: "idle" };
 async function pollDiag() { const r = await api("/api/diagnostics"); const b = $("#diagBtn"); b.disabled = r.running; b.textContent = r.running ? "Проверяю…" : "Проверить подключение";
   if (r.running) { setTimeout(pollDiag, 1000); return; } if (!r.report) return; const d = r.report;
@@ -2007,7 +1993,7 @@ async function loadLog() { if (!$("#logBox").open) return; const lg = $("#log");
 // 0.9.6: перечитать последние 300 строк, не закрывая блок
 $("#logRefresh").addEventListener("click", async () => { const b = $("#logRefresh"); b.disabled = true; b.classList.add("busy"); await loadLog(); b.disabled = false; b.classList.remove("busy"); });
 $("#logCopy").addEventListener("click", async () => { try { await navigator.clipboard.writeText($("#log").textContent); $("#logCopy").textContent = "Скопировано"; } catch {} setTimeout(() => { $("#logCopy").textContent = "Скопировать"; }, 2000); });
-$("#quitBtn").addEventListener("click", async () => { await api("/api/quit", { method: "POST", body: "{}" }).catch(() => {}); document.body.replaceChildren(el("main", {}, el("div", { class: "card" }, el("h2", { text: "Значок в трее скрыт" }), el("p", { class: "sub", text: "Фоновая служба мониторинга и автообновление продолжают работать. Чтобы вернуть значок в трей, откройте ярлык на рабочем столе." })))); });
+$("#quitBtn").addEventListener("click", async () => { await api("/api/quit", { method: "POST", body: "{}" }).catch(() => {}); document.body.replaceChildren(el("main", {}, el("div", { class: "card" }, el("h2", { text: "Значок закрыт" }), el("p", { class: "sub", text: "Фоновая служба мониторинга и автообновление продолжают работать. Чтобы вернуть значок в трей, найдите Domini VPN Monitor в меню Пуск или откройте ярлык на рабочем столе." })))); });
 $("#unBtn").addEventListener("click", () => { $("#unYes").hidden = false; $("#unBtn").textContent = "Отмена"; $("#unBtn").onclick = () => location.reload(); });
 $("#unYes").addEventListener("click", async () => { await api("/api/uninstall", { method: "POST", body: "{}" }); try { localStorage.removeItem("vpnmon.state"); } catch {} document.body.replaceChildren(el("main", {}, el("div", { class: "card" }, el("h2", { text: "VPN Monitor удалён с этого компьютера" }), el("p", { class: "sub", text: "Окно можно закрыть." })))); });
 
@@ -2056,16 +2042,11 @@ const AG_EXAMPLES = [
 let agSubtab = "simple", agMode = "agent", agSummaryCache = "";
 function agBase() { return `http://${location.host || "127.0.0.1:5151"}`; }
 function agBuildPrompt() {
-  const base = agBase();
   if (agMode === "webchat") {
     const body = agSummaryCache || "Загружаю свежую сводку с вашего компьютера…";
     return `Помоги разобраться с моим рабочим VPN по свежей диагностике с моего компьютера. Скажи простыми словами: есть ли сейчас проблема, кто виноват (интернет, VPN, сервис или защита ПК) и что мне лучше сделать.\n\n--- Данные из Domini VPN Monitor (без паролей) ---\n${body}`;
   }
-  const incTok = !!$("#agIncludeTok")?.checked && !!API_TOKEN;
-  const tokStep = incTok
-    ? `2. Используй заголовок Authorization: Bearer ${API_TOKEN} (этот же токен лежит в %LOCALAPPDATA%\\DominiVPNMonitor\\api.token).`
-    : `2. Bearer-токен прочитай из файла %LOCALAPPDATA%\\DominiVPNMonitor\\api.token (одна строка).`;
-  return `Подключи ко мне локальный MCP-сервер Domini VPN Monitor и сразу проверь, что он работает (вызови vpn_status).\n\n1. Открой и прочитай инструкцию подключения: ${base}/llms.txt (там URL, формат заголовка и точные команды под разные ИИ-клиенты).\n${tokStep}\n3. Подключи сервер domini-vpn-monitor в свою среду и вызови vpn_status. Если ты не можешь изменить конфиг сам — напиши мне 2 коротких шага, куда вставить настройки.`;
+  return `Подключи ко мне единый локальный MCP-сервер Domini (domini mcp) и проверь, что инструменты VPN Monitor работают — вызови vpn_status.\n\n1. Выполни команду: domini mcp install (она сама подключит сервер domini во все найденные ИИ-клиенты: Claude Code, Antigravity, Gemini CLI, Codex, Cursor).\n2. Проверь подключение: domini mcp status.\n3. Вызови инструмент vpn_status и кратко расскажи, в норме ли сейчас мой VPN.`;
 }
 async function agRefreshSummary() {
   try {
@@ -2082,7 +2063,7 @@ function agRenderPromptArea() {
   $("#agCopyPrompt").textContent = isWeb ? "Скопировать промпт со сводкой" : "Скопировать промпт подключения";
   const steps = isWeb
     ? ["Скопируйте промпт с вашей свежей сводкой", "Откройте любой веб-чат (ChatGPT, Claude, Gemini)", "Вставьте — ИИ сразу объяснит, в чём проблема"]
-    : ["Скопируйте короткий промпт ниже", "Вставьте в ваш ИИ-чат или IDE-агент", "ИИ сам откроет /llms.txt, подключит MCP и проверит VPN"];
+    : ["Выполните domini mcp install (или отправьте промпт ниже своему ИИ)", "Перезапустите ИИ-клиент, если он уже был открыт", "Спрашивайте про VPN, историю, защиту ПК и тикеты Service Desk"];
   $("#agSteps").replaceChildren(...steps.map((t, idx) => el("span", { class: "ag-step" }, el("i", { text: String(idx + 1) }), t)));
   if (isWeb && !agSummaryCache) agRefreshSummary();
 }
@@ -2093,30 +2074,17 @@ function agFlashCopy(btn, orig) {
 }
 function renderAgent() {
   const base = agBase();
-  const tok = API_TOKEN || "<токен из %LOCALAPPDATA%\\DominiVPNMonitor\\api.token>";
   $("#agHostBadge").textContent = location.host || "127.0.0.1:5151";
-  $("#cmdCode").textContent = `claude mcp add --transport http domini-vpn-monitor ${base}/mcp --header "Authorization: Bearer ${tok}"`;
-  $("#cmdGeminiCli").textContent = `gemini mcp add --transport http domini-vpn-monitor ${base}/mcp -H "Authorization: Bearer ${tok}" --scope user`;
-  $("#cmdAntigravity").textContent = JSON.stringify({
+  $("#cmdDominiMcp").textContent = `# 1. Подключить единый domini mcp ко всем ИИ-клиентам (Claude, Antigravity, Gemini, Codex, Cursor):\ndomini mcp install\n\n# 2. Проверить статус подключения:\ndomini mcp status`;
+  $("#cmdDominiStdio").textContent = JSON.stringify({
     mcpServers: {
-      "domini-vpn-monitor": {
-        serverUrl: `${base}/mcp`,
-        headers: { Authorization: `Bearer ${tok}` },
+      domini: {
+        command: "domini",
+        args: ["mcp", "serve"],
       },
     },
   }, null, 2);
-  $("#cmdCodex").textContent = `# Сохраните токен в переменную окружения или укажите http_headers в ~/.codex/config.toml:\ncodex mcp add domini-vpn-monitor --url ${base}/mcp --bearer-token-env-var VPN_MONITOR_API_TOKEN`;
-  $("#cmdCodexToml").textContent = `[mcp_servers.domini-vpn-monitor]\nurl = "${base}/mcp"\nhttp_headers = { Authorization = "Bearer ${tok}" }`;
-  $("#cmdDesktop").textContent = JSON.stringify({
-    mcpServers: {
-      "domini-vpn-monitor": {
-        type: "http",
-        url: `${base}/mcp`,
-        headers: { Authorization: `Bearer ${tok}` },
-      },
-    },
-  }, null, 2);
-  $("#cmdCurl").textContent = `# PowerShell — читаем токен из пользовательского файла:\n$tok = (Get-Content "$env:LOCALAPPDATA\\DominiVPNMonitor\\api.token").Trim()\ncurl.exe ${base}/llms.txt\ncurl.exe -H "Authorization: Bearer $tok" ${base}/api/state\ncurl.exe -H "Authorization: Bearer $tok" ${base}/api/issues\ncurl.exe -H "Authorization: Bearer $tok" ${base}/api/security`;
+  $("#cmdCurl").textContent = `# Публичный read-only статус (без токена, для доверенных веб-приложений):\ncurl.exe ${base}/api/public/status\n\n# Полный локальный API (с токеном из %LOCALAPPDATA%\\DominiVPNMonitor\\api.token):\n$tok = (Get-Content "$env:LOCALAPPDATA\\DominiVPNMonitor\\api.token").Trim()\ncurl.exe -H "Authorization: Bearer $tok" ${base}/api/state\ncurl.exe -H "Authorization: Bearer $tok" ${base}/api/issues\ncurl.exe -H "Authorization: Bearer $tok" ${base}/api/security`;
   document.querySelectorAll(".copyi").forEach((b) => { if (!b.firstChild) b.append(svgIcon(COPY_D)); });
   const exHost = $("#agExamplesGrid");
   if (!exHost.childElementCount) {
@@ -2146,7 +2114,7 @@ document.querySelectorAll("[data-agmode]").forEach((b) => b.addEventListener("cl
   document.querySelectorAll("[data-agmode]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
   agRenderPromptArea();
 }));
-$("#agIncludeTok").addEventListener("change", agRenderPromptArea);
+$("#agIncludeTok")?.addEventListener("change", agRenderPromptArea);
 $("#agCopyPrompt").addEventListener("click", async (e) => {
   const btn = e.currentTarget;
   const orig = btn.textContent;
