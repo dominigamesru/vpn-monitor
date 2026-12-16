@@ -4,7 +4,7 @@
 //! - миграция/сохранение корпоративных секретов в `corp` с регистрацией потребителя `vpn-monitor`;
 //! - вызов нативного системного окна ввода учётных данных (`domini ad login --prompt --json`).
 
-use crate::{info, warn};
+use crate::info;
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -500,7 +500,7 @@ pub fn install_silent(install_url: &str) -> Result<bool, String> {
                 .chars()
                 .take(300)
                 .collect();
-            warn!("domini", "установка Domini CLI не завершилась: {err}");
+            crate::warn!("domini", "установка Domini CLI не завершилась: {err}");
             return Err(format!("install.ps1 завершился с ошибкой: {err}"));
         }
         let _ = register_consumer();
