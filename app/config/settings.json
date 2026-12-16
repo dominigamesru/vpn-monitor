@@ -15,6 +15,13 @@
   "admin_ldap_url": "ldap://172.20.8.19:389",
   "admin_group_dn": "CN=AG_vpn-monitor-admins,OU=Groups,DC=corp,DC=dominigames,DC=com",
   "admin_jira_jql": "project = ITS AND (labels = \"vpn-monitor\" OR text ~ \"Domini VPN Monitor\" OR text ~ \"vpn-monitor-bundle\" OR text ~ \"domini_vpn_\" OR summary ~ \"VPN Monitor\")",
+  "public_status_origins": [
+    "https://*.corp.dominigames.com",
+    "https://*.dominigames.com",
+    "http://localhost:*",
+    "http://127.0.0.1:*",
+    "http://*.localhost:*"
+  ],
   "thresholds": {
     "latency_good_ms": 150,
     "latency_bad_ms": 500,

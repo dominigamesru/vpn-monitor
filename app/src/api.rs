@@ -1,6 +1,7 @@
 //! Локальный HTTP API и окно в браузере (R7, ADR 0005, ADR 0026). Только `127.0.0.1`, порт 5151; занят — следующий,
-//! до 10 попыток. Все маршруты `/api/*` (кроме публичной справки `GET /api/help`) и `POST /mcp` защищены постоянным
-//! пользовательским Bearer-токеном из `%LOCALAPPDATA%\DominiVPNMonitor\api.token` (`Authorization: Bearer <token>` или
+//! до 10 попыток. Все маршруты `/api/*` (кроме публичной справки `GET /api/help` и публичного read-only статуса
+//! `GET/OPTIONS /api/public/status` с белым списком CORS) и `POST /mcp` защищены постоянным пользовательским
+//! Bearer-токеном из `%LOCALAPPDATA%\DominiVPNMonitor\api.token` (`Authorization: Bearer <token>` или
 //! `X-Domini-Token: <token>`). Заголовок `Host` проверяется строго на локальный порт.
 
 use crate::app::{Cmd, SharedRef, lock};
@@ -233,7 +234,11 @@ fn handle(
         });
         return Ok(());
     }
-    // Все эндпоинты `/api/*`, кроме публичной статической справки `GET /api/help`, требуют Bearer-токен (ADR 0026).
+    // Публичный read-only статус VPN для доверенных внутренних веб-приложений (без Bearer-токена, #62).
+    if path == "/api/public/status" {
+        return handle_public_status(req, shared);
+    }
+    // Все эндпоинты `/api/*`, кроме публичной статической справки `GET /api/help` и `GET /api/public/status`, требуют Bearer-токен (ADR 0026).
     let is_protected_api =
         path.starts_with("/api/") && !(method == Method::Get && path == "/api/help");
     let is_bearer = has_valid_bearer(&req);
@@ -3557,10 +3562,566 @@ fn preview(name: &str, content: &[u8]) -> String {
     pick.join("\n").chars().take(6000).collect()
 }
 
+/// Разбирает `Origin` строго как `http(s)://<host>[:<port>]` без пути, query, userinfo и спецсимволов.
+fn parse_origin(raw: &str) -> Option<(&str, String, Option<u16>)> {
+    if raw.is_empty() || raw.bytes().any(|b| b <= 0x20 || b == 0x7f) {
+        return None;
+    }
+    let (scheme, authority) = raw.split_once("://")?;
+    let scheme = if scheme.eq_ignore_ascii_case("https") {
+        "https"
+    } else if scheme.eq_ignore_ascii_case("http") {
+        "http"
+    } else {
+        return None;
+    };
+    if authority.is_empty()
+        || authority
+            .bytes()
+            .any(|b| b <= 0x20 || b == 0x7f || matches!(b, b'/' | b'?' | b'#' | b'@' | b'\\'))
+    {
+        return None;
+    }
+    let (host_raw, port) = match authority.rsplit_once(':') {
+        Some((h, p)) => {
+            if p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            let num: u16 = p.parse().ok()?;
+            if num == 0 {
+                return None;
+            }
+            (h, Some(num))
+        }
+        None => (authority, None),
+    };
+    let host = host_raw.to_ascii_lowercase();
+    if host.is_empty()
+        || host.starts_with('.')
+        || host.ends_with('.')
+        || host.contains("..")
+        || !host
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'.')
+    {
+        return None;
+    }
+    Some((scheme, host, port))
+}
+
+/// Проверяет `Origin` по белому списку шаблонов из `settings.public_status_origins`.
+/// Поддерживаются:
+/// - точный origin: `https://playground.corp.dominigames.com`
+/// - шаблон поддомена: `https://*.corp.dominigames.com` (только реальный поддомен, не корень и не суффикс чужого домена)
+/// - произвольный порт (или его отсутствие): `http://localhost:*`, `http://127.0.0.1:*`, `http://*.localhost:*`
+fn public_status_origin_allowed(origin: &str, patterns: &[String]) -> bool {
+    let Some((scheme, host, port)) = parse_origin(origin) else {
+        return false;
+    };
+    for pat in patterns {
+        let pat = pat.trim();
+        let Some((pat_scheme, pat_auth)) = pat.split_once("://") else {
+            continue;
+        };
+        if !scheme.eq_ignore_ascii_case(pat_scheme) {
+            continue;
+        }
+        enum PortRule {
+            None,
+            Any,
+            Exact(u16),
+        }
+        let (pat_host_raw, port_rule) = if let Some(h) = pat_auth.strip_suffix(":*") {
+            (h, PortRule::Any)
+        } else if let Some((h, p)) = pat_auth.rsplit_once(':') {
+            let Ok(num) = p.parse::<u16>() else {
+                continue;
+            };
+            (h, PortRule::Exact(num))
+        } else {
+            (pat_auth, PortRule::None)
+        };
+        let port_ok = match port_rule {
+            PortRule::Any => true,
+            PortRule::None => port.is_none(),
+            PortRule::Exact(p) => port == Some(p),
+        };
+        if !port_ok {
+            continue;
+        }
+        let pat_host = pat_host_raw.to_ascii_lowercase();
+        let host_ok = if let Some(rest) = pat_host.strip_prefix("*.") {
+            let suffix = format!(".{rest}");
+            host.ends_with(&suffix) && host.len() > suffix.len()
+        } else {
+            host == pat_host
+        };
+        if host_ok {
+            return true;
+        }
+    }
+    false
+}
+
+/// Обезличенная короткая сводка состояния VPN для `/api/public/status` (без имён клиентов, сетей, хостов и сервисов).
+fn public_status_summary(sn: &vpn_monitor::monitor::Snapshot) -> &'static str {
+    use vpn_monitor::score::{Badge, Color};
+    match sn.verdict.badge {
+        Badge::NoInternet => "Нет интернета",
+        Badge::Captive => "Wi-Fi требует входа",
+        Badge::Paused => "Проверки на паузе",
+        Badge::NoVpn => match sn.route.as_ref().and_then(|r| r.why) {
+            Some("stall") => "VPN включён, но не пропускает трафик",
+            _ => "VPN выключен",
+        },
+        Badge::WeakInternet(_) => "Слабый интернет",
+        Badge::Unknown => "Нет данных о VPN",
+        Badge::Score(_) => {
+            if let Some(r) = &sn.route {
+                match (r.cause, r.why) {
+                    (Some("inet"), Some("lat")) => "Высокая задержка интернета",
+                    (Some("inet"), _) => "Медленный интернет",
+                    (Some("vpn"), Some("off")) => "VPN выключен",
+                    (Some("vpn"), Some("stall")) => "VPN не пропускает трафик",
+                    (Some("vpn"), Some("lat")) => "Высокая задержка VPN",
+                    (Some("vpn"), _) => "Низкая скорость VPN",
+                    (Some("office"), Some("auth")) => "Требуется вход в учётную запись",
+                    (Some("office"), _) => "Часть корпоративных сервисов недоступна",
+                    _ => match sn.verdict.color {
+                        Color::Green => "VPN в норме",
+                        Color::Yellow => "VPN работает с замедлением",
+                        Color::Red => "Проблема с VPN",
+                        Color::Gray => "Нет данных о VPN",
+                    },
+                }
+            } else {
+                match sn.verdict.color {
+                    Color::Green => "VPN в норме",
+                    Color::Yellow => "VPN работает с замедлением",
+                    Color::Red => "Проблема с VPN",
+                    Color::Gray => "Нет данных о VPN",
+                }
+            }
+        }
+    }
+}
+
+/// Минимальная безопасная сводка состояния VPN для `GET /api/public/status` (без ПДн, секретов, имён сетей/хостов и логов).
+fn public_status_json(shared: &SharedRef) -> Value {
+    let sh = lock(shared);
+    let checking = sh.checking;
+    match sh.snapshot.as_ref() {
+        Some(sn) => {
+            let v = &sn.verdict;
+            let color = format!("{:?}", v.color).to_lowercase();
+            let badge = match v.badge {
+                vpn_monitor::score::Badge::Score(_) => "score",
+                vpn_monitor::score::Badge::NoVpn => "novpn",
+                vpn_monitor::score::Badge::WeakInternet(_) => "weak",
+                vpn_monitor::score::Badge::Unknown => "unknown",
+                vpn_monitor::score::Badge::NoInternet => "offline",
+                vpn_monitor::score::Badge::Captive => "captive",
+                vpn_monitor::score::Badge::Paused => "paused",
+            };
+            let latency_ms = v.latency.map(|x| x.max(0.0).round() as u64);
+            let speed_mbps = v.speed.map(|x| (x.max(0.0) * 10.0).round() / 10.0);
+            json!({
+                "ok": true,
+                "color": color,
+                "badge": badge,
+                "score": v.score,
+                "latency_ms": latency_ms,
+                "speed_mbps": speed_mbps,
+                "summary": public_status_summary(sn),
+                "checking": checking,
+                "updated_at_ms": ms(sn.at),
+            })
+        }
+        None => {
+            let summary = if checking {
+                "Идёт проверка VPN"
+            } else {
+                "Нет данных о VPN"
+            };
+            json!({
+                "ok": true,
+                "color": "gray",
+                "badge": "unknown",
+                "score": Value::Null,
+                "latency_ms": Value::Null,
+                "speed_mbps": Value::Null,
+                "summary": summary,
+                "checking": checking,
+                "updated_at_ms": Value::Null,
+            })
+        }
+    }
+}
+
+fn handle_public_status(req: Request, shared: &SharedRef) -> Result<(), String> {
+    let method = req.method().clone();
+    let origin = header(&req, "Origin");
+    let wants_pna = header(&req, "Access-Control-Request-Private-Network")
+        .is_some_and(|v| v.trim().eq_ignore_ascii_case("true"));
+    let allowed_origin = origin.as_deref().and_then(|o| {
+        let patterns = &lock(shared).settings.public_status_origins;
+        public_status_origin_allowed(o, patterns).then(|| o.to_string())
+    });
+
+    match method {
+        Method::Options => {
+            if let Some(orig) = allowed_origin {
+                let mut resp = Response::from_string(String::new())
+                    .with_status_code(204)
+                    .with_header(no_store())
+                    .with_header(hdr(b"Vary", b"Origin"))
+                    .with_header(
+                        Header::from_bytes(&b"Access-Control-Allow-Origin"[..], orig.as_bytes())
+                            .expect("валидный Origin"),
+                    )
+                    .with_header(hdr(b"Access-Control-Allow-Methods", b"GET, OPTIONS"))
+                    .with_header(hdr(b"Access-Control-Max-Age", b"600"));
+                if wants_pna {
+                    resp = resp.with_header(hdr(b"Access-Control-Allow-Private-Network", b"true"));
+                }
+                req.respond(resp).map_err(|e| e.to_string())
+            } else {
+                // Недоверенный Origin или preflight без Origin: без CORS/PNA-заголовков.
+                let resp = Response::from_string(String::new())
+                    .with_status_code(403)
+                    .with_header(no_store())
+                    .with_header(hdr(b"Vary", b"Origin"));
+                req.respond(resp).map_err(|e| e.to_string())
+            }
+        }
+        Method::Get => {
+            let body = public_status_json(shared);
+            let mut resp = json_resp(&body, 200).with_header(hdr(b"Vary", b"Origin"));
+            if let Some(orig) = allowed_origin {
+                resp = resp.with_header(
+                    Header::from_bytes(&b"Access-Control-Allow-Origin"[..], orig.as_bytes())
+                        .expect("валидный Origin"),
+                );
+                if wants_pna {
+                    resp = resp.with_header(hdr(b"Access-Control-Allow-Private-Network", b"true"));
+                }
+            }
+            req.respond(resp).map_err(|e| e.to_string())
+        }
+        _ => req
+            .respond(
+                json_resp(&json!({"error": "только GET и OPTIONS"}), 405)
+                    .with_header(hdr(b"Allow", b"GET, OPTIONS"))
+                    .with_header(hdr(b"Vary", b"Origin")),
+            )
+            .map_err(|e| e.to_string()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::{Arc, Mutex, mpsc};
     use std::time::{Duration, Instant};
+
+    fn test_shared(snapshot: Option<vpn_monitor::monitor::Snapshot>) -> SharedRef {
+        let dir = std::env::temp_dir().join("vpn-monitor-api-test");
+        let _ = std::fs::create_dir_all(&dir);
+        let settings = vpn_monitor::settings::Settings::embedded();
+        let meta = vpn_monitor::metrics::Meta {
+            computer: "TEST".into(),
+            user: "test".into(),
+            version: VERSION.into(),
+            login: String::new(),
+            period: String::new(),
+        };
+        let store = vpn_monitor::metrics::Store::open(&dir, meta);
+        let issues = vpn_monitor::issues::IssueStore::open(
+            &dir,
+            &store.records,
+            &settings.thresholds,
+            vpn_monitor::metrics::now_ms(),
+        );
+        Arc::new(Mutex::new(crate::app::Shared {
+            settings,
+            dir,
+            snapshot,
+            checking: false,
+            latest: None,
+            update_error: None,
+            store,
+            issues,
+            api_url: None,
+            api_error: None,
+            diag: None,
+            diag_running: false,
+            prefs: vpn_monitor::prefs::Prefs::default(),
+            city: None,
+            country_code: None,
+            geo_net_fp: String::new(),
+            vpn_city: None,
+            vpn_country_code: None,
+            vpn_geo_key: String::new(),
+            vpn_geo_at: None,
+            settings_rev: 0,
+            office_keys: None,
+            office_at: None,
+            city_at: None,
+            announce: vec![],
+            announce_file: Default::default(),
+            next_check_ms: None,
+            install_now: false,
+            jobs: Default::default(),
+            watch_next: false,
+            security: None,
+            security_checking: false,
+            what_changed: None,
+            degraded_for_min: 0,
+            admin: crate::app::AdminStatus::default(),
+            admin_bundles: vec![],
+        }))
+    }
+
+    fn spawn_test_api(shared: SharedRef) -> u16 {
+        let server = Server::http("127.0.0.1:0").unwrap();
+        let port = server.server_addr().to_ip().unwrap().port();
+        let (cmd_tx, _cmd_rx) = mpsc::channel::<Cmd>();
+        let (upd_tx, _upd_rx) = mpsc::channel::<()>();
+        std::thread::spawn(move || serve(server, port, shared, cmd_tx, upd_tx));
+        port
+    }
+
+    #[test]
+    fn public_status_origin_whitelist() {
+        let patterns = vpn_monitor::settings::Settings::embedded().public_status_origins;
+        // Доверенные корпоративные и локальные origin
+        assert!(public_status_origin_allowed(
+            "https://playground.corp.dominigames.com",
+            &patterns
+        ));
+        assert!(public_status_origin_allowed(
+            "https://sub.playground.corp.dominigames.com",
+            &patterns
+        ));
+        assert!(public_status_origin_allowed(
+            "https://gitlab.dominigames.com",
+            &patterns
+        ));
+        assert!(public_status_origin_allowed("http://localhost", &patterns));
+        assert!(public_status_origin_allowed(
+            "http://localhost:3000",
+            &patterns
+        ));
+        assert!(public_status_origin_allowed(
+            "http://127.0.0.1:5173",
+            &patterns
+        ));
+        assert!(public_status_origin_allowed(
+            "http://second.localhost",
+            &patterns
+        ));
+        assert!(public_status_origin_allowed(
+            "http://domini-vpn.localhost:5151",
+            &patterns
+        ));
+
+        // Запрещённые сторонние и искажённые origin
+        assert!(!public_status_origin_allowed(
+            "https://evil.example",
+            &patterns
+        ));
+        assert!(!public_status_origin_allowed(
+            "http://playground.corp.dominigames.com",
+            &patterns
+        ));
+        assert!(!public_status_origin_allowed(
+            "https://corp.dominigames.com.evil.com",
+            &patterns
+        ));
+        assert!(!public_status_origin_allowed(
+            "https://evil-dominigames.com",
+            &patterns
+        ));
+        assert!(!public_status_origin_allowed(
+            "https://evil.com?.corp.dominigames.com",
+            &patterns
+        ));
+        assert!(!public_status_origin_allowed(
+            "https://playground.corp.dominigames.com/path",
+            &patterns
+        ));
+        assert!(!public_status_origin_allowed(
+            "https://playground.corp.dominigames.com:8443",
+            &patterns
+        ));
+        assert!(!public_status_origin_allowed(
+            "https://playground.corp.dominigames.com\r\nX-Injected: 1",
+            &patterns
+        ));
+        assert!(!public_status_origin_allowed(
+            "http://localhost.evil.com:3000",
+            &patterns
+        ));
+        assert!(!public_status_origin_allowed("null", &patterns));
+        assert!(!public_status_origin_allowed("", &patterns));
+    }
+
+    #[test]
+    fn public_status_endpoint_cors_pna_and_auth_regression() {
+        let snap = vpn_monitor::monitor::Snapshot {
+            at: UNIX_EPOCH + Duration::from_millis(1_765_840_000_000),
+            targets: vec![],
+            internet: None,
+            internet_fresh: false,
+            client: Some(vpn_monitor::vpn::Client {
+                name: "Happ".into(),
+                adapter: "happ-xray".into(),
+                profile: Some("secret-profile".into()),
+                server: Some("10.0.0.1".into()),
+                version: Some("4.8.3".into()),
+            }),
+            world_client: None,
+            world_warning: None,
+            waking: false,
+            lite: None,
+            internet_latency_ms: Some(15.0),
+            overhead_ms: Some(27.0),
+            share: Some(0.9),
+            verdict: vpn_monitor::score::Verdict {
+                color: vpn_monitor::score::Color::Green,
+                badge: vpn_monitor::score::Badge::Score(88),
+                score: Some(88),
+                latency: Some(42.4),
+                speed: Some(120.54),
+                stability: Some(1.0),
+                explain: "VPN в норме".into(),
+                parts: vec![],
+                baseline: None,
+            },
+            route: None,
+            full: true,
+            took_ms: 100,
+            net: None,
+            call: None,
+            drops_hour: 0,
+        };
+        let port = spawn_test_api(test_shared(Some(snap)));
+        let url = format!("http://127.0.0.1:{port}/api/public/status");
+
+        // 1. GET с доверенным Origin без Bearer-токена → 200 + CORS + безопасный JSON
+        let mut resp = ureq::get(&url)
+            .header("Origin", "https://playground.corp.dominigames.com")
+            .call()
+            .unwrap();
+        assert_eq!(resp.status(), 200);
+        assert_eq!(
+            resp.headers()
+                .get("Access-Control-Allow-Origin")
+                .and_then(|v| v.to_str().ok()),
+            Some("https://playground.corp.dominigames.com")
+        );
+        assert_eq!(
+            resp.headers().get("Vary").and_then(|v| v.to_str().ok()),
+            Some("Origin")
+        );
+        assert_eq!(
+            resp.headers()
+                .get("Cache-Control")
+                .and_then(|v| v.to_str().ok()),
+            Some("no-store")
+        );
+        let text = resp.body_mut().read_to_string().unwrap();
+        let body: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(body["ok"], true);
+        assert_eq!(body["color"], "green");
+        assert_eq!(body["badge"], "score");
+        assert_eq!(body["score"], 88);
+        assert_eq!(body["latency_ms"], 42);
+        assert_eq!(body["speed_mbps"], 120.5);
+        assert_eq!(body["summary"], "VPN в норме");
+        assert_eq!(body["checking"], false);
+        assert_eq!(body["updated_at_ms"], 1_765_840_000_000_i64);
+        // Нет утечки имён клиентов/профилей/адаптеров
+        assert!(!text.contains("Happ"));
+        assert!(!text.contains("secret-profile"));
+        assert!(!text.contains("happ-xray"));
+
+        // 2. OPTIONS PNA preflight с доверенным Origin → 204 + CORS + PNA
+        let resp = ureq::options(&url)
+            .header("Origin", "https://playground.corp.dominigames.com")
+            .header("Access-Control-Request-Private-Network", "true")
+            .call()
+            .unwrap();
+        assert_eq!(resp.status(), 204);
+        assert_eq!(
+            resp.headers()
+                .get("Access-Control-Allow-Origin")
+                .and_then(|v| v.to_str().ok()),
+            Some("https://playground.corp.dominigames.com")
+        );
+        assert_eq!(
+            resp.headers()
+                .get("Access-Control-Allow-Methods")
+                .and_then(|v| v.to_str().ok()),
+            Some("GET, OPTIONS")
+        );
+        assert_eq!(
+            resp.headers()
+                .get("Access-Control-Allow-Private-Network")
+                .and_then(|v| v.to_str().ok()),
+            Some("true")
+        );
+
+        // 3. GET с чужим Origin → без CORS-заголовков
+        let resp = ureq::get(&url)
+            .header("Origin", "https://evil.example")
+            .call()
+            .unwrap();
+        assert_eq!(resp.status(), 200);
+        assert!(resp.headers().get("Access-Control-Allow-Origin").is_none());
+        assert!(
+            resp.headers()
+                .get("Access-Control-Allow-Private-Network")
+                .is_none()
+        );
+
+        // 4. OPTIONS с чужим Origin → 403 без CORS/PNA
+        let cfg = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .build();
+        let agent = ureq::Agent::new_with_config(cfg);
+        let resp = agent
+            .options(&url)
+            .header("Origin", "https://evil.example")
+            .header("Access-Control-Request-Private-Network", "true")
+            .call()
+            .unwrap();
+        assert_eq!(resp.status(), 403);
+        assert!(resp.headers().get("Access-Control-Allow-Origin").is_none());
+        assert!(
+            resp.headers()
+                .get("Access-Control-Allow-Private-Network")
+                .is_none()
+        );
+
+        // 5. POST /api/public/status → 405 (read-only)
+        let resp = agent.post(&url).send_empty().unwrap();
+        assert_eq!(resp.status(), 405);
+
+        // 6. Регрессия безопасности: защищённые /api/state и POST /mcp по-прежнему требуют Bearer-токен
+        let state_resp = agent
+            .get(&format!("http://127.0.0.1:{port}/api/state"))
+            .call()
+            .unwrap();
+        assert_eq!(state_resp.status(), 401);
+
+        let mcp_resp = agent
+            .post(&format!("http://127.0.0.1:{port}/mcp"))
+            .header("Content-Type", "application/json")
+            .send(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#)
+            .unwrap();
+        assert_eq!(mcp_resp.status(), 401);
+    }
 
     #[test]
     fn slow_request_does_not_block() {

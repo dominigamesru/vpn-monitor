@@ -5,7 +5,7 @@
 
 ## Авторизация (Bearer-токен, v0.16.3+)
 
-Все маршруты `/api/*` (кроме публичной справки `GET /api/help` и `GET /llms.txt`) и `POST /mcp` требуют
+Все маршруты `/api/*` (кроме публичной справки `GET /api/help`, публичного read-only статуса `GET/OPTIONS /api/public/status` и `GET /llms.txt`) и `POST /mcp` требуют
 постоянный пользовательский **Bearer-токен** в заголовке:
 
 ```http
@@ -53,6 +53,7 @@ Authorization: Bearer <token>
 | GET | `/api/credentials` | кто вошёл логином AD (без пароля) |
 | POST | `/api/credentials` | войти: `{"login": "...", "password": "..."}` — проверка на Jira, Confluence, SVN, при успехе пароль уходит в Диспетчер учётных данных Windows |
 | DELETE | `/api/credentials` | выйти — удалить логин AD и токен GitLab из Диспетчера |
+| GET | `/api/public/status` | **публичный read-only статус VPN без Bearer-токена** для доверенных внутренних веб-приложений (белый список `Origin` из `settings.json`, поддержка `OPTIONS` + Chrome PNA `Access-Control-Allow-Private-Network: true`): только `ok`, `color`, `badge`, `score`, `latency_ms`, `speed_mbps`, `summary`, `checking`, `updated_at_ms` — без ПДн, секретов, имён сетей, хостов и логов |
 | GET | `/api/help` | эта инструкция |
 
 Поля записи истории: `t` — время, мс UNIX; `c` — цвет (`green`/`yellow`/`red`); `b` — знак (`score`, `novpn` — VPN не

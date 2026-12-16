@@ -58,7 +58,7 @@ report = json.loads(res.stdout)
 
 ## Авторизация локального HTTP API и MCP (`api.token`, v0.16.3+, [ADR 0026](adr/0026-local-api-and-mcp-bearer-token.md))
 
-Локальный сервер слушает строго `127.0.0.1:5151` (по сети снаружи недоступен). Начиная с `v0.16.3`, **все** эндпоинты `/api/*` (кроме статической справки `GET /api/help` и `GET /llms.txt`) и `POST /mcp` требуют заголовок `Authorization: Bearer <token>`.
+Локальный сервер слушает строго `127.0.0.1:5151` (по сети снаружи недоступен). Начиная с `v0.16.3`, **все** эндпоинты `/api/*` (кроме статической справки `GET /api/help`, публичного read-only статуса `GET/OPTIONS /api/public/status` с белым списком CORS и `GET /llms.txt`) и `POST /mcp` требуют заголовок `Authorization: Bearer <token>`.
 
 Токен (64 hex-символа) создаётся автоматически при запуске, `--quiet` или `--setup` в файле `%LOCALAPPDATA%\DominiVPNMonitor\api.token` и **сохраняется между перезапусками и обновлениями** (MCP не нужно переподключать после обновлений).
 
