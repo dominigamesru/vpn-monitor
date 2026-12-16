@@ -257,7 +257,15 @@ def check_quiet_install_and_tray_in_ci(src_exe: pathlib.Path) -> None:
             assert "страница меню нарисована" not in log_text, (
                 f"в --quiet режиме окно мастера не должно само открываться; лог:\n{log_text[-1500:]}"
             )
-            # Проверяем #64: POST /api/quit скрывает только трей, фоновый сервис остаётся жить и отвечать по API
+            # Проверяем #64 и #74: до POST /api/quit трей активен (tray_visible == True),
+            # POST /api/quit скрывает трей (tray_visible == False), а повторный --tray --quiet возвращает его (tray_visible == True)
+            st_before_req = urllib.request.Request(
+                f"http://127.0.0.1:{api_port}/api/state",
+                headers={"Authorization": f"Bearer {api_token}"},
+            )
+            with urllib.request.urlopen(st_before_req, timeout=5) as resp:
+                st_before = json.loads(resp.read().decode("utf-8"))
+                assert st_before.get("tray_visible") is True, st_before
             quit_req = urllib.request.Request(
                 f"http://127.0.0.1:{api_port}/api/quit",
                 data=b"{}",
@@ -275,7 +283,13 @@ def check_quiet_install_and_tray_in_ci(src_exe: pathlib.Path) -> None:
             with urllib.request.urlopen(st_req, timeout=5) as resp:
                 st_after = json.loads(resp.read().decode("utf-8"))
                 assert st_after.get("version") and st_after.get("service_enabled") is True, st_after
-            print("OK [CI 2/3]: --tray --first-run --quiet поднял защищённый Bearer API/MCP; POST /api/quit скрыл трей, сервис продолжил работать")
+                assert st_after.get("tray_visible") is False, st_after
+            run_cli(exe, ["--tray", "--quiet"], env, timeout=15)
+            time.sleep(1.5)
+            with urllib.request.urlopen(st_req, timeout=5) as resp:
+                st_restored = json.loads(resp.read().decode("utf-8"))
+                assert st_restored.get("tray_visible") is True, st_restored
+            print("OK [CI 2/3]: --tray --first-run --quiet поднял защищённый Bearer API/MCP; POST /api/quit скрыл трей (tray_visible=false), --tray --quiet вернул его (tray_visible=true)")
         finally:
             proc.terminate()
             subprocess.run(["taskkill", "/F", "/IM", "domini-vpn-monitor.exe"], capture_output=True)

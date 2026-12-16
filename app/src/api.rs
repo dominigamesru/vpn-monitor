@@ -1403,6 +1403,7 @@ fn environment_json(shared: &SharedRef) -> Value {
             "dir": dir,
             "autostart": os.autostart,
         "service_enabled": win::service_autostart_get().is_some(),
+            "tray_visible": lock(shared).tray_visible,
             "notify_blocked": os.notify_blocked,
             "office_overrides": office_keys,
             "sentry_enabled": vpn_monitor::telemetry::enabled(),
@@ -2278,6 +2279,7 @@ fn state(shared: &SharedRef) -> Value {
             "service_enabled".into(),
             json!(win::service_autostart_get().is_some()),
         );
+        m.insert("tray_visible".into(), json!(sh.tray_visible));
         m.insert(
             "domini_installed".into(),
             json!(vpn_monitor::domini::is_installed()),
@@ -3938,6 +3940,7 @@ mod tests {
             degraded_for_min: 0,
             admin: crate::app::AdminStatus::default(),
             admin_bundles: vec![],
+            tray_visible: false,
         }))
     }
 
@@ -4213,5 +4216,28 @@ mod tests {
             t.elapsed()
         );
         assert!(slow.join().unwrap());
+    }
+
+    #[test]
+    fn state_endpoint_exposes_tray_visible_toggle() {
+        let shared = test_shared(None);
+        let port = spawn_test_api(shared.clone());
+        let tok = api_token().to_string();
+        let url = format!("http://127.0.0.1:{port}/api/state");
+
+        let fetch = || -> Value {
+            let mut resp = ureq::get(&url)
+                .header("Authorization", &format!("Bearer {tok}"))
+                .call()
+                .unwrap();
+            assert_eq!(resp.status(), 200);
+            serde_json::from_str(&resp.body_mut().read_to_string().unwrap()).unwrap()
+        };
+
+        assert_eq!(fetch()["tray_visible"], Value::Bool(false));
+        lock(&shared).tray_visible = true;
+        assert_eq!(fetch()["tray_visible"], Value::Bool(true));
+        lock(&shared).tray_visible = false;
+        assert_eq!(fetch()["tray_visible"], Value::Bool(false));
     }
 }
