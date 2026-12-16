@@ -155,8 +155,16 @@ pub fn bubbles(
     call: Option<&Call>,
     svn_mbps: Option<f64>,
     usual_svn_mbps: Option<f64>,
+    in_office: bool,
 ) -> Vec<(&'static str, String, String)> {
     let mut out = vec![];
+    if in_office {
+        out.push((
+            "office",
+            "Из офиса".into(),
+            "корпоративные сервисы доступны напрямую из офисной сети без VPN".into(),
+        ));
+    }
     if weak_wifi(net, None) {
         out.push((
             "wifi",
@@ -355,16 +363,20 @@ mod tests {
             signal: Some(80),
             ..Default::default()
         };
-        let b = bubbles(&wifi, Some(&call), Some(10.0), Some(10.0));
+        let b = bubbles(&wifi, Some(&call), Some(10.0), Some(10.0), false);
         assert_eq!(b.len(), 1);
         assert_eq!(b[0].0, "call");
         assert_eq!(b[0].1, "связь рвётся");
         assert!(b[0].2.contains("потери 12.5%"));
+        let b_office = bubbles(&wifi, None, Some(10.0), Some(10.0), true);
+        assert_eq!(b_office.len(), 1);
+        assert_eq!(b_office[0].0, "office");
+        assert_eq!(b_office[0].1, "Из офиса");
         let weak = Net {
             signal: Some(30),
             ..wifi
         };
-        let b = bubbles(&weak, None, Some(2.0), Some(10.0));
+        let b = bubbles(&weak, None, Some(2.0), Some(10.0), false);
         assert_eq!(
             b.iter().map(|x| x.0).collect::<Vec<_>>(),
             vec!["wifi", "gb"]
@@ -459,6 +471,17 @@ mod tests {
             },
         ];
         assert!(!has_physical_cable(&only_virtual));
+
+        // Внешний коммутатор Hyper-V (vEthernet (External)) — рабочий Ethernet-мост на ВМ.
+        let external_vm = vec![crate::diag::Adapter {
+            name: "vEthernet (External)".into(),
+            description: "Hyper-V Virtual Ethernet Adapter".into(),
+            kind: "кабель (Ethernet)".into(),
+            ipv4: vec!["192.168.102.33".into()],
+            up: true,
+            vpn_like: false,
+        }];
+        assert!(has_physical_cable(&external_vm));
 
         let mut with_real = only_virtual;
         with_real.push(crate::diag::Adapter {

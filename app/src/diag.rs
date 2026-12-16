@@ -138,8 +138,12 @@ pub fn ignored(name: &str, desc: &str, ignore: &[String]) -> bool {
 }
 
 /// Виртуальный коммутатор гипервизора/WSL/loopback — не является реальным физическим кабелем Ethernet.
+/// Внешний коммутатор Hyper-V (`vEthernet (External)`) — мост к реальной сети на ВМ, его не отбрасываем.
 pub fn is_virtual_switch(name: &str, desc: &str) -> bool {
     let low = format!("{name} {desc}").to_lowercase();
+    if low.contains("vethernet") && low.contains("external") {
+        return false;
+    }
     low.contains("hyper-v")
         || low.contains("vethernet")
         || low.contains("wsl")

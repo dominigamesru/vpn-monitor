@@ -349,8 +349,7 @@
         "Amnezia"
       ],
       "processes": [
-        "AmneziaVPN.exe",
-        "AmneziaVPN-service.exe"
+        "AmneziaVPN.exe"
       ],
       "paths": [
         "%ProgramFiles%\\AmneziaVPN\\AmneziaVPN.exe"

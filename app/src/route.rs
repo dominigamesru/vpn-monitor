@@ -58,6 +58,8 @@ pub enum Svc {
     Up,
     Down,
     AuthFailed,
+    /// Вход AD принят на других сервисах, но на этот ресурс нет прав доступа (например, HTTP 403 в SVN).
+    NoAccess,
 }
 
 pub struct Input<'a> {
@@ -112,6 +114,9 @@ pub struct Route {
     pub auth_failed: Vec<String>,
     /// Точка у учётной записи: все приняли вход / один не принял / два и больше.
     pub st_user: St,
+    /// Корпоративные сервисы доступны напрямую из офисной сети без VPN (v0.22).
+    #[serde(default)]
+    pub in_office: bool,
 }
 
 fn by_min(v: Option<f64>, good: f64, bad: f64) -> St {
@@ -200,6 +205,7 @@ pub fn evaluate(i: &Input, th: &Thresholds) -> Route {
             let extra = i.extra_speeds.iter().find(|(n, _, _)| n == name);
             let (st, what) = match s {
                 Svc::AuthFailed => (St::Warn, "вход AD не принят".to_string()),
+                Svc::NoAccess => (St::Good, "нет прав (не требуется)".to_string()),
                 Svc::Down if !i.vpn_up => (St::Bad, "недоступен без VPN".into()),
                 Svc::Down => (St::Bad, "не отвечает".into()),
                 Svc::Up if *speed && st_svn != St::Good => (
@@ -237,7 +243,11 @@ pub fn evaluate(i: &Input, th: &Thresholds) -> Route {
             }
         })
         .collect();
-    let up = i.office.iter().filter(|(_, s, _)| *s == Svc::Up).count();
+    let up = i
+        .office
+        .iter()
+        .filter(|(_, s, _)| matches!(s, Svc::Up | Svc::NoAccess))
+        .count();
     let st_svc = if up == i.office.len() {
         St::Good
     } else if up > 0 || !auth_failed.is_empty() {
@@ -346,6 +356,7 @@ pub fn evaluate(i: &Input, th: &Thresholds) -> Route {
         score,
         auth_failed,
         st_user,
+        in_office: false,
     }
 }
 
@@ -382,6 +393,7 @@ pub fn headline(r: &Route, client: &str) -> String {
                 format!("{} не отвечает — остальное работает", bad.join(", "))
             }
         }
+        _ if r.in_office => "Из офиса — можно работать".into(),
         _ => "Можно работать".into(),
     }
 }
@@ -842,5 +854,35 @@ mod tests {
             &t,
         );
         assert_eq!(r_slow.color, St::Bad);
+    }
+
+    #[test]
+    fn svn_no_access_does_not_degrade_and_in_office_headline() {
+        let t = th();
+        let o = [
+            ("Confluence".to_string(), Svc::Up, false),
+            ("Jira".into(), Svc::Up, false),
+            ("SVN".into(), Svc::NoAccess, true),
+        ];
+        let mut r = evaluate(
+            &Input {
+                inet_mbps: &[250.0],
+                inet_ms: &[12.0],
+                vpn_ms: &[2.0],
+                svn_mbps: &[],
+                vpn_up: true,
+                office: &o,
+                svn_server_suspect: false,
+                extra_speeds: &[],
+            },
+            &t,
+        );
+        assert_eq!(r.color, St::Good);
+        assert!(r.auth_failed.is_empty());
+        assert_eq!(r.st_user, St::Good);
+        assert_eq!(headline(&r, "Happ"), "Можно работать");
+
+        r.in_office = true;
+        assert_eq!(headline(&r, "Happ"), "Из офиса — можно работать");
     }
 }

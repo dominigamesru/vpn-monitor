@@ -200,16 +200,33 @@ pub fn detect_stack_conflicts(
     };
     for p in procs {
         let l = p.name.to_ascii_lowercase();
-        if l.starts_with("happ") {
+        // Фоновые Windows-службы (happd.exe, agent_ovpnconnect.exe, ovpnhelper_service.exe,
+        // openvpnserv.exe, amneziavpn-service.exe) работают постоянно при выключенном клиенте
+        // и сами по себе не создают конфликта маршрутов.
+        if l == "happ.exe" || l == "xray.exe" || l == "sing-box.exe" || l == "tun2proxy-bin.exe" {
             add("Happ");
-        } else if l.contains("ovpnconnect") || l == "openvpnconnect.exe" {
+        } else if l == "openvpnconnect.exe" {
             add("OpenVPN Connect");
         } else if l == "openvpn-gui.exe" || l == "openvpn.exe" {
             add("OpenVPN GUI");
-        } else if l.contains("amnezia") {
+        } else if l == "amneziavpn.exe" {
             add("AmneziaVPN");
         } else if l == "outline.exe" {
             add("Outline");
+        } else if l == "wireguard.exe" {
+            add("WireGuard");
+        }
+    }
+    for iface in ifaces.iter().filter(|i| i.up && i.vpn_like) {
+        let l = format!("{} {}", iface.name, iface.description).to_ascii_lowercase();
+        if l.contains("happ") || l.contains("sing-tun") {
+            add("Happ");
+        } else if l.contains("openvpn connect") || l.contains("data channel offload") {
+            add("OpenVPN Connect");
+        } else if l.contains("amnezia") {
+            add("AmneziaVPN");
+        } else if l.contains("wireguard") {
+            add("WireGuard");
         }
     }
     if fams.len() >= 2 {
@@ -2217,5 +2234,58 @@ dns query jira.corp.dominigames.com ok; dns query my-private-bank.ru timeout; fi
         assert!(p.ovpn_gui_verbose);
         assert!(!p.happ_debug);
         assert!(p.mask_external_domains);
+    }
+
+    #[test]
+    fn background_vpn_services_alone_do_not_trigger_conflict() {
+        let procs = vec![
+            VpnProcessInfo {
+                name: "Happ.exe".into(),
+                pid: 100,
+                started_at_ms: None,
+                listening_ports: vec![],
+            },
+            VpnProcessInfo {
+                name: "happd.exe".into(),
+                pid: 101,
+                started_at_ms: None,
+                listening_ports: vec![],
+            },
+            VpnProcessInfo {
+                name: "AmneziaVPN-service.exe".into(),
+                pid: 200,
+                started_at_ms: None,
+                listening_ports: vec![],
+            },
+            VpnProcessInfo {
+                name: "agent_ovpnconnect.exe".into(),
+                pid: 300,
+                started_at_ms: None,
+                listening_ports: vec![],
+            },
+            VpnProcessInfo {
+                name: "ovpnhelper_service.exe".into(),
+                pid: 301,
+                started_at_ms: None,
+                listening_ports: vec![],
+            },
+        ];
+        let conflicts = detect_stack_conflicts(&[], &procs, &[]);
+        assert!(
+            conflicts.is_empty(),
+            "got unexpected conflicts: {conflicts:?}"
+        );
+
+        let mut two_active = procs;
+        two_active.push(VpnProcessInfo {
+            name: "OpenVPNConnect.exe".into(),
+            pid: 302,
+            started_at_ms: None,
+            listening_ports: vec![],
+        });
+        let conflicts = detect_stack_conflicts(&[], &two_active, &[]);
+        assert_eq!(conflicts.len(), 1);
+        assert!(conflicts[0].contains("Happ"));
+        assert!(conflicts[0].contains("OpenVPN Connect"));
     }
 }

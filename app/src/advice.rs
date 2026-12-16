@@ -269,9 +269,13 @@ pub fn advice_detailed_with_context(
             ),
         });
     }
+    let other_office_ok = office.iter().any(|t| t.target_id != "svn" && t.ok);
     let auth: Vec<&str> = office
         .iter()
-        .filter(|t| t.fail == Some(Fail::Auth))
+        .filter(|t| {
+            t.fail == Some(Fail::Auth)
+                && !(t.target_id == "svn" && t.http_status == Some(403) && other_office_ok)
+        })
         .map(|t| t.name.as_str())
         .collect();
     if !auth.is_empty() {
