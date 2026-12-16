@@ -414,6 +414,10 @@ pub fn run(mode: StartMode, replace: bool, first_run: bool, quiet: bool) {
     spawn_security(shared.clone());
     spawn_admin_check(shared.clone());
     spawn_deep_diag(dir.clone(), shared.clone());
+    spawn_domini_sync(
+        settings.domini_install_url.clone(),
+        crate::secrets_path(&dir),
+    );
     let api_url = lock(&shared).api_url.clone();
     // Для WebView2 всегда используем 127.0.0.1 (надежнее без DNS); браузер пользователя открывает красивый domini-vpn.localhost
     let flyout_url = api_url
@@ -878,6 +882,37 @@ pub fn run(mode: StartMode, replace: bool, first_run: bool, quiet: bool) {
                 info!("tray", "==== выход ====");
             }
             _ => {}
+        }
+    });
+}
+
+/// Автоустановка Domini CLI (без интерактивного `domini install`) и перенос секретов в `domini secrets` (`corp`, #65).
+fn spawn_domini_sync(install_url: String, secrets_env: PathBuf) {
+    std::thread::spawn(move || {
+        // Не мешаем старту сервиса/трея — ждём 10 с, затем проверяем/ставим domini и мигрируем секреты в corp.
+        std::thread::sleep(Duration::from_secs(10));
+        loop {
+            if vpn_monitor::domini::is_installed() {
+                let _ = vpn_monitor::domini::migrate_secrets_to_corp(&secrets_env);
+                break;
+            }
+            match vpn_monitor::domini::install_silent(&install_url) {
+                Ok(true) => {
+                    let _ = vpn_monitor::domini::migrate_secrets_to_corp(&secrets_env);
+                    break;
+                }
+                Ok(false) => {
+                    // Пропущено (например, VPN_MONITOR_SKIP_DOMINI_INSTALL)
+                    break;
+                }
+                Err(e) => {
+                    warn!(
+                        "domini",
+                        "отложенная установка Domini CLI ({e}) — повторю через 1 ч"
+                    );
+                }
+            }
+            std::thread::sleep(Duration::from_secs(3600));
         }
     });
 }

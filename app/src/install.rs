@@ -138,6 +138,7 @@ pub fn uninstall_cli(quiet: bool) {
     }
     let _ = win::service_autostart_remove();
     let _ = win::autostart_remove();
+    let _ = vpn_monitor::domini::unregister_consumer();
     let _ = win::desktop_shortcut_remove();
     let _ = vpn_monitor::creds::delete_ad();
     let _ = std::fs::remove_file(dir.join(vpn_monitor::creds::API_TOKEN_FILE));

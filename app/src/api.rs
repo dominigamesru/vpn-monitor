@@ -446,6 +446,33 @@ fn handle(
         });
         return Ok(());
     }
+    if method == Method::Post && path == "/api/credentials/prompt" {
+        // Вызов нативного системного окна ОС через `domini ad login --prompt --json` (#65)
+        let shared = shared.clone();
+        let cmd = cmd.clone();
+        std::thread::spawn(move || {
+            let resp = match vpn_monitor::domini::prompt_ad_login() {
+                Ok(r) => {
+                    if r.saved {
+                        os_facts_reset();
+                        lock(&shared).store.set_login(&r.login);
+                        let _ = cmd.send(Cmd::CheckNow);
+                        let sh_adm = shared.clone();
+                        std::thread::spawn(move || {
+                            crate::app::run_admin_ldap_check(&sh_adm);
+                        });
+                    }
+                    json_resp(&serde_json::to_value(&r).unwrap_or(Value::Null), 200)
+                }
+                Err(e) => json_resp(
+                    &json!({"saved": false, "cancelled": false, "login": "", "message": e}),
+                    200,
+                ),
+            };
+            let _ = req.respond(resp);
+        });
+        return Ok(());
+    }
     if method == Method::Post && path == "/api/credentials" {
         // проверка логина на сервисах — до ~15 с; отвечаем из своего потока, чтобы окно не замирало
         let shared = shared.clone();
@@ -772,6 +799,7 @@ fn handle(
             );
             let _ = win::service_autostart_remove();
             let _ = win::autostart_remove();
+            let _ = vpn_monitor::domini::unregister_consumer();
             let _ = win::desktop_shortcut_remove();
             let _ = vpn_monitor::creds::delete_ad();
             let _ = win::unregister_uninstall();
@@ -914,6 +942,7 @@ fn handle(
         (Method::Delete, "/api/credentials") => match vpn_monitor::creds::delete_ad() {
             Ok(()) => {
                 os_facts_reset();
+                vpn_monitor::domini::reset_cache();
                 info!("login", "вход AD удалён из Диспетчера учётных данных");
                 {
                     let mut sh = lock(shared);
@@ -2239,6 +2268,10 @@ fn state(shared: &SharedRef) -> Value {
         m.insert(
             "service_enabled".into(),
             json!(win::service_autostart_get().is_some()),
+        );
+        m.insert(
+            "domini_installed".into(),
+            json!(vpn_monitor::domini::is_installed()),
         );
         m.insert("release_page_url".into(), json!(s.release_page_url));
         m.insert("vpn_clients".into(), json!(vpn_clients_list));

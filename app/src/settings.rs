@@ -65,6 +65,9 @@ pub struct Settings {
     /// 0.18.1 (#62): белый список доверенных `Origin` для публичного read-only `GET /api/public/status`.
     #[serde(default = "d_public_status_origins")]
     pub public_status_origins: Vec<String>,
+    /// 0.19.0 (#65): URL установщика последней версии Domini CLI (`install.ps1`).
+    #[serde(default = "d_domini_install_url")]
+    pub domini_install_url: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -159,6 +162,9 @@ fn d_public_status_origins() -> Vec<String> {
         "http://127.0.0.1:*".into(),
         "http://*.localhost:*".into(),
     ]
+}
+fn d_domini_install_url() -> String {
+    crate::domini::DEFAULT_INSTALL_URL.into()
 }
 fn d_support_url() -> String {
     "https://jira.corp.dominigames.com/servicedesk/customer/portal/1/create/23".into()

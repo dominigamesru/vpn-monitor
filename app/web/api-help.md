@@ -51,7 +51,8 @@ Authorization: Bearer <token>
 | POST | `/api/diagnostics` | запустить диагностику подключения; результат — `GET /api/diagnostics` (`running`, `report`) |
 | GET | `/api/log?lines=300` | хвост лога |
 | GET | `/api/credentials` | кто вошёл логином AD (без пароля) |
-| POST | `/api/credentials` | войти: `{"login": "...", "password": "..."}` — проверка на Jira, Confluence, SVN, при успехе пароль уходит в Диспетчер учётных данных Windows |
+| POST | `/api/credentials` | войти: `{"login": "...", "password": "..."}` — проверка на Jira, Confluence, SVN, при успехе пароль уходит в Диспетчер учётных данных Windows и `domini secrets` (`corp`) |
+| POST | `/api/credentials/prompt` | открыть нативное системное окно входа Windows через `domini ad login --prompt` |
 | DELETE | `/api/credentials` | выйти — удалить логин AD и токен GitLab из Диспетчера |
 | GET | `/api/public/status` | **публичный read-only статус VPN без Bearer-токена** для доверенных внутренних веб-приложений (белый список `Origin` из `settings.json`, поддержка `OPTIONS` + Chrome PNA `Access-Control-Allow-Private-Network: true`): только `ok`, `color`, `badge`, `score`, `latency_ms`, `speed_mbps`, `summary`, `checking`, `updated_at_ms` — без ПДн, секретов, имён сетей, хостов и логов |
 | GET | `/api/help` | эта инструкция |

@@ -547,6 +547,7 @@ pre.log { background: var(--surface-2); border-radius: 10px; padding: 12px; over
             <label class="f">Логин<input type="text" id="loginInput" autocomplete="off" placeholder="i.ivanov" required></label>
             <label class="f">Пароль<input type="password" id="passInput" autocomplete="new-password" required></label>
             <button class="btn" type="submit" id="loginBtn">Войти</button>
+            <button class="btn ghost" type="button" id="loginPromptBtn" hidden title="Системное окно Windows (domini ad login --prompt)">Окно входа Windows</button>
           </form>
           <div class="diag" id="loginChecks" style="margin-top:10px"></div>
         </div>
@@ -1712,6 +1713,7 @@ function syncChoice(host, items, onPick) {
   });
 }
 function renderConn() {
+  const lpBtn = $("#loginPromptBtn"); if (lpBtn) lpBtn.hidden = !S.domini_installed;
   const host = $("#loginState"), form = $("#loginForm");
   const loginKey = `${S.login || ""}|${editing ? 1 : 0}`;
   if (host.dataset.lkey !== loginKey) {
@@ -1844,6 +1846,11 @@ function renderConn() {
   }
 }
 const RES = { ok: ["good", "вход принят"], denied: ["bad", "не принят"], unreachable: ["warn", "не ответил"] };
+$("#loginPromptBtn")?.addEventListener("click", async () => { const btn = $("#loginPromptBtn"), box = $("#loginChecks"); btn.disabled = true; btn.textContent = "Жду окно Windows…"; box.replaceChildren();
+  try { const r = await api("/api/credentials/prompt", { method: "POST", body: "{}" });
+    box.append(el("p", { class: "sub", style: "margin:6px 0 0", text: r.message || "" })); if (r.saved) { editing = false; S.login = r.login || S.login; }
+  } catch { box.append(el("p", { class: "sub", text: "Приложение не ответило." })); }
+  btn.disabled = false; btn.textContent = "Окно входа Windows"; poll(true); });
 $("#loginForm").addEventListener("submit", async (e) => { e.preventDefault(); const btn = $("#loginBtn"), box = $("#loginChecks"); btn.disabled = true; btn.textContent = "Проверяю…"; box.replaceChildren();
   try { const r = await api("/api/credentials", { method: "POST", body: JSON.stringify({ login: $("#loginInput").value, password: $("#passInput").value }) });
     for (const c of r.checks || []) { const [st, l] = RES[c.result] || ["idle", c.result]; box.append(el("div", { class: "row" }, badge(st, `${c.service}: ${l}`), el("span", { class: "st", text: c.detail }))); }

@@ -1282,9 +1282,22 @@ function wzFooter() {
     h("button", { class: "wz-quit", type: "button", title: "Скрыть значок в трее (фоновая служба продолжит работать)", text: "Скрыть", onclick: () => toApp("quit") }),
   );
 }
+async function wzPromptLogin() {
+  if (WZ.busy) return;
+  WZ.busy = true; WZ.res = null; WZ.key = ""; render();
+  try {
+    const r = await api("/api/credentials/prompt", { method: "POST", body: "{}" });
+    WZ.res = r;
+    if (r?.saved) { WZ.pass = ""; S.login = r.login || S.login; }
+  } catch {
+    WZ.res = { saved: false, message: "Не удалось открыть системное окно входа — попробуйте ещё раз.", checks: [] };
+  }
+  WZ.busy = false; WZ.key = ""; render();
+}
 async function wzSubmitLogin(e) {
   if (e) e.preventDefault();
   const login = (WZ.login || "").trim(), password = WZ.pass || "";
+  if (!login && !password && S?.domini_installed) return wzPromptLogin();
   if (!login || !password || WZ.busy) return;
   WZ.busy = true; WZ.res = null; WZ.key = ""; render();
   try {
@@ -1375,10 +1388,13 @@ function renderWizard() {
       ));
     }
     const allUnreach = checks.length > 0 && checks.every((c) => c.result === "unreachable");
+    const promptBtn = !verified && S?.domini_installed
+      ? h("button", { class: "wz-btn ghost", type: "button", disabled: WZ.busy ? "" : null, title: "Системное окно Windows (domini ad login --prompt)", text: "Окно входа Windows", onclick: wzPromptLogin })
+      : h("span");
     const primary = verified
       ? h("button", { class: "wz-btn", type: "button", text: "Далее →", onclick: () => { WZ.step = 2; WZ.key = ""; render(); } })
       : h("button", { class: "wz-btn", type: "submit", disabled: WZ.busy ? "" : null, text: WZ.busy ? "Проверяю вход…" : allUnreach ? "Проверить вход снова" : "Войти и проверить" });
-    form.append(h("div", { class: "wz-actions" }, h("span"), primary));
+    form.append(h("div", { class: "wz-actions" }, promptBtn, primary));
     wrap.append(form);
   } else if (WZ.step === 2) {
     const cat = aiCat.length ? aiCat : [

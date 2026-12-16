@@ -224,6 +224,8 @@ pub fn login(settings: &Settings, user: &str, password: &str) -> LoginResult {
         "login",
         "логин AD «{user}» сохранён в Диспетчере учётных данных"
     );
+    crate::domini::reset_cache();
+    let _ = crate::domini::register_consumer();
     let mut message =
         "Вход сохранён в Диспетчере учётных данных Windows. Проверки идут с ним.".to_string();
     let mut pats = vec![];
@@ -236,6 +238,12 @@ pub fn login(settings: &Settings, user: &str, password: &str) -> LoginResult {
         match exchange_atlassian_pat(settings, "Confluence", o, user, password) {
             Ok(mut tok) => {
                 if creds::save_confluence_pat(&tok).is_ok() {
+                    let _ = crate::domini::set_corp_secret(
+                        "CONFLUENCE_TOKEN",
+                        &tok,
+                        "token",
+                        "confluence",
+                    );
                     info!("login", "Confluence: получен PAT-токен на 90 дней");
                     pats.push("Confluence");
                 }
@@ -256,6 +264,7 @@ pub fn login(settings: &Settings, user: &str, password: &str) -> LoginResult {
         match exchange_atlassian_pat(settings, "Jira", o, user, password) {
             Ok(mut tok) => {
                 if creds::save_jira_pat(&tok).is_ok() {
+                    let _ = crate::domini::set_corp_secret("JIRA_TOKEN", &tok, "token", "jira");
                     info!("login", "Jira: получен PAT-токен на 90 дней");
                     pats.push("Jira");
                 }
