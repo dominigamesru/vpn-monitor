@@ -62,6 +62,9 @@ pub struct Settings {
     /// 0.14.0 (ADR 0023): страница релизов в публичном GitLab (для ссылки «Что нового» при обновлении).
     #[serde(default = "d_release_page_url")]
     pub release_page_url: String,
+    /// 0.18.1 (#62): белый список доверенных `Origin` для публичного read-only `GET /api/public/status`.
+    #[serde(default = "d_public_status_origins")]
+    pub public_status_origins: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -147,6 +150,15 @@ fn d_passport_url() -> String {
 }
 fn d_release_page_url() -> String {
     "https://gitlab.dominigames.com/vpn-monitor-public/releases/-/releases".into()
+}
+fn d_public_status_origins() -> Vec<String> {
+    vec![
+        "https://*.corp.dominigames.com".into(),
+        "https://*.dominigames.com".into(),
+        "http://localhost:*".into(),
+        "http://127.0.0.1:*".into(),
+        "http://*.localhost:*".into(),
+    ]
 }
 fn d_support_url() -> String {
     "https://jira.corp.dominigames.com/servicedesk/customer/portal/1/create/23".into()
