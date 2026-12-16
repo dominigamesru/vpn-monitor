@@ -16,8 +16,12 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 const MUTEX_NAME: &str = "Local\\DominiVPNMonitor.Tray";
 const QUIT_EVENT: &str = "Local\\DominiVPNMonitor.Quit";
+const SHOW_TRAY_EVENT: &str = "Local\\DominiVPNMonitor.ShowTray";
+const HIDE_TRAY_EVENT: &str = "Local\\DominiVPNMonitor.HideTray";
 const RUN_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 const RUN_VALUE: &str = "DominiVPNMonitor";
+const SERVICE_RUN_VALUE: &str = "DominiVPNMonitorService";
+const SERVICE_TASK_NAME: &str = "DominiVPNMonitor\\Service";
 const UNINSTALL_KEY: &str =
     "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\DominiVPNMonitor";
 const DETACHED_PROCESS: u32 = 0x0000_0008;
@@ -107,6 +111,78 @@ pub fn watch_quit(on_quit: impl FnOnce() + Send + 'static) {
     });
 }
 
+fn signal_named_event(event_name: &str, retry_ms: u64) -> bool {
+    let deadline = Instant::now() + Duration::from_millis(retry_ms);
+    loop {
+        let sent = unsafe {
+            let name = wide(event_name);
+            let h = OpenEventW(EVENT_MODIFY_STATE, 0, name.as_ptr());
+            if !h.is_null() {
+                SetEvent(h);
+                CloseHandle(h);
+                true
+            } else {
+                false
+            }
+        };
+        if sent {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// Просит работающий фоновый сервис показать иконку в трее.
+pub fn signal_show_tray() -> bool {
+    signal_named_event(SHOW_TRAY_EVENT, 2500)
+}
+
+/// Просит работающий процесс скрыть иконку в трее (фоновый сервис остаётся работать).
+pub fn signal_hide_tray() -> bool {
+    signal_named_event(HIDE_TRAY_EVENT, 500)
+}
+
+/// Поток, который в цикле ждёт сигнала «покажи иконку в трее» (можно вызывать многократно за сессию).
+pub fn watch_show_tray(on_show: impl Fn() + Send + 'static) {
+    let h = unsafe {
+        let name = wide(SHOW_TRAY_EVENT);
+        let h = CreateEventW(std::ptr::null(), 0, 0, name.as_ptr());
+        if h.is_null() {
+            return;
+        }
+        ResetEvent(h);
+        h as usize
+    };
+    std::thread::spawn(move || {
+        loop {
+            unsafe { WaitForSingleObject(h as HANDLE, INFINITE) };
+            on_show();
+        }
+    });
+}
+
+/// Поток, который в цикле ждёт сигнала «скрой иконку в трее» (без остановки фонового сервиса).
+pub fn watch_hide_tray(on_hide: impl Fn() + Send + 'static) {
+    let h = unsafe {
+        let name = wide(HIDE_TRAY_EVENT);
+        let h = CreateEventW(std::ptr::null(), 0, 0, name.as_ptr());
+        if h.is_null() {
+            return;
+        }
+        ResetEvent(h);
+        h as usize
+    };
+    std::thread::spawn(move || {
+        loop {
+            unsafe { WaitForSingleObject(h as HANDLE, INFINITE) };
+            on_hide();
+        }
+    });
+}
+
 pub fn autostart_get() -> Option<String> {
     let hkcu = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER);
     hkcu.open_subkey(RUN_KEY)
@@ -133,6 +209,132 @@ pub fn autostart_remove() -> Result<(), String> {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(format!("автозапуск: {e}")),
+    }
+}
+
+/// Проверяет, зарегистрирован ли автозапуск фонового сервиса (всегда включён до удаления приложения).
+pub fn service_autostart_get() -> Option<String> {
+    let hkcu = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER);
+    hkcu.open_subkey(RUN_KEY)
+        .ok()?
+        .get_value::<String, _>(SERVICE_RUN_VALUE)
+        .ok()
+}
+
+/// Регистрирует фоновый user-mode сервис без прав администратора:
+/// 1) `HKCU\...\Run\DominiVPNMonitorService` = `"<exe>" --service` (гарантированный старт при входе);
+/// 2) best-effort watchdog-задача Планировщика заданий Windows `DominiVPNMonitor\Service` (каждые 15 мин).
+pub fn service_autostart_set(exe: &Path) -> Result<(), String> {
+    let hkcu = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER);
+    let (key, _) = hkcu
+        .create_subkey(RUN_KEY)
+        .map_err(|e| format!("автозапуск сервиса: {e}"))?;
+    key.set_value(
+        SERVICE_RUN_VALUE,
+        &format!("\"{}\" --service", exe.display()),
+    )
+    .map_err(|e| format!("автозапуск сервиса: {e}"))?;
+    let _ = register_service_watchdog_task(exe);
+    Ok(())
+}
+
+/// Удаляет автозапуск фонового сервиса и watchdog-задачу Планировщика заданий (вызывается только при удалении).
+pub fn service_autostart_remove() -> Result<(), String> {
+    let hkcu = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER);
+    if let Ok(key) = hkcu.open_subkey_with_flags(RUN_KEY, winreg::enums::KEY_SET_VALUE) {
+        match key.delete_value(SERVICE_RUN_VALUE) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("автозапуск сервиса: {e}")),
+        }
+    }
+    let _ = std::process::Command::new("schtasks")
+        .args(["/Delete", "/TN", SERVICE_TASK_NAME, "/F"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output();
+    Ok(())
+}
+
+fn xml_escape(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
+}
+
+/// Регистрирует пользовательскую watchdog-задачу в Планировщике заданий Windows (без прав администратора):
+/// проверяет и при необходимости перезапускает `--service` каждые 15 минут (работает и на батарее).
+fn register_service_watchdog_task(exe: &Path) -> Result<(), String> {
+    let exe_escaped = xml_escape(&exe.display().to_string());
+    let xml = format!(
+        r#"<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <Principals>
+    <Principal id="Author">
+      <LogonType>InteractiveToken</LogonType>
+      <RunLevel>LeastPrivilege</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+    <IdleSettings>
+      <StopOnIdleEnd>false</StopOnIdleEnd>
+      <RestartOnIdle>false</RestartOnIdle>
+    </IdleSettings>
+    <AllowStartOnDemand>true</AllowStartOnDemand>
+    <Enabled>true</Enabled>
+    <Hidden>true</Hidden>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+    <Priority>7</Priority>
+  </Settings>
+  <Triggers>
+    <TimeTrigger>
+      <StartBoundary>2026-01-01T00:00:00</StartBoundary>
+      <Enabled>true</Enabled>
+      <Repetition>
+        <Interval>PT15M</Interval>
+        <StopAtDurationEnd>false</StopAtDurationEnd>
+      </Repetition>
+    </TimeTrigger>
+  </Triggers>
+  <Actions Context="Author">
+    <Exec>
+      <Command>{exe_escaped}</Command>
+      <Arguments>--service</Arguments>
+    </Exec>
+  </Actions>
+</Task>"#
+    );
+    let tmp = std::env::temp_dir().join("domini-vpn-monitor-service-task.xml");
+    // schtasks /XML ожидает UTF-16LE с BOM
+    let mut bytes = vec![0xFFu8, 0xFEu8];
+    for u in xml.encode_utf16() {
+        bytes.extend_from_slice(&u.to_le_bytes());
+    }
+    std::fs::write(&tmp, bytes).map_err(|e| format!("task xml: {e}"))?;
+    let out = std::process::Command::new("schtasks")
+        .args([
+            "/Create",
+            "/TN",
+            SERVICE_TASK_NAME,
+            "/XML",
+            &tmp.display().to_string(),
+            "/F",
+        ])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .map_err(|e| format!("schtasks: {e}"))?;
+    let _ = std::fs::remove_file(&tmp);
+    if out.status.success() {
+        Ok(())
+    } else {
+        Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
     }
 }
 
@@ -309,39 +511,13 @@ pub fn desktop_shortcut_remove() -> Result<(), String> {
     ))
 }
 
-/// Ярлык и `--open`: открыть окно запущенного приложения; не запущено — запустить и открыть, когда ответит.
+/// Ярлык и `--open`: если фоновый сервис уже работает — показать иконку в трее; если не запущен — запустить с иконкой в трее.
 pub fn open_or_start(exe: &Path) {
-    let find = || {
-        (crate::api::BASE_PORT..crate::api::BASE_PORT + 10).find(|p| {
-            use std::io::{Read, Write};
-            let Ok(mut s) = std::net::TcpStream::connect_timeout(
-                &std::net::SocketAddr::from(([127, 0, 0, 1], *p)),
-                std::time::Duration::from_millis(300),
-            ) else {
-                return false;
-            };
-            let _ = s.set_read_timeout(Some(std::time::Duration::from_secs(2)));
-            let req = format!("GET /api/state HTTP/1.0\r\nHost: 127.0.0.1:{p}\r\n\r\n");
-            let mut buf = String::new();
-            s.write_all(req.as_bytes()).is_ok()
-                && s.take(4096).read_to_string(&mut buf).is_ok()
-                && buf.contains("\"version\"")
-        })
-    };
-    if let Some(p) = find() {
-        open_url(&format!("http://127.0.0.1:{p}/#now"));
+    if is_running() {
+        let _ = signal_show_tray();
         return;
     }
-    if spawn_detached(exe, &["--tray"]).is_err() {
-        return;
-    }
-    for _ in 0..30 {
-        std::thread::sleep(std::time::Duration::from_millis(500));
-        if let Some(p) = find() {
-            open_url(&format!("http://127.0.0.1:{p}/#now"));
-            return;
-        }
-    }
+    let _ = spawn_detached(exe, &["--tray"]);
 }
 
 /// Открывает файл или папку программой по умолчанию.

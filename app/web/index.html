@@ -576,7 +576,7 @@ pre.log { background: var(--surface-2); border-radius: 10px; padding: 12px; over
         <div class="choice" id="channelChoice"></div>
         <p class="sub" style="margin:8px 0 12px">«Бета» — новые версии раньше, для тех, кто готов сообщать о проблемах.</p>
         <div class="row"><button class="btn ghost" id="updBtn">Проверить обновления</button><span class="st" id="updRes"></span></div>
-        <div class="opt" style="margin-top:16px"><div>Запускать при входе в Windows</div><input type="checkbox" id="autostart"></div>
+        <div class="opt" style="margin-top:16px"><div>Запускать при входе в Windows<div class="sub" style="margin:2px 0 0">Показывает значок в трее. Если выключить, при входе запустится только фоновая служба с автообновлением.</div></div><input type="checkbox" id="autostart"></div>
         <h2 style="margin-top:18px">Доступ в мир (Россия / Happ)</h2>
         <p class="sub" id="worldPolicySub">Предупреждать, если выбранные нейросети идут напрямую мимо Happ VPN.</p>
         <div class="choice" id="worldPolicyChoice"></div>
@@ -2000,7 +2000,7 @@ async function loadLog() { if (!$("#logBox").open) return; const lg = $("#log");
 // 0.9.6: перечитать последние 300 строк, не закрывая блок
 $("#logRefresh").addEventListener("click", async () => { const b = $("#logRefresh"); b.disabled = true; b.classList.add("busy"); await loadLog(); b.disabled = false; b.classList.remove("busy"); });
 $("#logCopy").addEventListener("click", async () => { try { await navigator.clipboard.writeText($("#log").textContent); $("#logCopy").textContent = "Скопировано"; } catch {} setTimeout(() => { $("#logCopy").textContent = "Скопировать"; }, 2000); });
-$("#quitBtn").addEventListener("click", async () => { await api("/api/quit", { method: "POST", body: "{}" }).catch(() => {}); document.body.replaceChildren(el("main", {}, el("div", { class: "card" }, el("h2", { text: "Domini VPN Monitor закрыт" }), el("p", { class: "sub", text: "Окно можно закрыть. Чтобы снова запустить приложение, откройте ярлык на рабочем столе." })))); });
+$("#quitBtn").addEventListener("click", async () => { await api("/api/quit", { method: "POST", body: "{}" }).catch(() => {}); document.body.replaceChildren(el("main", {}, el("div", { class: "card" }, el("h2", { text: "Значок в трее скрыт" }), el("p", { class: "sub", text: "Фоновая служба мониторинга и автообновление продолжают работать. Чтобы вернуть значок в трей, откройте ярлык на рабочем столе." })))); });
 $("#unBtn").addEventListener("click", () => { $("#unYes").hidden = false; $("#unBtn").textContent = "Отмена"; $("#unBtn").onclick = () => location.reload(); });
 $("#unYes").addEventListener("click", async () => { await api("/api/uninstall", { method: "POST", body: "{}" }); try { localStorage.removeItem("vpnmon.state"); } catch {} document.body.replaceChildren(el("main", {}, el("div", { class: "card" }, el("h2", { text: "VPN Monitor удалён с этого компьютера" }), el("p", { class: "sub", text: "Окно можно закрыть." })))); });
 

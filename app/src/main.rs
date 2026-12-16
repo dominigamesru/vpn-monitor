@@ -5,8 +5,9 @@
 //! - `--quiet` — тихая установка без диалогов и без авто-раскрытия окна мастера;
 //! - `--setup-schema` — JSON-схема всех параметров мастера (`schema: 1`) и текущих значений (без секретов);
 //! - `--setup [--stdin | --config <file> | --login <user> --password-stdin ...]` — тихая установка/настройка мастера;
+//! - `--service` — режим фонового сервиса без иконки в трее (`--replace`);
 //! - `--tray` — режим трея (`--replace`, `--first-run`, `--quiet`);
-//! - `--open` — ярлык на рабочем столе: открыть окно (не запущено — запустить трей и открыть);
+//! - `--open` — ярлык на рабочем столе: показать иконку в трее (если сервис уже работает) или запустить трей;
 //! - `--check` — одна проверка с выводом в консоль и в лог (для отладки);
 //! - `--version`.
 #![cfg_attr(windows, windows_subsystem = "windows")]
@@ -117,8 +118,15 @@ fn main() {
         let quiet = has("--quiet") || has("-q");
         if has("--uninstall") {
             install::uninstall_cli(quiet);
+        } else if has("--service") || has("--daemon") {
+            app::run(app::StartMode::Service, has("--replace"), false, true);
         } else if has("--tray") {
-            app::run(has("--replace"), has("--first-run"), quiet);
+            app::run(
+                app::StartMode::Tray,
+                has("--replace"),
+                has("--first-run"),
+                quiet,
+            );
         } else if has("--open") {
             // ярлык на рабочем столе: окно запущенного приложения или запуск
             if let Ok(me) = std::env::current_exe() {
@@ -183,7 +191,8 @@ fn print_cli_help() {
   domini-vpn-monitor.exe --quiet [--no-start]    Тихая установка без окон и без всплывающего мастера
   domini-vpn-monitor.exe --setup-schema          JSON-схема всех параметров мастера (schema: 1) и текущие значения
   domini-vpn-monitor.exe --setup [ОПЦИИ]         Программная настройка мастера (установит, если нужно)
-  domini-vpn-monitor.exe --tray [--quiet]        Запуск иконки в трее (--replace, --first-run)
+  domini-vpn-monitor.exe --service [--replace]   Запуск фонового сервиса без иконки в трее (с автообновлением)
+  domini-vpn-monitor.exe --tray [--quiet]        Показать иконку в трее поверх сервиса (или запустить сервис с треем)
   domini-vpn-monitor.exe --check                 Разовая проверка с выводом в консоль и лог
   domini-vpn-monitor.exe --uninstall [--quiet]   Удаление приложения
   domini-vpn-monitor.exe --version               Показать версию

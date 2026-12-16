@@ -1146,17 +1146,17 @@ function powerItems(m) {
   const autoOn = !!S?.autostart;
   m.append(
     h("div", { class: "head" },
-      h("div", {}, h("b", { text: "Приложение" }), h("span", { text: "Автозапуск и выход из Domini VPN Monitor." })),
+      h("div", {}, h("b", { text: "Значок в трее" }), h("span", { text: "Фоновая служба мониторинга и автообновление работают всегда." })),
       h("button", { class: "ib", type: "button", "aria-label": "Закрыть меню", title: "Закрыть", onclick: closePop }, icon("close")),
     ),
     h("button", { type: "button", onclick: async () => {
       const next = !S?.autostart;
       const r = await api("/api/autostart", { method: "POST", body: JSON.stringify({ on: next }) }).catch(() => null);
       if (r && typeof r.autostart === "boolean") S.autostart = r.autostart;
-      toast(S.autostart ? "Автозапуск включён" : "Автозапуск выключен");
+      toast(S.autostart ? "Значок в трее включён при входе" : "При входе запустится только фоновая служба");
       closePop();
     } }, h("span", { text: "Запускать при входе в Windows" }), h("span", { class: `pill${autoOn ? " on" : ""}`, text: autoOn ? "вкл" : "выкл" })),
-    h("button", { class: "danger", type: "button", onclick: () => { closePop(); toApp("quit"); } }, h("span", { text: "Закрыть приложение" })),
+    h("button", { class: "danger", type: "button", onclick: () => { closePop(); toApp("quit"); } }, h("span", { text: "Скрыть значок в трее" })),
   );
 }
 function footer() {
@@ -1279,7 +1279,7 @@ function wzFooter() {
     h("span", { class: "wz-ft-l", text: `Шаг ${WZ.step} из 4` }),
     h("span", { class: "sp" }),
     h("span", { class: "wz-ft-r", text: "Мастер настройки" }),
-    h("button", { class: "wz-quit", type: "button", title: "Закрыть Domini VPN Monitor", text: "Выйти", onclick: () => toApp("quit") }),
+    h("button", { class: "wz-quit", type: "button", title: "Скрыть значок в трее (фоновая служба продолжит работать)", text: "Скрыть", onclick: () => toApp("quit") }),
   );
 }
 async function wzSubmitLogin(e) {
