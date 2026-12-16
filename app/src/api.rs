@@ -465,7 +465,7 @@ fn handle(
                     json_resp(&serde_json::to_value(&r).unwrap_or(Value::Null), 200)
                 }
                 Err(e) => json_resp(
-                    &json!({"saved": false, "cancelled": false, "login": "", "message": e}),
+                    &json!({"saved": false, "cancelled": false, "error_code": "prompt_unavailable", "login": "", "message": e}),
                     200,
                 ),
             };

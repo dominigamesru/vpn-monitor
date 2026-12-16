@@ -25,6 +25,8 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// Найденный исполняемый файл Domini CLI.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DominiBin {
+    /// Рекомендованный GUI-safe запуск (domini-cli v0.30+): `%LOCALAPPDATA%\domini\venv\Scripts\python.exe -P -m domini_cli`.
+    PythonModule(PathBuf),
     /// Прямой исполняемый файл (`domini.exe` или `domini` на Unix).
     Exe(PathBuf),
     /// Windows `.cmd` обёртка (`domini.cmd`), запускается через `cmd /C`.
@@ -35,6 +37,11 @@ impl DominiBin {
     fn command(&self, args: &[&str]) -> Command {
         #[allow(unused_mut)]
         let mut cmd = match self {
+            DominiBin::PythonModule(py) => {
+                let mut c = Command::new(py);
+                c.args(["-P", "-m", "domini_cli"]).args(args);
+                c
+            }
             DominiBin::Exe(p) => {
                 let mut c = Command::new(p);
                 c.args(args);
@@ -101,6 +108,10 @@ pub fn find_binary() -> Option<DominiBin> {
 
 #[cfg(windows)]
 fn find_in_home(home: &Path) -> Option<DominiBin> {
+    let venv_py = home.join("venv").join("Scripts").join("python.exe");
+    if venv_py.is_file() {
+        return Some(DominiBin::PythonModule(venv_py));
+    }
     let venv_exe = home.join("venv").join("Scripts").join("domini.exe");
     if venv_exe.is_file() {
         return Some(DominiBin::Exe(venv_exe));
@@ -284,18 +295,66 @@ pub fn set_corp_secret(key: &str, value: &str, kind: &str, service: &str) -> Res
     }
 }
 
+/// Value-free статус корпоративного хранилища (`domini secrets status --scope corp --json`, v0.30+).
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+pub struct CorpStatus {
+    #[serde(default)]
+    pub ok: bool,
+    #[serde(default)]
+    pub ad_logged_in: bool,
+    #[serde(default)]
+    pub ad_login: Option<String>,
+    #[serde(default)]
+    pub ad_store_kind: String,
+    #[serde(default)]
+    pub corp_keys: Vec<String>,
+    #[serde(default)]
+    pub corp_count: usize,
+    #[serde(default)]
+    pub corp_consumers: Vec<String>,
+}
+
+/// Быстрая value-free проверка готовности секции `corp` вне любого проекта (никогда не читает значения секретов).
+pub fn corp_status() -> Option<CorpStatus> {
+    let bin = find_binary()?;
+    let out = bin
+        .command(&["secrets", "status", "--scope", "corp", "--json"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let stdout = String::from_utf8(out.stdout).ok()?;
+    serde_json::from_str::<CorpStatus>(stdout.trim()).ok()
+}
+
 /// Тихо мигрирует существующие токены VPN Monitor (PAT/OAuth из Credential Manager и непустые ключи из `secrets.env`)
 /// в секцию `corp` Domini CLI и регистрирует потребителя `vpn-monitor`.
 pub fn migrate_secrets_to_corp(secrets_env_path: &Path) -> usize {
     if !is_installed() {
         return 0;
     }
-    let _ = register_consumer();
-    let existing = load_corp_secrets().unwrap_or_default();
+    let status = corp_status();
+    let already_consumer = status
+        .as_ref()
+        .is_some_and(|s| s.corp_consumers.iter().any(|c| c == CONSUMER));
+    if !already_consumer {
+        let _ = register_consumer();
+    }
+    // Если доступен value-free `secrets status --scope corp` (v0.30+), проверяем ключи без чтения значений секретов.
+    let existing_keys: std::collections::HashSet<String> = match status {
+        Some(s) => s.corp_keys.into_iter().collect(),
+        None => load_corp_secrets()
+            .map(|m| m.into_keys().collect())
+            .unwrap_or_default(),
+    };
     let mut migrated = 0usize;
 
     let mut try_push = |key: &str, val: Option<String>, kind: &str, service: &str| {
-        if existing.contains_key(key) {
+        if existing_keys.contains(key) {
             return;
         }
         if let Some(mut v) = val
@@ -346,20 +405,29 @@ pub fn migrate_secrets_to_corp(secrets_env_path: &Path) -> usize {
     migrated
 }
 
-/// Результат вызова системного окна входа `domini ad login --prompt --json`.
+/// Результат вызова системного окна входа `domini ad login --prompt --json` (контракт v0.30+).
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct PromptLoginResult {
     pub saved: bool,
     pub cancelled: bool,
+    /// Машиночитаемый код ошибки из `domini-cli v0.30+`: `""`, `"cancelled"`, `"prompt_unavailable"`,
+    /// `"invalid_credentials"`, `"ad_unreachable"`.
+    pub error_code: String,
     pub login: String,
     pub message: String,
 }
 
-/// Разбирает JSON-ответ `domini ad login --prompt --json`.
+/// Разбирает JSON-ответ `domini ad login --prompt --json` (с опорой на структурированный `error_code` v0.30+).
 pub fn parse_prompt_login_json(raw: &str, exit_ok: bool) -> PromptLoginResult {
     if let Ok(v) = serde_json::from_str::<serde_json::Value>(raw.trim()) {
         let ok = v["ok"].as_bool().unwrap_or(exit_ok);
-        let cancelled = v["cancelled"].as_bool().unwrap_or(false)
+        let error_code = v["error_code"]
+            .as_str()
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        let cancelled = error_code == "cancelled"
+            || v["cancelled"].as_bool().unwrap_or(false)
             || v["error"]
                 .as_str()
                 .is_some_and(|e| e.to_lowercase().contains("cancel") || e.contains("отмен"));
@@ -370,20 +438,34 @@ pub fn parse_prompt_login_json(raw: &str, exit_ok: bool) -> PromptLoginResult {
             .unwrap_or("")
             .trim()
             .to_string();
-        let message = v["message"]
-            .as_str()
-            .or_else(|| v["error"].as_str())
-            .unwrap_or(if ok {
-                "Вход через системное окно Windows выполнен."
-            } else if cancelled {
-                "Вход отменён пользователем."
-            } else {
-                "Не удалось выполнить вход через Domini CLI."
-            })
-            .to_string();
+        let default_msg = match error_code.as_str() {
+            "cancelled" => "Вход отменён пользователем.",
+            "prompt_unavailable" => {
+                "Системное окно Windows недоступно — введите логин и пароль в форме ниже."
+            }
+            "invalid_credentials" => {
+                "Логин или пароль AD не подошли — проверьте раскладку и повторите."
+            }
+            "ad_unreachable" => {
+                "Сервер AD недоступен — включите корпоративный VPN и попробуйте снова."
+            }
+            _ if ok && !cancelled => "Вход через системное окно Windows выполнен.",
+            _ if cancelled => "Вход отменён пользователем.",
+            _ => "Не удалось выполнить вход через Domini CLI.",
+        };
+        let message = if !error_code.is_empty() {
+            default_msg.to_string()
+        } else {
+            v["message"]
+                .as_str()
+                .or_else(|| v["error"].as_str())
+                .unwrap_or(default_msg)
+                .to_string()
+        };
         return PromptLoginResult {
-            saved: ok && !cancelled,
+            saved: ok && !cancelled && error_code.is_empty(),
             cancelled,
+            error_code,
             login,
             message,
         };
@@ -395,6 +477,11 @@ pub fn parse_prompt_login_json(raw: &str, exit_ok: bool) -> PromptLoginResult {
     PromptLoginResult {
         saved: exit_ok && !login.is_empty(),
         cancelled,
+        error_code: if cancelled {
+            "cancelled".into()
+        } else {
+            String::new()
+        },
         login,
         message: if exit_ok {
             "Вход через системное окно Windows выполнен.".into()
@@ -539,19 +626,49 @@ mod tests {
 
     #[test]
     fn parses_prompt_login_json_outcomes() {
-        let ok = parse_prompt_login_json(r#"{"ok":true,"login":"rykov_sergey"}"#, true);
-        assert!(ok.saved && !ok.cancelled);
+        let ok = parse_prompt_login_json(
+            r#"{"ok":true,"login":"rykov_sergey","error_code":""}"#,
+            true,
+        );
+        assert!(ok.saved && !ok.cancelled && ok.error_code.is_empty());
         assert_eq!(ok.login, "rykov_sergey");
 
         let cancel = parse_prompt_login_json(
-            r#"{"ok":false,"cancelled":true,"error":"cancelled by user"}"#,
+            r#"{"ok":false,"error_code":"cancelled","error":"cancelled by user"}"#,
             false,
         );
-        assert!(!cancel.saved && cancel.cancelled);
+        assert!(!cancel.saved && cancel.cancelled && cancel.error_code == "cancelled");
 
-        let fail = parse_prompt_login_json(r#"{"ok":false,"error":"invalid credentials"}"#, false);
-        assert!(!fail.saved && !fail.cancelled);
-        assert!(fail.message.contains("invalid"));
+        let unavail = parse_prompt_login_json(
+            r#"{"ok":false,"error_code":"prompt_unavailable","error":"credui unavailable"}"#,
+            false,
+        );
+        assert!(!unavail.saved && !unavail.cancelled && unavail.error_code == "prompt_unavailable");
+        assert!(unavail.message.contains("недоступно"));
+
+        let bad_creds = parse_prompt_login_json(
+            r#"{"ok":false,"error_code":"invalid_credentials","error":"401"}"#,
+            false,
+        );
+        assert!(!bad_creds.saved && bad_creds.error_code == "invalid_credentials");
+        assert!(bad_creds.message.contains("не подошли"));
+
+        let unreach = parse_prompt_login_json(
+            r#"{"ok":false,"error_code":"ad_unreachable","error":"ldap timeout"}"#,
+            false,
+        );
+        assert!(!unreach.saved && unreach.error_code == "ad_unreachable");
+        assert!(unreach.message.contains("VPN"));
+    }
+
+    #[test]
+    fn parses_corp_status_json() {
+        let raw = r#"{"cli_version":"0.30.0","ok":true,"scope":"corp","ad_logged_in":true,"ad_login":"ivanov_ivan","ad_store_kind":"windows-credential-manager","corp_keys":["JIRA_TOKEN"],"corp_count":1,"corp_consumers":["vpn-monitor"]}"#;
+        let st: CorpStatus = serde_json::from_str(raw).unwrap();
+        assert!(st.ok && st.ad_logged_in);
+        assert_eq!(st.ad_login.as_deref(), Some("ivanov_ivan"));
+        assert_eq!(st.corp_keys, vec!["JIRA_TOKEN"]);
+        assert_eq!(st.corp_consumers, vec!["vpn-monitor"]);
     }
 
     #[test]
