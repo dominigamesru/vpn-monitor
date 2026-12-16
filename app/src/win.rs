@@ -15,6 +15,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 const MUTEX_NAME: &str = "Local\\DominiVPNMonitor.Tray";
+/// Межсессионный мьютекс на уровне всей машины (виден между разными пользователями Windows, #70).
+const GLOBAL_MUTEX_NAME: &str = "Global\\DominiVPNMonitor.Machine";
 const QUIT_EVENT: &str = "Local\\DominiVPNMonitor.Quit";
 const SHOW_TRAY_EVENT: &str = "Local\\DominiVPNMonitor.ShowTray";
 const HIDE_TRAY_EVENT: &str = "Local\\DominiVPNMonitor.HideTray";
@@ -43,8 +45,17 @@ impl Drop for Instance {
 
 /// Пытается стать единственной копией. None — уже есть другая.
 pub fn try_single_instance() -> Option<Instance> {
+    try_named_mutex(MUTEX_NAME)
+}
+
+/// Захватывает межсессионный мьютекс машины (best-effort; нужен для детекции запуска под другим пользователем Windows, #70).
+pub fn try_global_machine_lock() -> Option<Instance> {
+    try_named_mutex(GLOBAL_MUTEX_NAME)
+}
+
+fn try_named_mutex(mutex_name: &str) -> Option<Instance> {
     unsafe {
-        let name = wide(MUTEX_NAME);
+        let name = wide(mutex_name);
         let h: HANDLE = CreateMutexW(std::ptr::null(), 0, name.as_ptr());
         if h.is_null() {
             return None;
@@ -55,6 +66,132 @@ pub fn try_single_instance() -> Option<Instance> {
         }
         Some(Instance(h as usize))
     }
+}
+
+/// Запущен ли VPN Monitor в любой сессии на этой машине (включая другого пользователя Windows).
+pub fn is_running_on_machine() -> bool {
+    unsafe {
+        let name = wide(GLOBAL_MUTEX_NAME);
+        let h: HANDLE = CreateMutexW(std::ptr::null(), 0, name.as_ptr());
+        if h.is_null() {
+            // ERROR_ACCESS_DENIED на Global\ мьютексе означает, что он создан другим пользователем!
+            return GetLastError() == 5;
+        }
+        let exists = GetLastError() == ERROR_ALREADY_EXISTS;
+        CloseHandle(h);
+        exists
+    }
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct InstallOwner {
+    user: String,
+    #[serde(default)]
+    install_dir: String,
+    #[serde(default)]
+    installed_at_ms: i64,
+}
+
+/// Результат проверки «можно ли устанавливать VPN Monitor под текущим пользователем Windows» (#70).
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct InstallCheck {
+    pub can_install: bool,
+    pub error_code: &'static str,
+    pub current_user: String,
+    pub installed_by: Option<String>,
+    pub message: String,
+}
+
+fn owner_file_path() -> std::path::PathBuf {
+    let base = std::env::var("VPN_MONITOR_PROGRAMDATA")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| std::env::var("PROGRAMDATA").ok())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| r"C:\ProgramData".into());
+    std::path::PathBuf::from(base)
+        .join("DominiVPNMonitor")
+        .join("owner.json")
+}
+
+/// Проверяет, не установлен ли уже VPN Monitor на этом компьютере под другим пользователем Windows (#70).
+pub fn check_install_allowed() -> InstallCheck {
+    let current = std::env::var("USERNAME").unwrap_or_default();
+    let owner_path = owner_file_path();
+    if let Ok(text) = std::fs::read_to_string(&owner_path)
+        && let Ok(owner) = serde_json::from_str::<InstallOwner>(&text)
+        && !owner.user.trim().is_empty()
+        && !owner.user.eq_ignore_ascii_case(&current)
+    {
+        // Если профиль/папка владельца не удалены (включая PermissionDenied на чужой папке) или процесс запущен на машине — блокируем.
+        let dir_missing = !owner.install_dir.is_empty()
+            && matches!(
+                std::fs::metadata(&owner.install_dir),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound
+            );
+        if !dir_missing || is_running_on_machine() {
+            let who = owner.user.trim().to_string();
+            return InstallCheck {
+                can_install: false,
+                error_code: "already_installed_by_other_user",
+                current_user: current,
+                installed_by: Some(who.clone()),
+                message: format!(
+                    "Domini VPN Monitor уже установлен на этом компьютере под пользователем «{who}».\n\nНа одном компьютере может работать только одна установка. Удалите приложение из-под «{who}» или войдите под этой учётной записью."
+                ),
+            };
+        }
+    }
+    // Если маркер ещё не был создан старой версией, но процесс уже запущен в сессии другого пользователя:
+    if is_running_on_machine() && !is_running() {
+        return InstallCheck {
+            can_install: false,
+            error_code: "already_installed_by_other_user",
+            current_user: current,
+            installed_by: Some("другой пользователь".into()),
+            message: "Domini VPN Monitor уже запущен на этом компьютере под другим пользователем Windows.\n\nНа одном компьютере может работать только одна установка.".into(),
+        };
+    }
+    InstallCheck {
+        can_install: true,
+        error_code: "",
+        current_user: current,
+        installed_by: None,
+        message: "Можно устанавливать.".into(),
+    }
+}
+
+/// Фиксирует текущего пользователя Windows как владельца установки на этом ПК (`%ProgramData%\DominiVPNMonitor\owner.json`).
+pub fn write_install_owner(dir: &Path) {
+    let current = std::env::var("USERNAME").unwrap_or_default();
+    if current.is_empty() {
+        return;
+    }
+    let path = owner_file_path();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let owner = InstallOwner {
+        user: current,
+        install_dir: dir.display().to_string(),
+        installed_at_ms: vpn_monitor::metrics::now_ms(),
+    };
+    if let Ok(json) = serde_json::to_string_pretty(&owner) {
+        let _ = std::fs::write(&path, json);
+    }
+}
+
+/// Убирает маркер владельца при удалении приложения (только если владелец — текущий пользователь).
+pub fn remove_install_owner() {
+    let current = std::env::var("USERNAME").unwrap_or_default();
+    let path = owner_file_path();
+    if let Ok(text) = std::fs::read_to_string(&path)
+        && let Ok(owner) = serde_json::from_str::<InstallOwner>(&text)
+        && !owner.user.eq_ignore_ascii_case(&current)
+    {
+        return;
+    }
+    let _ = std::fs::remove_file(&path);
 }
 
 /// Просит запущенную копию закрыться и ждёт, пока она освободит место (до `timeout`).

@@ -51,6 +51,10 @@ struct Done {
 
 /// Устанавливает файлы, настройки, ярлык, автозапуск и запись Uninstall без запуска трея (используется в `--setup`).
 pub fn install_files_only(dir: &Path) -> Result<PathBuf, String> {
+    let chk = win::check_install_allowed();
+    if !chk.can_install {
+        return Err(chk.message);
+    }
     std::fs::create_dir_all(dir).map_err(|e| format!("не создать папку {}: {e}", dir.display()))?;
 
     if win::is_running() {
@@ -93,6 +97,7 @@ pub fn install_files_only(dir: &Path) -> Result<PathBuf, String> {
     if let Err(e) = win::register_uninstall(&target, dir, VERSION) {
         warn!("install", "запись в «Установка и удаление программ»: {e}");
     }
+    win::write_install_owner(dir);
     info!(
         "install",
         "автозапуск трея: {}; сервис: {}",
@@ -148,6 +153,7 @@ pub fn uninstall_cli(quiet: bool) {
     let _ = std::fs::remove_file(dir.join(vpn_monitor::creds::API_TOKEN_FILE));
     let _ = win::unregister_uninstall();
     let _ = win::unregister_notifications();
+    win::remove_install_owner();
     win::mark_uninstalled(&dir);
     win::schedule_exe_delete(&dir);
 }

@@ -949,12 +949,19 @@ function viewRoute() {
       h("div", { class: "svc" }, ...wt.map((t) => worldChip(t, wMixed))),
     ),
   ) : null;
+  const vpnSpd = (() => {
+    if (r?.vpn.value == null) return null;
+    const vals = office().filter((t) => t.ok && t.mbps != null && t.via_vpn !== false).map((t) => t.mbps);
+    if (r?.svn?.value != null) vals.push(r.svn.value);
+    return vals.length ? Math.max(...vals) : null;
+  })();
+  const vpnVal = r?.vpn.value == null ? "нет" : vpnSpd != null ? `↓${mbps(vpnSpd)} · ${ms(r.vpn.value)}` : ms(r.vpn.value);
   const officeHop = !S?.login
     ? hop("office", "warn", "Офис", h("div", { class: "ds", text: "требуется учётная запись AD" }), "—", "нажмите «Войти»", () => tipBox(h("div", { class: "big", text: "Требуется учётная запись AD" }), h("span", { class: "tm", text: "Войдите через системное окно Windows, чтобы проверять Jira, Confluence и SVN." })))
     : hop("office", P(r?.st_office), "Офис", h("div", { class: "svc" }, ...office().map(svcChip)), r?.svn.value == null ? "—" : `↓${mbps(r.svn.value)}`, r?.svn.value == null ? "" : B()?.speed_mbps != null ? `SVN · обычно ${num(B().speed_mbps, 1)}` : `SVN · комфортно от ${num(TH().svn_good_mbps)}`, tipSvn, r?.because_office);
   return [...annBlocks(), verdictBlock(), ...notes(), h("div", { class: "route" },
     hop("inet", P(r?.st_inet), "Интернет", h("div", { class: "ds", text: latBad ? `задержка ${ms(r.inet_ms.value)}` : S?.snapshot?.internet?.physical_bound ? "напрямую (физ. канал)" : "без VPN" }), inetVal, r ? (latBad ? "медленно отвечает" : `задержка ${ms(r.inet_ms.value)}`) : "", tipInet),
-    hop("vpn", P(r?.st_vpn), "VPN", clientFull() ? h("div", { class: "ds", text: clientFull(), title: clientFull() }) : null, r?.vpn.value == null ? "нет" : ms(r.vpn.value), r?.vpn.value == null ? (r?.why === "stall" ? "не пропускает" : "не подключён") : r?.cause === "vpn" && r?.why === "speed" ? "режет скорость" : B()?.latency_ms != null ? `обычно ${ms(B().latency_ms)}` : `норма до ${ms(TH().vpn_good_ms)}`, tipVpn, r?.because_vpn),
+    hop("vpn", P(r?.st_vpn), "VPN", clientFull() ? h("div", { class: "ds", text: clientFull(), title: clientFull() }) : null, vpnVal, r?.vpn.value == null ? (r?.why === "stall" ? "не пропускает" : "не подключён") : r?.cause === "vpn" && r?.why === "speed" ? "режет скорость" : B()?.latency_ms != null ? `обычно ${ms(B().latency_ms)}` : `норма до ${ms(TH().vpn_good_ms)}`, tipVpn, r?.because_vpn),
     officeHop,
     worldHop)];
 }

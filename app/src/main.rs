@@ -115,6 +115,26 @@ fn main() {
 
     #[cfg(windows)]
     {
+        if has("--check-install") {
+            attach_console();
+            let chk = win::check_install_allowed();
+            println!(
+                "{}",
+                serde_json::json!({
+                    "ok": chk.can_install,
+                    "can_install": chk.can_install,
+                    "error_code": chk.error_code,
+                    "current_user": chk.current_user,
+                    "installed_by": chk.installed_by,
+                    "message": chk.message,
+                })
+            );
+            let _ = std::io::Write::flush(&mut std::io::stdout());
+            if !chk.can_install {
+                std::process::exit(3);
+            }
+            return;
+        }
         let quiet = has("--quiet") || has("-q");
         if has("--uninstall") {
             install::uninstall_cli(quiet);
@@ -145,6 +165,29 @@ fn main() {
             let start_tray = !has("--no-start");
             if quiet {
                 attach_console();
+            }
+            let chk = win::check_install_allowed();
+            if !chk.can_install {
+                if quiet {
+                    eprintln!(
+                        "{}",
+                        serde_json::json!({
+                            "ok": false,
+                            "can_install": false,
+                            "error_code": chk.error_code,
+                            "installed_by": chk.installed_by,
+                            "error": chk.message,
+                        })
+                    );
+                    std::process::exit(3);
+                } else {
+                    win::message(
+                        "Domini VPN Monitor — уже установлен на этом компьютере",
+                        &chk.message,
+                        true,
+                    );
+                    std::process::exit(3);
+                }
             }
             match install::run(quiet, start_tray) {
                 Ok(exe) => {
@@ -188,6 +231,7 @@ fn print_cli_help() {
 
 Использование:
   domini-vpn-monitor.exe                         Установить и запустить трей с мастером
+  domini-vpn-monitor.exe --check-install         Проверить, можно ли установить под текущим пользователем (JSON, код 0/3)
   domini-vpn-monitor.exe --quiet [--no-start]    Тихая установка без окон и без всплывающего мастера
   domini-vpn-monitor.exe --setup-schema          JSON-схема всех параметров мастера (schema: 1) и текущие значения
   domini-vpn-monitor.exe --setup [ОПЦИИ]         Программная настройка мастера (установит, если нужно)
@@ -242,6 +286,24 @@ fn run_setup_cli(args: &[String]) -> i32 {
     let _ = std::fs::create_dir_all(&dir);
     log::init(&dir.join("vpn-monitor.log"), false);
     log_start("setup", &dir, "cli");
+
+    #[cfg(windows)]
+    {
+        let chk = win::check_install_allowed();
+        if !chk.can_install {
+            eprintln!(
+                "{}",
+                serde_json::json!({
+                    "ok": false,
+                    "can_install": false,
+                    "error_code": chk.error_code,
+                    "installed_by": chk.installed_by,
+                    "error": chk.message,
+                })
+            );
+            return 3;
+        }
+    }
 
     #[cfg(windows)]
     let (installed_now, target_exe) = if !install::is_running_from_install_dir(&dir) {

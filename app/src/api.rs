@@ -805,6 +805,7 @@ fn handle(
             let _ = vpn_monitor::creds::delete_ad();
             let _ = win::unregister_uninstall();
             let _ = win::unregister_notifications();
+            win::remove_install_owner();
             win::mark_uninstalled(&dir);
             win::schedule_exe_delete(&dir);
             win::signal_quit();
@@ -2273,6 +2274,10 @@ fn state(shared: &SharedRef) -> Value {
         m.insert(
             "domini_installed".into(),
             json!(vpn_monitor::domini::is_installed()),
+        );
+        m.insert(
+            "domini_mcp_installed".into(),
+            json!(vpn_monitor::domini::is_mcp_installed()),
         );
         m.insert("release_page_url".into(), json!(s.release_page_url));
         m.insert("vpn_clients".into(), json!(vpn_clients_list));
